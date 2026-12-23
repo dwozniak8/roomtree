@@ -8,10 +8,23 @@ export type Database = NodePgDatabase & { $client: pg.Pool };
 export type Db = PgDatabase<NodePgQueryResultHKT>;
 
 export function createDatabase(connectionString: string): Database {
-  const pool = new pg.Pool({ connectionString });
-  // Without a listener, an error on an idle connection would crash the process.
+  const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5_000 });
+  // Without a listener, an error on a connection would crash the process. That covers idle
+  // connections, and connections checked out for a transaction, which have no listener of their own.
   pool.on('error', () => {});
-  return drizzle({ client: pool });
+  pool.on('connect', (client) => client.on('error', () => {}));
+  const db = drizzle({ client: pool });
+  // Drizzle takes a connection before its `try`, so it loses the connection for good when `begin`
+  // fails, as it does during a database failover. Checking it out here always returns it.
+  db.transaction = async (run, config) => {
+    const client = await pool.connect();
+    try {
+      return await drizzle({ client }).transaction(run, config);
+    } finally {
+      client.release();
+    }
+  };
+  return db;
 }
 
 export interface Page<T> {

@@ -193,6 +193,7 @@ All routes in 7.1 and 7.2 behave identically in every service.
 
 - When the user has no access to the starting room, `GET /v1/me` returns the profile with a null room and role.
 - If the parent is inaccessible, `parentId` is `null`. The API does not reveal the path or the names of rooms above.
+- `spaceId` is always present, also for a user who has access to a room but not to its space. This is safe: the token is already limited to that space, and the ID gives no access.
 - The member list includes email addresses only when the server key is used.
 
 ### 7.2 Server key only
@@ -217,6 +218,7 @@ All routes in 7.1 and 7.2 behave identically in every service.
 
 - Lists use a cursor: `limit` (default 50, maximum 200) and `cursor`; the response contains `items` and `nextCursor`.
 - Dates are ISO 8601 UTC and field names are camelCase.
+- Routes that take query parameters reject unknown ones with `400`, so that a misspelled filter is not ignored.
 - CORS allows only the origins in `CORS_ORIGINS`.
 - Breaking changes go to `/v2`.
 
@@ -240,7 +242,9 @@ There are no foreign keys between databases, so services clean up their data bas
 
 ## 10. Errors and failures
 
-The format follows RFC 9457 (`application/problem+json`) with the fields `type`, `title`, `status`, `code` and `requestId`. Validation errors also include a list of fields.
+The format follows RFC 9457 (`application/problem+json`) with the fields `type`, `title`, `status`, `code` and `requestId`. `type` is `urn:roomtree:error:<code>`. Validation errors also include `errors`, a list of fields.
+
+Requests that are not valid HTTP never reach a route and are the only exception.
 
 | Status | Meaning |
 |---|---|
@@ -249,11 +253,13 @@ The format follows RFC 9457 (`application/problem+json`) with the fields `type`,
 | `403` | insufficient role, disabled or deleted user, invalid room in the token |
 | `404` | the resource does not exist or is not accessible; both look the same |
 | `409` | conflict |
+| `413`, `415` | request body too large, or not JSON |
 | `422` | well-formed request that cannot be carried out |
+| `500` | unexpected error, with no details for the client |
 | `503` | a dependency is unavailable |
 
 - **The `core` database is down:** `503`. A service never grants access without checking.
-- **JWKS does not respond:** the last fetched keys are used, by default for up to an hour after the last successful fetch. After that, `503`.
+- **JWKS does not respond:** the last fetched keys are used, by default for up to an hour after the last successful fetch. After that, `503`. Meanwhile, a token signed with an unknown key gets `503` rather than `401`.
 - Logs are JSON and include `requestId`. They contain no tokens, keys or profile data.
 
 ## 11. `core` migrations

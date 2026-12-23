@@ -1,10 +1,10 @@
 import { createRequire } from 'node:module';
+import { emptyDatabase } from '@roomtree/testing';
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { createDatabase, type Database } from '../src/db.js';
 import { getSchemaState, migrate } from '../src/migrate.js';
 import * as schema from '../src/schema.js';
-import { emptyDatabase } from './helpers.js';
 
 let db: Database;
 beforeEach(async () => {
