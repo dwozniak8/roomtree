@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createDatabase, type Database, migrate } from '@roomtree/core';
 import { createApp, loadConfig } from '@roomtree/service-kit';
 import { createIssuer, emptyDatabase, ISSUER } from '@roomtree/testing';
@@ -64,4 +66,84 @@ test('a backend uses the server key, and user IDs are encoded', async () => {
   const removed = await roomtree.DELETE('/v1/users/{userId}', { params: { path } });
   expect(removed.error).toBeUndefined();
   expect(removed.response.status).toBe(204);
+});
+
+interface Stub {
+  url: string;
+  requests: string[];
+  close: () => Promise<void>;
+}
+
+/** A plain HTTP server that records the paths it receives. */
+async function stub(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<Stub> {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    requests.push(req.url ?? '');
+    handler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+test('a redirect to another origin is refused, and the server key is not sent there', async () => {
+  const target = await stub((_req, res) => res.end('{}'));
+  const origin = await stub((_req, res) => {
+    res.writeHead(302, { location: `${target.url}/v1/rooms` }).end();
+  });
+  try {
+    const roomtree = createRoomtree({ baseUrl: origin.url, serverKey: SERVER_KEY });
+    await expect(roomtree.GET('/v1/rooms')).rejects.toThrow();
+    expect(target.requests).toEqual([]);
+  } finally {
+    await origin.close();
+    await target.close();
+  }
+});
+
+const unexpected = [
+  {
+    name: '502 with HTML',
+    status: 502,
+    headers: { 'content-type': 'text/html' },
+    body: '<h1>Bad Gateway</h1>',
+  },
+  { name: '502 with Content-Length 0', status: 502, headers: { 'content-length': '0' }, body: '' },
+  {
+    name: '503 with an empty chunked body',
+    status: 503,
+    headers: { 'transfer-encoding': 'chunked' },
+    body: '',
+  },
+  {
+    name: '200 with HTML',
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    body: '<html></html>',
+  },
+];
+for (const { name, status, headers, body } of unexpected) {
+  test(`a response that did not come from Roomtree (${name}) is reported as a problem`, async () => {
+    const server = await stub((_req, res) => {
+      res.writeHead(status, headers).end(body);
+    });
+    try {
+      const roomtree = createRoomtree({ baseUrl: server.url });
+      const { data, error, response } = await roomtree.GET('/v1/rooms');
+      expect(data).toBeUndefined();
+      expect(error?.code).toBe('unexpected_response');
+      expect(response.status).toBe(status === 200 ? 502 : status);
+    } finally {
+      await server.close();
+    }
+  });
+}
+
+test('a token and a server key cannot be given together', () => {
+  // @ts-expect-error A client uses either a user token or the server key, not both.
+  createRoomtree({ baseUrl, token: () => 'token', serverKey: SERVER_KEY });
 });
