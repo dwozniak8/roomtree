@@ -31,7 +31,7 @@ export interface AppOptions {
 
 /** Creates the HTTP server with all common routes, without starting it. */
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
-  const { name, version, config, db, routes, logStream } = options;
+  const { name, config, logStream } = options;
   const app = Fastify({
     logger: {
       level: config.logLevel,
@@ -48,6 +48,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     routerOptions: { maxParamLength: 255 * 9 },
     frameworkErrors: handleError,
   });
+  try {
+    await setUp(app, options);
+  } catch (error) {
+    // Runs the `onClose` hooks, so that nothing a plugin opened keeps the process running.
+    await app.close().catch((err) => app.log.error({ err }, 'Could not close after a failure'));
+    throw error;
+  }
+  return app;
+}
+
+async function setUp(app: FastifyInstance, options: AppOptions): Promise<void> {
+  const { name, version, config, db, routes } = options;
   // Set when shutdown starts. A response then asks the client to close its connection; otherwise
   // shutdown waits for the keep-alive timeout of connections that were busy.
   let closing = false;
@@ -84,5 +96,4 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   // biome-ignore lint/nursery/noMisusedPromises: Fastify awaits its plugins.
   if (routes) await app.register(routes);
   await app.ready();
-  return app;
 }

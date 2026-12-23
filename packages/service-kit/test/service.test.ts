@@ -54,6 +54,33 @@ test('closing twice is harmless', async () => {
   await expect(service.close()).resolves.toBeUndefined();
 });
 
+test('a taken port closes the app, and is the error reported', async () => {
+  const url = await migratedUrl();
+  const { publicKeyPem } = await createIssuer();
+  const taken = createServer().listen(0, '0.0.0.0');
+  await once(taken, 'listening');
+  const { port } = taken.address() as AddressInfo;
+  let closed = false;
+  const started = startService(
+    {
+      ...options,
+      routes: () => async (app) => {
+        app.addHook('onClose', async () => {
+          closed = true;
+          throw new Error('closing failed too');
+        });
+      },
+    },
+    { ...baseEnv, CORE_DATABASE_URL: url, JWT_PUBLIC_KEY: publicKeyPem, PORT: String(port) },
+  );
+  try {
+    await expect(started).rejects.toThrow(/EADDRINUSE/);
+    expect(closed).toBe(true);
+  } finally {
+    await new Promise((resolve) => taken.close(resolve));
+  }
+});
+
 test('a failed heartbeat does not stop the service from answering', async () => {
   const url = await migratedUrl();
   const { publicKeyPem } = await createIssuer();

@@ -44,25 +44,28 @@ export async function startService(
   const { name, version, routes } = options;
   const config = loadConfig(env);
   const db = createDatabase(config.coreDatabaseUrl);
+  let app: Awaited<ReturnType<typeof createApp>> | undefined;
   try {
     const schema = await getSchemaState(db);
     if (schema === 'outdated') {
       throw new StartupError('The core schema is outdated. Run roomtree-core-migrate first.');
     }
-    const app = await createApp({ name, version, config, db, routes: routes?.(db) });
-    if (schema === 'newer') app.log.warn('The core schema is newer than this service');
-    await app.listen({ host: '0.0.0.0', port: config.port });
-    const leave = joinDirectory(db, { name, version, publicUrl: config.publicUrl }, app.log);
+    const started = await createApp({ name, version, config, db, routes: routes?.(db) });
+    app = started;
+    if (schema === 'newer') started.log.warn('The core schema is newer than this service');
+    await started.listen({ host: '0.0.0.0', port: config.port });
+    const leave = joinDirectory(db, { name, version, publicUrl: config.publicUrl }, started.log);
     let closing: Promise<void> | undefined;
     return {
-      port: (app.server.address() as AddressInfo).port,
+      port: (started.server.address() as AddressInfo).port,
       close: () => {
-        closing ??= shutDown([() => app.close(), () => leave(), () => db.$client.end()]);
+        closing ??= shutDown([() => started.close(), () => leave(), () => db.$client.end()]);
         return closing;
       },
     };
   } catch (error) {
-    await db.$client.end();
+    // A failure to close is only printed, so that the startup error stays the one reported.
+    await shutDown([async () => app?.close(), () => db.$client.end()]).catch(printError);
     throw error;
   }
 }

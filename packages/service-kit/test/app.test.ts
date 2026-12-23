@@ -299,3 +299,16 @@ test('a nested route without config.access stops the server', async () => {
   };
   await expect(testApp({ db: kit.db, routes })).rejects.toThrow(/access is required/);
 });
+
+test('a startup that fails closes the app, and reports why it failed', async () => {
+  let closed = false;
+  const routes: FastifyPluginAsyncZod = async (app) => {
+    app.addHook('onClose', async () => {
+      closed = true;
+      throw new Error('closing failed too');
+    });
+    app.get('/forgotten', async () => 'open');
+  };
+  await expect(testApp({ db: kit.db, routes })).rejects.toThrow(/access is required/);
+  expect(closed).toBe(true);
+});
