@@ -9,6 +9,7 @@ import { sha256, type TestDrive, testDrive } from './helpers.js';
 const opened: Readable[] = [];
 let broken = false;
 let stalled = false;
+let stoppedWaiting = false;
 let drive: TestDrive;
 beforeAll(async () => {
   drive = await testDrive({
@@ -18,6 +19,7 @@ beforeAll(async () => {
         if (stalled) {
           const [, , signal] = args;
           await once(signal, 'abort');
+          stoppedWaiting = true;
           throw signal.reason;
         }
         const body = await storage.get(...args);
@@ -174,6 +176,24 @@ test('a changed link is refused, and no link appears in the logs', async () => {
   expect(logs).not.toContain(links.download.split('/').at(-1));
 });
 
+test('an error has the safe headers too', async () => {
+  const { file, links, load } = await shared();
+  const responses = [
+    await fetch(`${drive.origin}/v1/content/changed`),
+    await load({ range: 'bytes=10-' }),
+  ];
+  await drive.server('DELETE', `/v1/files/${file.id}`);
+  responses.push(await fetch(drive.local(links.download)));
+  expect(responses.map(({ status }) => status)).toEqual([403, 416, 404]);
+  for (const { headers } of responses) {
+    expect(Object.fromEntries(headers)).toMatchObject({
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'referrer-policy': 'no-referrer',
+    });
+  }
+});
+
 test('content that the storage has lost is reported and logged', async () => {
   const { file, load } = await shared();
   const { rows } = await drive.db.execute<{ id: string }>(
@@ -223,7 +243,9 @@ test('a client that disconnects before the storage answers is not an error', asy
     socket.write(`GET ${new URL(links.download).pathname} HTTP/1.1\r\nHost: x\r\n\r\n`);
     await vi.waitFor(() => expect(drive.logs.join('')).toContain('/v1/content/:link'));
     await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(stoppedWaiting).toBe(false);
     socket.destroy();
+    await vi.waitFor(() => expect(stoppedWaiting).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 100));
   } finally {
     stalled = false;

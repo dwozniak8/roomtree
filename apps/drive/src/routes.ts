@@ -298,17 +298,18 @@ export function driveRoutes(
         },
       },
       async (request, reply) => {
+        // First, so that errors have them too.
+        reply.headers({
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
+          'referrer-policy': 'no-referrer',
+        });
         const claims = links.verify(request.params.link);
         if (!claims) throw new HttpError('invalid_link');
         const file = await getLinkedFile(drive, claims);
         const etag = `"${file.sha256}"`;
         const type = displayedType(file.contentType);
         const kind = claims.kind === 'inline' && type ? 'inline' : 'attachment';
-        reply.headers({
-          'x-content-type-options': 'nosniff',
-          'content-security-policy': "default-src 'none'; sandbox",
-          'referrer-policy': 'no-referrer',
-        });
         // The browser keeps the content, but asks first, so that losing access takes effect.
         const caching = { etag, 'cache-control': 'private, no-cache' };
         const { headers } = request;
