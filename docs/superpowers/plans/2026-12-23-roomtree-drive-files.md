@@ -16,7 +16,7 @@ This is a record of what was built and decided, not a list of steps.
 - **`apps/drive`:** the service.
 - **`packages/sdk`:** `@roomtree/sdk/drive`, with `uploadFile` for progress, repetition and cancelling.
 - **`packages/testing`:** the containers of two storages.
-- **`examples`:** drive and its storage, which has no published port and creates its credentials at the first start.
+- **`examples`:** drive and its storage, which has no published port, a network that only drive shares, and creates its credentials at the first start.
 
 ## Storage trial
 
@@ -42,9 +42,12 @@ The example uses Versity Gateway: it has a health check and needs no configurati
 - **Several ranges, or one that cannot be parsed, give the whole file.** `HEAD` does not ask the storage.
 - **After a failed transfer the object stays for up to two hours,** because the storage may still be writing it. It is deleted at once only when the storage has confirmed it.
 - **An upload that stalls is closed without an answer.** If the storage is the slow side, the answer is `503`.
+- **An object that the storage does not delete is tried again after a minute.** The same pass goes on with the others, and the failure is logged at its end. The row is moved only while it is locked, and only if no file uses it, so this does not weaken the protection of objects in use.
+- **A connection on which nothing moves for two minutes is closed,** in every service. This covers clients that go silent after an early answer, a storage that stalls during a download, and a client that stops reading. It is longer than the 60 seconds of an upload, whose error can therefore still be answered.
+- **The type of a raw body is ignored,** even when it is malformed.
 - **The cleanup never selects an object that a file uses,** in addition to the time limit of the spec.
 - **Content types, ranges and download names use a little code of our own,** because the spec allows the AWS SDK as the only new dependency of the service.
-- **`uploadFile` deletes the announced file** when it finally gives up, so that it does not take up space.
+- **`uploadFile` deletes the announced file** when it finally gives up, so that it does not take up space. After `file_already_uploaded` it never does, because the content is stored.
 - **`pnpm generate` runs only the snapshot tests,** not every test of the services.
 
 ## Left for later
@@ -54,5 +57,5 @@ The example uses Versity Gateway: it has a health check and needs no configurati
 - A video that is paused for more than an hour needs a new link.
 - If the answer to `POST /v1/rooms/{id}/files` is lost, the announced file reserves its space for up to 24 hours.
 - An upload that is still running 24 hours after its file was announced is removed with the file.
-- A download that the client stops reading has no time limit in drive. The proxy has to set one.
+- A client that sends the rest of a refused upload very slowly, but without a pause, can keep its connection. The proxy has to limit that.
 - AWS S3 itself and a storage behind HTTPS were not tested.
