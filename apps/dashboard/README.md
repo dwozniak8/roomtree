@@ -42,5 +42,5 @@ docker run -p 3000:3000 \
 | `JWT_ISSUER`                       | expected `iss` claim of user tokens                 |
 | `JWT_JWKS_URL` or `JWT_PUBLIC_KEY` | your JWKS address or PEM public key; exactly one    |
 
-The optional variables, such as `SERVER_KEY_HASHES` for the server key, are described under
-[Configuration](../../packages/service-kit/README.md#configuration) of the service kit.
+The optional variables, such as `SERVER_KEY_HASHES` for the server key, are described in the
+[integration guide](../../docs/integration.md#configure-the-services).

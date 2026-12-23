@@ -35,7 +35,7 @@ exits. A second signal exits at once.
 
 ## Configuration
 
-See section 12 of the [foundation design](../../docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md).
+The [integration guide](../../docs/integration.md#configure-the-services) lists every variable.
 To create a server key and the hash for `SERVER_KEY_HASHES`:
 
 ```sh

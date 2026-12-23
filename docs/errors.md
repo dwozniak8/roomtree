@@ -28,7 +28,7 @@ Status 400. The request has both a user token and a server key.
 
 ## bad_request
 
-Status 400. The request is malformed: the body is not valid JSON, or a text contains characters that cannot be stored, such as a null character. A `DELETE` with `Content-Type: application/json` and no body also gives this error.
+Status 400. The request is malformed: the body is not valid JSON, or a text contains characters that cannot be stored, such as a null character. The URL can also be at fault, when it is badly percent-encoded. A `DELETE` with `Content-Type: application/json` and no body also gives this error.
 
 **What to do:** Correct the request. Leave out `Content-Type` when there is no body.
 
@@ -42,7 +42,7 @@ Status 409. The room you are deleting has private rooms below it that you cannot
 
 Status 401. The route needs credentials that the request does not have. Some routes accept only a user token, and some only a server key.
 
-**What to do:** Check in the [OpenAPI document](api/dashboard.yaml) what the route accepts, and send it.
+**What to do:** Check in the [OpenAPI document](api/dashboard.yaml) what the route accepts, and send it. A user token is sent as `Authorization: Bearer <token>`; without `Bearer` it counts as missing.
 
 ## external_id_conflict
 
@@ -76,15 +76,15 @@ Status 401. The hash of the server key is not in `SERVER_KEY_HASHES`, or no hash
 
 ## invalid_token
 
-Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`, a missing or invalid claim, an `iat` in the future, or an algorithm we do not accept.
+Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`, a missing or invalid claim, an `iat` in the future, an algorithm we do not accept, a signing key that is not in your JWKS, or a `kid` that does not match the key's.
 
-**What to do:** Read the `reason` in the log entry with the same `requestId`, and compare the token with [the claims](integration.md#1-sign-user-tokens).
+**What to do:** Read the `reason` in the log entry with the same `requestId`, and compare the token with [the claims](integration.md#sign-user-tokens). For key problems, see [Publish your public key](integration.md#publish-your-public-key).
 
 ## membership_not_found
 
 Status 404. The person has no role of their own in this room. They may have an inherited one.
 
-**What to do:** Remove their role in the room above where it was given, or make this room private.
+**What to do:** Remove their role in the room above where it was given, or make this room private. Making it private takes away the inherited access of everyone, so first add the members who should stay to this room. If you do it with the server key, nobody is made its admin.
 
 ## metadata_too_large
 
@@ -96,13 +96,13 @@ Status 422. `metadata` is larger than 16 KB, or nested too deeply.
 
 Status 413. The request body is larger than the service accepts.
 
-**What to do:** Send less data in one request.
+**What to do:** Send less data in one request. The limit is 1 MiB.
 
 ## room_not_found
 
 Status 404. The room does not exist, or the user cannot access it. Roomtree does not say which.
 
-**What to do:** Check the ID, whether the token's `roomId` is in the same space, and whether the user has a role there.
+**What to do:** Check the ID. A path accepts only the ID that Roomtree assigned, not your own: see [Find room IDs](integration.md#find-room-ids). Then check whether the token's `roomId` is in the same space, and whether the user has a role there.
 
 ## route_not_found
 
@@ -150,7 +150,7 @@ Status 415. The body has a content type other than JSON.
 
 Status 403. The user was deleted, but their token is still valid.
 
-**What to do:** To bring them back, create them again with `PUT /v1/users/{userId}`.
+**What to do:** To bring them back, create them again with `PUT /v1/users/{userId}`. This restores the user without any roles: they need a new token with `role`, or to be added to a room again.
 
 ## user_disabled
 
