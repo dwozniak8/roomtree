@@ -45,3 +45,16 @@ test('users see the directory, and only the server removes services', async () =
   const again = await app.inject({ ...remove, headers: server });
   expect(again.json()).toMatchObject({ status: 404, code: 'service_not_found' });
 });
+
+test('the server key lists services, and a request without credentials is refused', async () => {
+  const drive = { name: 'drive', publicUrl: 'https://drive.example.com', version: '1.0.0' };
+  await heartbeat(db, drive);
+
+  const list = await app.inject({ url: '/v1/services', headers: { 'x-roomtree-key': KEY } });
+  expect(list.statusCode).toBe(200);
+  expect(list.json().items).toContainEqual({ ...drive, state: 'available' });
+
+  const anonymous = await app.inject({ url: '/v1/services' });
+  expect(anonymous.statusCode).toBe(401);
+  expect(anonymous.json()).toMatchObject({ code: 'credentials_required' });
+});

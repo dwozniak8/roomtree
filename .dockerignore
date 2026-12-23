@@ -3,3 +3,8 @@
 **/.env*
 .git
 docs
+.superpowers
+.claude
+**/coverage
+**/*.pem
+**/*.key
