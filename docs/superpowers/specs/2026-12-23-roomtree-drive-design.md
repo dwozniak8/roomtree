@@ -1,7 +1,7 @@
 # Roomtree: Drive Design (Stage 3)
 
 Date: 2026-12-23
-Status: draft
+Status: approved
 
 This document builds on the [foundation design](2026-12-23-roomtree-foundation-design.md). Identity, rooms, roles, errors, lists and deployment work as described there unless this document says otherwise. The neighbouring service is described in the [chat design](2026-12-23-roomtree-chat-design.md).
 
