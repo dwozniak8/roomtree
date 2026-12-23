@@ -29,6 +29,8 @@ export interface TestOptions {
   /** Puts something between drive and the storage. */
   wrap?: (storage: Storage) => Storage;
   idleMs?: number;
+  /** Replaces the time after which the server closes a silent connection. */
+  connectionTimeoutMs?: number;
 }
 
 /** The environment of a drive with new, migrated databases and its own bucket. */
@@ -58,7 +60,12 @@ export async function driveEnvironment(env: NodeJS.ProcessEnv = {}) {
 }
 
 /** The drive service on its own databases and bucket, with shortcuts for calling it. */
-export async function testDrive({ env, wrap = (storage) => storage, idleMs }: TestOptions = {}) {
+export async function testDrive({
+  env,
+  wrap = (storage) => storage,
+  idleMs,
+  connectionTimeoutMs,
+}: TestOptions = {}) {
   const { variables, core, db, issuer } = await driveEnvironment(env);
   const config = loadConfig(variables, { ownDatabase: true, variables: driveVariables });
   const connected = await connect(config);
@@ -73,6 +80,7 @@ export async function testDrive({ env, wrap = (storage) => storage, idleMs }: Te
     routes: driveRoutes(core, db, { ...connected, storage }, { idleMs }),
     logStream: { write: (line) => logs.push(line) },
   });
+  if (connectionTimeoutMs !== undefined) app.server.timeout = connectionTimeoutMs;
   await app.listen({ host: '127.0.0.1', port: 0 });
   const { port } = app.server.address() as AddressInfo;
   const origin = `http://127.0.0.1:${port}`;

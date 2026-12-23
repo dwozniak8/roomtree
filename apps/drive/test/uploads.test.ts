@@ -6,8 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { HttpError } from '@roomtree/service-kit';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { cleanUp } from '../src/cleanup.js';
 import type { Storage } from '../src/storage.js';
-import { driveEnvironment, recording, sha256, type TestDrive, testDrive } from './helpers.js';
+import {
+  driveEnvironment,
+  type Response,
+  recording,
+  sha256,
+  type TestDrive,
+  testDrive,
+} from './helpers.js';
 
 const keys = new Set<string>();
 /** Called after the storage has confirmed an object, before drive finishes the upload. */
@@ -186,6 +194,48 @@ test('of two uploads at once, the first to finish wins', async () => {
   // The answer after a lost response, which a client treats as success.
   expect(await drive.send(ada, id, 'aaaaa')).toMatchObject({ status: 409 });
   expect((await ada('GET', `/v1/files/${id}`)).body.sha256).toBe(won?.body.sha256);
+  await expectConsistent();
+});
+
+test('two uploads that finish at the same moment cannot both win', async () => {
+  for (let round = 0; round < 5; round += 1) {
+    const { ada, id } = await announce(5);
+    let sent: Promise<Response[]> | undefined;
+    await drive.db.transaction(async (tx) => {
+      // Holds both uploads at the row of the file. Without a lock of their own, both have by then
+      // seen a file without content.
+      await tx.execute(sql`select id from files where id = ${id} for update`);
+      sent = Promise.all([drive.send(ada, id, 'aaaaa'), drive.send(ada, id, 'bbbbb')]);
+      await vi.waitFor(async () => {
+        const { rows } = await drive.db.execute(sql`
+          select pid from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`);
+        expect(rows).toHaveLength(2);
+      }, 5_000);
+    });
+    const statuses = (await sent)?.map(({ status }) => status).sort();
+    expect(statuses).toEqual([200, 409]);
+  }
+  await expectConsistent();
+});
+
+test('the cleanup leaves an object alone for two hours, longer than an upload can take', async () => {
+  const { ada, id } = await announce(5);
+  let row: unknown;
+  afterPut = async () => {
+    const { rows } = await drive.db.execute(sql`
+      select delete_after > now() + interval '119 minutes' as late,
+        delete_after <= now() + interval '2 hours' as limited
+      from objects where delete_after > now() order by id desc limit 1`);
+    row = rows[0];
+    await cleanUp(drive.db, drive.storage, new AbortController().signal);
+  };
+  try {
+    expect((await drive.send(ada, id, 'hello')).status).toBe(200);
+  } finally {
+    afterPut = undefined;
+  }
+  expect(row).toEqual({ late: true, limited: true });
   await expectConsistent();
 });
 
