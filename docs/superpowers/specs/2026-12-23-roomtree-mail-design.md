@@ -151,6 +151,7 @@ All of these need the token of a person:
 | `GET /v1/mailboxes/{id}/folders` | folders, each with `unread`, `total` and its `role`: `inbox`, `sent`, `trash`, `junk`, `archive` or none |
 | `GET /v1/mailboxes/{id}/messages?folder=…` | headers, newest first; `q`, `from`, `since`, `before` and `unread` limit the list |
 | `GET /v1/mailboxes/{id}/messages/{messageId}` | the whole message |
+| `GET /v1/messages?ids=…` | headers of up to 100 messages by `reference`, from any folder; missing and inaccessible ones are left out |
 | `GET …/messages/{messageId}/attachments/{partId}` | the bytes of one attachment |
 | `POST …/messages/{messageId}/attachments/{partId}/save` | save it to drive (section 8) |
 | `POST /v1/mailboxes/{id}/messages` | send |
@@ -160,6 +161,7 @@ All of these need the token of a person:
 ### 7.1 Reading
 
 - `messageId` is an opaque string made of the folder and the IMAP numbers `UIDVALIDITY` and `UID`. Moving a message changes it, and the response to `PATCH` contains the new one. An ID that is no longer valid returns `404 message_not_found`.
+- `reference` stays the same when the message is moved, so other services can keep it, for example as `{ "type": "mail.message", "id": "…" }` in a task. It is made of the mailbox and the `Message-ID` header. It is `null` for the rare message whose header is missing or too long for a reference.
 - A message contains `text`, `html`, the addresses, the date and the list of attachments with name, type and size.
 - Search is done by the mail server. How it treats parts of words and attachments depends on that server.
 
@@ -274,6 +276,7 @@ At startup the service checks the keys and the databases. It starts even if the 
 - **Sending:** every row of the table in 7.2, with a server that breaks the connection at each step. The same `clientId` many times at once sends one email.
 - **Injection:** line breaks in the subject, names, addresses and file names add no headers or recipients.
 - **Dangerous HTML:** a collection of known attacks, opened in a real browser, runs nothing and loads nothing from the network.
+- **References:** a message is found after it was moved to another folder and to the trash, and never by a person without access to its mailbox.
 - **Unusual messages:** old character sets, broken MIME, deep nesting, very many parts, and a message larger than the limit.
 - **Drive:** a file the sender cannot read, one deleted while sending, and a room where they are only a `viewer`.
 - **End to end:** the definition-of-done scenario runs in CI on Docker Compose.
