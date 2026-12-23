@@ -26,6 +26,8 @@ beforeAll(async () => {
       await app.register(async (raw) => {
         acceptRawBody(raw);
         raw.put('/v1/refused', { config: { access: 'public' } }, async () => {
+          // As after a query. An answer at once would leave Node.js in another state.
+          await sleep(50);
           throw new HttpError('file_already_uploaded');
         });
       });
@@ -104,19 +106,23 @@ test('a client that goes silent after an early answer does not keep its connecti
   const { server } = kit.app;
   // Longer than any pause of a healthy transfer.
   expect(server.timeout).toBe(120_000);
+  const { keepAliveTimeout } = server;
+  expect(keepAliveTimeout).toBeGreaterThan(0);
+  expect(keepAliveTimeout).toBeLessThan(120_000);
   server.timeout = 300;
-  try {
+  server.keepAliveTimeout = 300;
+  // Node.js uses the first limit once more of the body has arrived, and the second one until then.
+  for (const more of ['more', '']) {
     const socket = connect(Number(new URL(url).port), '127.0.0.1');
     const closed = once(socket, 'close');
     socket.write('PUT /v1/refused HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\npart');
     const [answer] = await once(socket, 'data');
     expect(String(answer)).toMatch(/ 409 /);
-    // It is still sending, so Node.js does not treat the connection as idle.
-    socket.write('more');
+    if (more) socket.write(more);
     expect(await Promise.race([closed.then(() => 'closed'), sleep(3_000, 'open')])).toBe('closed');
-  } finally {
-    server.timeout = 120_000;
   }
+  server.timeout = 120_000;
+  server.keepAliveTimeout = keepAliveTimeout;
 });
 
 test('an error can name the field at fault', async () => {
