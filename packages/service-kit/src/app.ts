@@ -1,0 +1,65 @@
+import { randomUUID } from 'node:crypto';
+import cors from '@fastify/cors';
+import type { Database } from '@roomtree/core';
+import Fastify, { type FastifyInstance, LogController } from 'fastify';
+import {
+  type FastifyPluginAsyncZod,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
+import { addAuthentication } from './auth.js';
+import type { Config } from './config.js';
+import { handleError, handleNotFound } from './errors.js';
+import { serializers } from './logging.js';
+import { addOpenApi } from './openapi.js';
+import { healthRoutes } from './routes/health.js';
+
+export interface AppOptions {
+  name: string;
+  version: string;
+  config: Config;
+  db: Database;
+  /** The routes that only this service has. */
+  routes?: FastifyPluginAsyncZod | undefined;
+  /** Where logs go. Standard output by default. */
+  logStream?: { write(line: string): void } | undefined;
+}
+
+/** Creates the HTTP server with all common routes, without starting it. */
+export async function createApp(options: AppOptions): Promise<FastifyInstance> {
+  const { name, version, config, db, routes, logStream } = options;
+  const app = Fastify({
+    logger: {
+      level: config.logLevel,
+      base: { service: name },
+      serializers,
+      ...(logStream && { stream: logStream }),
+    },
+    logController: new LogController({ requestIdLogLabel: 'requestId' }),
+    genReqId: () => randomUUID(),
+    // Counted before decoding, where one character of a 255-character ID can take nine.
+    routerOptions: { maxParamLength: 255 * 9 },
+    frameworkErrors: handleError,
+  });
+  // Fastify accepts plain text by default; every body here is JSON.
+  app.removeContentTypeParser('text/plain');
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler(handleError);
+  app.setNotFoundHandler(handleNotFound);
+
+  // Before authentication, so that a browser can also read a 401 response.
+  await app.register(cors, {
+    origin: config.corsOrigins,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    maxAge: 600,
+  });
+  await addOpenApi(app, { title: `Roomtree ${name}`, version });
+  addAuthentication(app, db, config);
+
+  await app.register(healthRoutes, { db });
+  // biome-ignore lint/nursery/noMisusedPromises: Fastify awaits its plugins.
+  if (routes) await app.register(routes);
+  await app.ready();
+  return app;
+}

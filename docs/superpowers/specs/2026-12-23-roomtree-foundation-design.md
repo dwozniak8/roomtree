@@ -240,7 +240,7 @@ There are no foreign keys between databases, so services clean up their data bas
 
 ## 10. Errors and failures
 
-The format follows RFC 9457 (`application/problem+json`) with the fields `type`, `title`, `status`, `code` and `requestId`. Validation errors also include a list of fields.
+The format follows RFC 9457 (`application/problem+json`) with the fields `type`, `title`, `status`, `code` and `requestId`. `type` is `urn:roomtree:error:<code>`. Validation errors also include `errors`, a list of fields.
 
 | Status | Meaning |
 |---|---|
@@ -249,11 +249,13 @@ The format follows RFC 9457 (`application/problem+json`) with the fields `type`,
 | `403` | insufficient role, disabled or deleted user, invalid room in the token |
 | `404` | the resource does not exist or is not accessible; both look the same |
 | `409` | conflict |
+| `413`, `415` | request body too large, or not JSON |
 | `422` | well-formed request that cannot be carried out |
+| `500` | unexpected error, with no details for the client |
 | `503` | a dependency is unavailable |
 
 - **The `core` database is down:** `503`. A service never grants access without checking.
-- **JWKS does not respond:** the last fetched keys are used, by default for up to an hour after the last successful fetch. After that, `503`.
+- **JWKS does not respond:** the last fetched keys are used, by default for up to an hour after the last successful fetch. After that, `503`. Meanwhile, a token signed with an unknown key gets `503` rather than `401`.
 - Logs are JSON and include `requestId`. They contain no tokens, keys or profile data.
 
 ## 11. `core` migrations
