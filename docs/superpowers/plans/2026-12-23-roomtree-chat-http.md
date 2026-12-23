@@ -28,5 +28,6 @@ This is a record of what was built and decided, not a list of steps.
 
 ## Left for later
 
-- A message that is being sent while its author or a mentioned person is deleted can leave their ID in `mentions` or `room_users`. The row has no content and nobody can see it.
+- A message that is being sent while its author or a mentioned person is deleted can leave their ID in `mentions` or `room_users`. The message then still lists the ID of the deleted person among its `mentions`; there is no profile behind it.
+- If a new thread is deleted before its message has stored the thread's ID, `POST /v1/messages/{id}/thread` answers `message_not_found` once. Repeating it works.
 - **2B:** state in the documentation that `DATABASE_URL` cannot point to PgBouncer in transaction mode, and that `NOTIFY` limits writes per second. Neither applies before `LISTEN` is used.
