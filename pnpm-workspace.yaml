@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - apps/*
+# Optional native addons and postinstall scripts of test-only dependencies.
+ignoredBuiltDependencies:
+  - cpu-features
+  - protobufjs
+  - ssh2
