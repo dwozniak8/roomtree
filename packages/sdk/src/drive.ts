@@ -1,14 +1,28 @@
 import type { Client } from 'openapi-fetch';
 import { createTypedClient, type RoomtreeOptions } from './client.js';
+import { type DirectoryResult, type DirectoryUpload, uploadDirectory } from './directory.js';
 import type { File, Problem, paths } from './drive-schema.js';
 import { sendContent } from './send.js';
 
 export type { RoomtreeOptions } from './client.js';
-export type { File, Member, Problem, paths, Room, User } from './drive-schema.js';
+export {
+  type ChosenFile,
+  type DirectoryProgress,
+  type DirectoryResult,
+  type DirectoryUpload,
+  type FailedFile,
+  type FileWithPath,
+  filesFromEvent,
+} from './directory.js';
+export type { File, Folder, Member, Problem, paths, Room, User } from './drive-schema.js';
 
 export interface Upload {
   /** The room that gets the file, as an ID assigned by Roomtree. */
   roomId: string;
+  /** A folder in the room. The file goes to the top of the room without it. */
+  folderId?: string | null | undefined;
+  /** Names of folders below `folderId`. Missing ones are created. */
+  folderPath?: string[] | undefined;
   /** For example a `File` from `<input type="file">`. */
   file: Blob & { readonly name?: string };
   /** Defaults to the name of `file`. */
@@ -41,13 +55,21 @@ export interface Drive extends Client<paths> {
    * call, and throws when the connection still fails after the last repetition.
    */
   uploadFile(upload: Upload): Promise<UploadResult>;
+  /**
+   * Uploads many files, four at a time, and creates the folders in their paths. One that fails does
+   * not stop the others. It does not throw: `failed` has every file that was not sent, also after
+   * `signal` was aborted.
+   */
+  uploadDirectory(upload: DirectoryUpload): Promise<DirectoryResult>;
 }
 
 /** Creates a client for `drive`. It behaves like the one of `createRoomtree`. */
 export function createDrive(options: RoomtreeOptions): Drive {
   const client = createTypedClient<paths>(options);
+  const send = (upload: Upload) => uploadFile(client, options, upload);
   return Object.assign(client, {
-    uploadFile: (upload: Upload) => uploadFile(client, options, upload),
+    uploadFile: send,
+    uploadDirectory: (upload: DirectoryUpload) => uploadDirectory(send, upload),
   });
 }
 
@@ -56,7 +78,8 @@ async function uploadFile(
   options: RoomtreeOptions,
   upload: Upload,
 ): Promise<UploadResult> {
-  const { roomId, file, name = file.name, sha256, metadata, onProgress, signal } = upload;
+  const { roomId, folderId, folderPath, file, name = file.name } = upload;
+  const { sha256, metadata, onProgress, signal } = upload;
   const contentType = upload.contentType ?? file.type;
   if (!name) throw new TypeError('The file has no name, so `name` is required');
   const announced = await repeat(upload, () =>
@@ -65,6 +88,8 @@ async function uploadFile(
       body: {
         name,
         size: file.size,
+        ...(folderId && { folderId }),
+        ...(folderPath?.length && { folderPath }),
         ...(contentType && { contentType }),
         ...(sha256 && { sha256 }),
         ...(metadata && { metadata }),

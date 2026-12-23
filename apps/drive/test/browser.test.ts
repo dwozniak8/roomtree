@@ -1,7 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sql } from 'drizzle-orm';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { sha256, type TestDrive, testDrive } from './helpers.js';
@@ -146,4 +149,111 @@ test.runIf(browser)('the SDK uploads with progress, and the page shows the image
   const download = page.waitForEvent('download');
   await page.goto(drive.local(result.data.links.download)).catch(() => {});
   expect((await download).suggestedFilename()).toBe(name);
+});
+
+test.runIf(browser)('a chosen and a dropped directory arrive with their folders', async () => {
+  const { room, as } = await drive.space({ ada: 'member' });
+  const { authorization } = await as('ada').headers();
+  const directory = await mkdtemp(join(tmpdir(), 'roomtree-'));
+  const expected: Record<string, string> = {};
+  try {
+    // More files in one directory than a browser reads at once, which is 100.
+    for (let index = 0; index < 120; index += 1) expected[`many/${index}.txt`] = `${index}`;
+    // Chrome hides some of these in `getAsFileSystemHandle`, without an error.
+    for (const name of ['#1?.txt', '12:30.png', 'x.lnk', '~a', 'b.', '100%25']) {
+      expected[`zażółć 日本/a b/${name}`] = 'names';
+    }
+    expected['top.txt'] = 'top';
+    for (const [path, content] of Object.entries({ ...expected, '.DS_Store': 'x' })) {
+      await mkdir(dirname(join(directory, 'Photos', path)), { recursive: true });
+      await writeFile(join(directory, 'Photos', path), content);
+    }
+    await page.setContent(`
+      <input type="file" webkitdirectory>
+      <div style="width:300px;height:300px">drop here</div>
+      <script type="module">
+        import { createDrive, filesFromEvent } from '/dist/drive.js';
+        const drive = createDrive({
+          baseUrl: '${drive.origin}',
+          token: () => '${authorization.slice('Bearer '.length)}',
+        });
+        window.results = {};
+        const upload = async (event) => {
+          event.preventDefault();
+          const progress = [];
+          const files = await filesFromEvent(event);
+          const { data } = await drive.POST('/v1/rooms/{id}/folders', {
+            params: { path: { id: '${room}' } },
+            body: { name: event.type },
+          });
+          const result = await drive.uploadDirectory({
+            roomId: '${room}',
+            folderId: data.id,
+            files,
+            onProgress: (now) => progress.push(now),
+          });
+          window.results[event.type] = {
+            uploaded: result.uploaded.length,
+            failed: result.failed.map(({ path, error }) => [path, error.code ?? error.message]),
+            last: progress.at(-1),
+          };
+        };
+        document.querySelector('input').addEventListener('change', upload);
+        addEventListener('dragover', (event) => event.preventDefault());
+        addEventListener('drop', upload);
+        window.isReady = true;
+      </script>`);
+    await page.waitForFunction('window.isReady');
+    await page.setInputFiles('input', join(directory, 'Photos'));
+    await page.waitForFunction('window.results.change', undefined, { timeout: 20_000 });
+    // Playwright has no drop of real files, but Chrome's own protocol does.
+    const chrome = await page.context().newCDPSession(page);
+    const data = { items: [], files: [join(directory, 'Photos')], dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+      await chrome.send('Input.dispatchDragEvent', { type, x: 100, y: 150, data });
+    }
+    await page.waitForFunction('window.results.drop', undefined, { timeout: 20_000 });
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+
+  const count = Object.keys(expected).length;
+  const totalBytes = Object.values(expected).join('').length;
+  const result = {
+    uploaded: count,
+    failed: [],
+    last: {
+      sentBytes: totalBytes,
+      totalBytes,
+      uploadedFiles: count,
+      failedFiles: 0,
+      totalFiles: count,
+    },
+  };
+  expect(await page.evaluate('window.results')).toEqual({ change: result, drop: result });
+
+  const folders = (await as('ada')('GET', `/v1/rooms/${room}/folders?limit=200`)).body.items as {
+    id: string;
+    parentId: string | null;
+    name: string;
+  }[];
+  const pathOf = (id: string | null): string => {
+    const folder = folders.find((one) => one.id === id);
+    return folder ? `${pathOf(folder.parentId)}${folder.name}/` : '';
+  };
+  const { rows } = await drive.db.execute<{ folder_id: string; name: string; sha256: string }>(
+    sql`select folder_id, name, sha256 from files where room_id = ${room}`,
+  );
+  const stored = rows.map((row) => [`${pathOf(row.folder_id)}${row.name}`, row.sha256]);
+  expect(Object.fromEntries(stored)).toEqual(
+    Object.fromEntries(
+      ['change', 'drop'].flatMap((way) =>
+        Object.entries(expected).map(([path, content]) => [
+          `${way}/Photos/${path}`,
+          sha256(content),
+        ]),
+      ),
+    ),
+  );
+  expect(stored).toHaveLength(2 * count);
 });

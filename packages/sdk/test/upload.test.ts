@@ -80,6 +80,19 @@ test('a file is announced, then sent', async () => {
   expect(requests).toEqual(['POST /v1/rooms/r1/files', 'PUT /v1/files/f1/content']);
 });
 
+test('a file is announced for a folder', async () => {
+  let input: unknown;
+  const { drive } = await script(
+    async (request, response) => {
+      input = JSON.parse(await text(request));
+      await announced(request, response);
+    },
+    json(200, { id: 'f1' }),
+  );
+  await drive.uploadFile({ ...upload, folderId: 'd1', folderPath: ['a', 'b'] });
+  expect(input).toMatchObject({ name: 'a.txt', folderId: 'd1', folderPath: ['a', 'b'] });
+});
+
 test('a transfer is repeated after a lost connection and while a dependency is down', async () => {
   const { requests, drive } = await script(
     problem(503, 'service_unavailable'),

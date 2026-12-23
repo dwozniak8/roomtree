@@ -79,6 +79,36 @@ else image.src = data.links.inline;
   own `fetch` option is then not used for the content. In Node.js, `onProgress` is called only at the
   end.
 
+### Upload a directory
+
+`uploadDirectory` sends many files, four at a time, and creates their folders. `filesFromEvent` reads
+them from a drop or from an `<input type="file" webkitdirectory>`:
+
+```ts
+import { createDrive, filesFromEvent } from '@roomtree/sdk/drive';
+
+element.addEventListener('dragover', (event) => event.preventDefault());
+element.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  // Before any other `await`: afterwards, the browser gives no access to the files.
+  const files = await filesFromEvent(event);
+  const { failed } = await drive.uploadDirectory({
+    roomId,
+    files,
+    onProgress: ({ sentBytes, totalBytes }) => showProgress(sentBytes / totalBytes),
+  });
+  for (const { path, error } of failed) console.error(path, error);
+});
+```
+
+- One failure does not stop the others. `failed` has the `file`, its `path` and the `error`: the answer of
+  drive, or an `Error` if there was none. Pass `failed` as `files` to try these again.
+- `uploadDirectory` does not throw, also when `signal` stops it. `failed` then has all files that were not
+  sent.
+- `folderId` puts everything into an existing folder. `retries` and `retryDelayMs` work as for one file.
+- For files from elsewhere, pass `{ file, path }`, with a path such as `Trip/Beach/sand.txt`.
+- `filesFromEvent` leaves out `.DS_Store` and `Thumbs.db`. Browsers leave out empty directories.
+
 The [drive guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/drive.md) explains files,
 links and limits.
 
