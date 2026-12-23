@@ -82,7 +82,8 @@ async function setUp(app: FastifyInstance, options: AppOptions): Promise<void> {
     origin: config.corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     maxAge: 600,
-    // A request that is not a preflight is passed on, instead of being answered as text.
+    // Every OPTIONS request is answered with 204, also without the preflight headers, instead of
+    // with a 400 in plain text.
     strictPreflight: false,
   });
   await addOpenApi(app, { title: `Roomtree ${name}`, version });
