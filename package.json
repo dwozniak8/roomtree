@@ -11,13 +11,19 @@
     "build": "pnpm -r build",
     "check": "biome check .",
     "fix": "biome check --write .",
+    "prepare": "husky",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/node": "24.19.5",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.1",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
+  },
+  "lint-staged": {
+    "*": "biome check --write --no-errors-on-unmatched --files-ignore-unknown=true"
   }
 }

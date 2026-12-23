@@ -1,5 +1,10 @@
 {
-  "files": { "includes": ["**", "!**/dist", "!**/*.md", "!.claude"] },
+  "files": { "includes": ["**", "!**/dist", "!docs/superpowers", "!.claude"] },
   "formatter": { "indentStyle": "space", "lineWidth": 100 },
-  "javascript": { "formatter": { "quoteStyle": "single" } }
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "linter": {
+    "rules": {
+      "nursery": { "noFloatingPromises": "error", "noMisusedPromises": "error" }
+    }
+  }
 }
