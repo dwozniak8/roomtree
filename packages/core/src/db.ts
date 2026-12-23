@@ -1,35 +1,17 @@
+import { drizzle, type NodePgDatabase, type NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
+import type { PgDatabase } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 
-export type Pool = pg.Pool;
-/** A pool or a client inside a transaction. */
-export type Db = pg.Pool | pg.PoolClient;
+/** A database with its connection pool, available as `$client`. */
+export type Database = NodePgDatabase & { $client: pg.Pool };
+/** A database or a transaction. */
+export type Db = PgDatabase<NodePgQueryResultHKT>;
 
-export function createPool(connectionString: string): Pool {
+export function createDatabase(connectionString: string): Database {
   const pool = new pg.Pool({ connectionString });
   // Without a listener, an error on an idle connection would crash the process.
   pool.on('error', () => {});
-  return pool;
-}
-
-export async function withTransaction<T>(
-  pool: Pool,
-  run: (tx: pg.PoolClient) => Promise<T>,
-): Promise<T> {
-  const tx = await pool.connect();
-  let broken: Error | undefined;
-  try {
-    await tx.query('begin');
-    const result = await run(tx);
-    await tx.query('commit');
-    return result;
-  } catch (error) {
-    await tx.query('rollback').catch((rollbackError: Error) => {
-      broken = rollbackError;
-    });
-    throw error;
-  } finally {
-    tx.release(broken);
-  }
+  return drizzle({ client: pool });
 }
 
 export interface Page<T> {

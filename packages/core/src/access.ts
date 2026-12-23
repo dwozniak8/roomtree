@@ -1,6 +1,9 @@
+import { eq, type SQL, sql } from 'drizzle-orm';
+import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 import { validate as isUuid } from 'uuid';
 import type { Db } from './db.js';
 import { CoreError } from './errors.js';
+import { rooms } from './schema.js';
 
 export type Role = 'viewer' | 'member' | 'admin';
 
@@ -21,6 +24,14 @@ export interface RoomAccess {
   role: Role | null;
 }
 
+/** The user's highest role in a room, including inherited ones, or null without access. */
+export function effectiveRole(
+  userId: string | null,
+  room: { path: AnyPgColumn; accessRootId: AnyPgColumn },
+): SQL<Role | null> {
+  return sql<Role | null>`effective_role(${userId}, ${room.path}, ${room.accessRootId})`;
+}
+
 /**
  * Loads a room and checks the actor's role in it. A room that is missing, in another
  * space or not accessible always gives `room_not_found`, so its existence never leaks.
@@ -33,14 +44,19 @@ export async function authorize(
 ): Promise<RoomAccess> {
   if (!isUuid(roomId)) throw new CoreError('room_not_found');
   const userId = actor.kind === 'user' ? actor.userId : null;
-  const { rows } = await db.query<RoomAccess>(
-    `select id, parent_id as "parentId", space_id as "spaceId",
-       access_root_id as "accessRootId", path, type, is_private as "isPrivate",
-       effective_role($2, path, access_root_id) as role
-     from rooms where id = $1`,
-    [roomId, userId],
-  );
-  const room = rows[0];
+  const [room] = await db
+    .select({
+      id: rooms.id,
+      parentId: rooms.parentId,
+      spaceId: rooms.spaceId,
+      accessRootId: rooms.accessRootId,
+      path: rooms.path,
+      type: rooms.type,
+      isPrivate: rooms.isPrivate,
+      role: effectiveRole(userId, rooms),
+    })
+    .from(rooms)
+    .where(eq(rooms.id, roomId));
   if (!room) throw new CoreError('room_not_found');
   if (actor.kind === 'server') return room;
   if (room.spaceId !== actor.spaceId || !room.role) throw new CoreError('room_not_found');
@@ -54,9 +70,12 @@ export async function authorize(
  */
 export async function lockSpaceOf(tx: Db, roomId: string, mode: 'share' | 'update'): Promise<void> {
   if (!isUuid(roomId)) throw new CoreError('room_not_found');
-  const { rowCount } = await tx.query(
-    `select id from rooms where id = (select space_id from rooms where id = $1) for ${mode}`,
-    [roomId],
-  );
-  if (!rowCount) throw new CoreError('room_not_found');
+  const target = alias(rooms, 'target');
+  const spaceId = tx.select({ id: target.spaceId }).from(target).where(eq(target.id, roomId));
+  const locked = await tx
+    .select({ id: rooms.id })
+    .from(rooms)
+    .where(eq(rooms.id, spaceId))
+    .for(mode);
+  if (!locked.length) throw new CoreError('room_not_found');
 }

@@ -10,6 +10,8 @@
 
 **Spec:** [Foundation design](../specs/2026-12-23-roomtree-foundation-design.md)
 
+> **Superseded in part (2026-12-23):** the database layer now uses Drizzle, and migrations run as a separate deployment step instead of in every service. The code of `db.ts`, `migrate.ts`, `migrations/` and all queries below is historical; behavior and tests still apply. Plan 1B must call `getSchemaState` at startup, never `migrate`.
+
 ## Where this fits
 
 Stage 1 is split into three plans. Each one ends with working, tested software, and the next is written against the code the previous one produced.

@@ -34,7 +34,8 @@ The foundation covers what every service relies on: identity from the adopter's 
 | Permissions | inherited downwards; a private room stops inheritance |
 | Routing | every service has its own address; the dashboard is an optional directory, not a proxy |
 | Data | a shared `core` database and a separate domain database per service |
-| Technology | TypeScript, Fastify, PostgreSQL, pnpm monorepo |
+| Technology | TypeScript, Fastify, PostgreSQL, Drizzle, pnpm monorepo |
+| Migrations | one deliberate deployment step per database; services never migrate the shared database |
 | Project model | open source, Apache 2.0 |
 
 ## 3. Architecture
@@ -257,7 +258,10 @@ The format follows RFC 9457 (`application/problem+json`) with the fields `type`,
 
 ## 11. `core` migrations
 
-- Every service runs them at startup, under a PostgreSQL lock.
+- They have one owner: the `roomtree-core-migrate` command from `core`. A deployment runs it once, before the services start.
+- Services never change the shared schema. At startup they only check it, and refuse to start if migrations are missing.
+- The schema is defined in TypeScript with Drizzle, which generates the SQL migrations and applies them.
+- Until the first release, the initial migration may be regenerated and databases recreated. The rules below apply afterwards.
 - They are forward-only and must be compatible with the previous minor version of the services. Dropping a column therefore takes two releases.
 - A service that encounters a newer schema starts and logs a warning.
 
@@ -293,7 +297,7 @@ With invalid configuration, a service does not start and prints all problems at 
 - **Role from the token:** concurrent space creation, role change, an old token after a member or room is removed, a user attempting to set `externalId`.
 - **Information disclosure:** inaccessible and nonexistent rooms produce the same response, except for `requestId`.
 - **Concurrency:** creating a child room while its branch is changing privacy or being deleted; event order.
-- **Migrations:** several services starting at once, and the previous version running on the new schema.
+- **Migrations:** a schema change without a migration, a service starting on an outdated schema, and the previous version running on the new schema.
 - **End to end:** the definition-of-done scenario runs in CI on Docker Compose.
 
 ## 15. Deployment
@@ -301,7 +305,7 @@ With invalid configuration, a service does not start and prints all problems at 
 - Images for amd64 and arm64, running without root privileges, versioned with SemVer.
 - `/health/live` checks the process, and `/health/ready` also checks the `core` database.
 - Services keep no in-memory state that correctness depends on, so multiple replicas can run.
-- The sample Compose file contains PostgreSQL, the dashboard and a small adopter backend that issues tokens.
+- The sample Compose file contains PostgreSQL, a one-off migration job that must succeed before the services start, the dashboard and a small adopter backend that issues tokens.
 
 ## 16. Open source
 

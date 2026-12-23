@@ -4,5 +4,6 @@ packages:
 # Optional native addons and postinstall scripts of test-only dependencies.
 ignoredBuiltDependencies:
   - cpu-features
+  - esbuild
   - protobufjs
   - ssh2

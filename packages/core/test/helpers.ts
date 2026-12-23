@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { inject } from 'vitest';
 import type { Actor } from '../src/access.js';
-import { createPool, type Pool } from '../src/db.js';
+import { createDatabase, type Database } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
 import { createSpace, type Room } from '../src/rooms.js';
 import { putUser } from '../src/users.js';
@@ -26,13 +26,13 @@ export async function emptyDatabase(): Promise<string> {
   return url.toString();
 }
 
-export async function migratedPool(): Promise<Pool> {
-  const pool = createPool(await emptyDatabase());
-  await migrate(pool);
-  return pool;
+export async function migratedDatabase(): Promise<Database> {
+  const db = createDatabase(await emptyDatabase());
+  await migrate(db);
+  return db;
 }
 
-export async function seed(pool: Pool, users: string[]): Promise<Room> {
-  for (const id of users) await putUser(pool, id, { name: id });
-  return createSpace(pool, { name: 'Space' });
+export async function seed(db: Database, users: string[]): Promise<Room> {
+  for (const id of users) await putUser(db, id, { name: id });
+  return createSpace(db, { name: 'Space' });
 }

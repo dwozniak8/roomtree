@@ -1,38 +1,34 @@
-import { type Pool, withTransaction } from './db.js';
-import { type Migration, migrations } from './migrations/index.js';
+import { fileURLToPath } from 'node:url';
+import { sql } from 'drizzle-orm';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { migrate as runMigrations } from 'drizzle-orm/node-postgres/migrator';
+import type { Database, Db } from './db.js';
 
-const MIGRATION_LOCK = 7_266_001;
+const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
 
-export interface MigrationResult {
-  applied: number[];
-  /** True when a newer version of Roomtree has already migrated this database. */
-  schemaIsNewer: boolean;
+/** Run it as one deliberate deployment step. Services must not call it when they start. */
+export async function migrate(db: Database): Promise<void> {
+  await runMigrations(db, { migrationsFolder });
 }
 
-export function migrate(
-  pool: Pool,
-  known: readonly Migration[] = migrations,
-): Promise<MigrationResult> {
-  return withTransaction(pool, async (tx) => {
-    await tx.query('select pg_advisory_xact_lock($1)', [MIGRATION_LOCK]);
-    await tx.query(`create table if not exists core_migrations (
-      id integer primary key,
-      name text not null,
-      applied_at timestamptz not null default now()
-    )`);
-    const { rows } = await tx.query<{ id: number }>('select id from core_migrations');
-    const done = new Set(rows.map((row) => row.id));
-    const applied: number[] = [];
-    for (const migration of known) {
-      if (done.has(migration.id)) continue;
-      await tx.query(migration.sql);
-      await tx.query('insert into core_migrations (id, name) values ($1, $2)', [
-        migration.id,
-        migration.name,
-      ]);
-      applied.push(migration.id);
-    }
-    const newest = Math.max(0, ...known.map((migration) => migration.id));
-    return { applied, schemaIsNewer: [...done].some((id) => id > newest) };
-  });
+/**
+ * - `outdated`: migrations are missing, so a service must not start
+ * - `current`: the schema matches this version
+ * - `newer`: a later version has migrated the database, which this version still supports
+ */
+export type SchemaState = 'outdated' | 'current' | 'newer';
+
+/** Lets a service check the schema when it starts, without changing it. */
+export async function getSchemaState(db: Db): Promise<SchemaState> {
+  const table = await db.execute<{ found: boolean }>(
+    sql`select to_regclass('drizzle.__drizzle_migrations') is not null as found`,
+  );
+  if (!table.rows[0]?.found) return 'outdated';
+  const { rows } = await db.execute<{ latest: string | null }>(
+    sql`select max(created_at) as latest from drizzle.__drizzle_migrations`,
+  );
+  const applied = Number(rows[0]?.latest ?? 0);
+  const expected = readMigrationFiles({ migrationsFolder }).at(-1)?.folderMillis ?? 0;
+  if (applied < expected) return 'outdated';
+  return applied > expected ? 'newer' : 'current';
 }

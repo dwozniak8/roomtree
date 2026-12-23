@@ -25,8 +25,10 @@ export class CoreError extends Error {
   }
 }
 
+/** Drizzle wraps PostgreSQL errors, so the code sits on the cause. */
 export function hasPgCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
+  if (!(error instanceof Error)) return false;
+  return ('code' in error && error.code === code) || hasPgCode(error.cause, code);
 }
 
 export const UNIQUE_VIOLATION = '23505';

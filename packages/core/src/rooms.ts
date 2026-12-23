@@ -1,19 +1,12 @@
+import { and, arrayContains, asc, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
-import { type Actor, authorize, lockSpaceOf, type Role } from './access.js';
-import {
-  type Db,
-  type Page,
-  type PageRequest,
-  type Pool,
-  pageLimit,
-  toPage,
-  withTransaction,
-} from './db.js';
+import { type Actor, authorize, effectiveRole, lockSpaceOf, type Role } from './access.js';
+import { type Database, type Db, type Page, type PageRequest, pageLimit, toPage } from './db.js';
 import { CoreError, hasPgCode, UNIQUE_VIOLATION } from './errors.js';
 import { lockEvents } from './events.js';
 import { assertCanAdd, writeMembership } from './members.js';
-
-export type Metadata = Record<string, unknown>;
+import { deletedRooms, events, type Metadata, memberships, now, rooms } from './schema.js';
 
 export interface Room {
   id: string;
@@ -54,47 +47,68 @@ export interface RoomPatch {
 
 export const MAX_METADATA_BYTES = 16 * 1024;
 
-// $1 is always the user ID, or null for the server.
-const SELECT_ROOM = `
-  select r.id, r.space_id as "spaceId", r.type, r.name, r.is_private as "isPrivate",
-    r.external_id as "externalId", r.metadata,
-    r.created_at as "createdAt", r.updated_at as "updatedAt",
-    effective_role($1, r.path, r.access_root_id) as role,
-    case when $1::text is null
-        or effective_role($1, parent.path, parent.access_root_id) is not null
-      then r.parent_id end as "parentId"
-  from rooms r left join rooms parent on parent.id = r.parent_id`;
+const parent = alias(rooms, 'parent');
+
+/** Rooms as seen by a user, or by the server when `userId` is null. */
+function selectRooms(db: Db, userId: string | null) {
+  return db
+    .select({
+      id: rooms.id,
+      parentId: sql<string | null>`case when ${userId}::text is null
+        or ${effectiveRole(userId, parent)} is not null then ${rooms.parentId} end`,
+      spaceId: rooms.spaceId,
+      type: rooms.type,
+      name: rooms.name,
+      isPrivate: rooms.isPrivate,
+      externalId: rooms.externalId,
+      metadata: rooms.metadata,
+      createdAt: rooms.createdAt,
+      updatedAt: rooms.updatedAt,
+      role: effectiveRole(userId, rooms),
+    })
+    .from(rooms)
+    .leftJoin(parent, eq(parent.id, rooms.parentId));
+}
 
 function userIdOf(actor: Actor): string | null {
   return actor.kind === 'user' ? actor.userId : null;
 }
 
-function roomCursor(page: PageRequest): string | null {
+function afterCursor(page: PageRequest) {
   // A malformed cursor starts from the beginning instead of failing inside PostgreSQL.
-  return page.cursor && isUuid(page.cursor) ? page.cursor : null;
+  return page.cursor && isUuid(page.cursor) ? gt(rooms.id, page.cursor) : undefined;
 }
 
-function serializeMetadata(metadata: Metadata): string {
-  const json = JSON.stringify(metadata);
-  if (Buffer.byteLength(json) > MAX_METADATA_BYTES) throw new CoreError('metadata_too_large');
-  return json;
+function assertMetadataSize(metadata: Metadata): void {
+  if (Buffer.byteLength(JSON.stringify(metadata)) > MAX_METADATA_BYTES) {
+    throw new CoreError('metadata_too_large');
+  }
 }
 
 async function readRoom(db: Db, actor: Actor, id: string): Promise<Room> {
-  const { rows } = await db.query<Room>(`${SELECT_ROOM} where r.id = $2`, [userIdOf(actor), id]);
-  if (!rows[0]) throw new CoreError('room_not_found');
-  return rows[0];
+  const [room] = await selectRooms(db, userIdOf(actor)).where(eq(rooms.id, id));
+  if (!room) throw new CoreError('room_not_found');
+  return room;
 }
 
 /** Inserts a space. Returns null when `externalId` is already taken. */
 export async function insertSpace(db: Db, input: SpaceInput): Promise<string | null> {
+  const { name, externalId, metadata = {} } = input;
+  assertMetadataSize(metadata);
   const id = uuidv7();
-  const { rowCount } = await db.query(
-    `insert into rooms (id, space_id, access_root_id, path, type, name, external_id, metadata)
-     values ($1, $1, $1, array[$1::uuid], 'space', $2, $3, $4)
-     on conflict (external_id) do nothing`,
-    [id, input.name, input.externalId ?? null, serializeMetadata(input.metadata ?? {})],
-  );
+  const { rowCount } = await db
+    .insert(rooms)
+    .values({
+      id,
+      spaceId: id,
+      accessRootId: id,
+      path: [id],
+      type: 'space',
+      name,
+      externalId,
+      metadata,
+    })
+    .onConflictDoNothing({ target: rooms.externalId });
   return rowCount ? id : null;
 }
 
@@ -111,14 +125,16 @@ export async function listSpaces(
   page: PageRequest & { externalId?: string | undefined } = {},
 ): Promise<Page<Room>> {
   const limit = pageLimit(page);
-  const { rows } = await db.query<Room>(
-    `${SELECT_ROOM}
-     where r.type = 'space'
-       and ($2::text is null or r.external_id = $2)
-       and ($3::uuid is null or r.id > $3)
-     order by r.id limit $4`,
-    [null, page.externalId ?? null, roomCursor(page), limit + 1],
-  );
+  const rows = await selectRooms(db, null)
+    .where(
+      and(
+        eq(rooms.type, 'space'),
+        page.externalId === undefined ? undefined : eq(rooms.externalId, page.externalId),
+        afterCursor(page),
+      ),
+    )
+    .orderBy(asc(rooms.id))
+    .limit(limit + 1);
   return toPage(rows, limit, (room) => room.id);
 }
 
@@ -135,14 +151,17 @@ export async function listChildren(
 ): Promise<Page<Room>> {
   await authorize(db, actor, id, 'viewer');
   const limit = pageLimit(page);
-  const { rows } = await db.query<Room>(
-    `${SELECT_ROOM}
-     where r.parent_id = $2
-       and ($1::text is null or effective_role($1, r.path, r.access_root_id) is not null)
-       and ($3::uuid is null or r.id > $3)
-     order by r.id limit $4`,
-    [userIdOf(actor), id, roomCursor(page), limit + 1],
-  );
+  const userId = userIdOf(actor);
+  const rows = await selectRooms(db, userId)
+    .where(
+      and(
+        eq(rooms.parentId, id),
+        userId === null ? undefined : isNotNull(effectiveRole(userId, rooms)),
+        afterCursor(page),
+      ),
+    )
+    .orderBy(asc(rooms.id))
+    .limit(limit + 1);
   return toPage(rows, limit, (room) => room.id);
 }
 
@@ -157,22 +176,30 @@ export async function listEntryRooms(
   page: PageRequest = {},
 ): Promise<Page<Room>> {
   const limit = pageLimit(page);
-  const { rows } = await db.query<Room>(
-    `${SELECT_ROOM}
-     join memberships direct on direct.room_id = r.id
-       and direct.user_id = $1 and direct.role is not null
-     where r.space_id = $2
-       and (r.parent_id is null
-         or effective_role($1, parent.path, parent.access_root_id) is null)
-       and ($3::uuid is null or r.id > $3)
-     order by r.id limit $4`,
-    [actor.userId, actor.spaceId, roomCursor(page), limit + 1],
-  );
+  const { userId, spaceId } = actor;
+  const rows = await selectRooms(db, userId)
+    .innerJoin(
+      memberships,
+      and(
+        eq(memberships.roomId, rooms.id),
+        eq(memberships.userId, userId),
+        isNotNull(memberships.role),
+      ),
+    )
+    .where(
+      and(
+        eq(rooms.spaceId, spaceId),
+        or(isNull(rooms.parentId), isNull(effectiveRole(userId, parent))),
+        afterCursor(page),
+      ),
+    )
+    .orderBy(asc(rooms.id))
+    .limit(limit + 1);
   return toPage(rows, limit, (room) => room.id);
 }
 
 export async function createChild(
-  pool: Pool,
+  db: Database,
   actor: Actor,
   parentId: string,
   input: ChildInput,
@@ -180,31 +207,26 @@ export async function createChild(
   if (actor.kind === 'user' && input.externalId !== undefined) {
     throw new CoreError('external_id_not_allowed');
   }
-  const metadata = serializeMetadata(input.metadata ?? {});
+  const { metadata = {}, isPrivate = false } = input;
+  assertMetadataSize(metadata);
   try {
-    return await withTransaction(pool, async (tx) => {
+    return await db.transaction(async (tx) => {
       await lockSpaceOf(tx, parentId, 'share');
       const parent = await authorize(tx, actor, parentId, 'member');
       const id = uuidv7();
-      const isPrivate = input.isPrivate ?? false;
-      await tx.query(
-        `insert into rooms (id, parent_id, space_id, path, access_root_id, type, name,
-           is_private, external_id, metadata, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          id,
-          parent.id,
-          parent.spaceId,
-          [...parent.path, id],
-          isPrivate ? id : parent.accessRootId,
-          input.type ?? 'room',
-          input.name,
-          isPrivate,
-          input.externalId ?? null,
-          metadata,
-          userIdOf(actor),
-        ],
-      );
+      await tx.insert(rooms).values({
+        id,
+        parentId: parent.id,
+        spaceId: parent.spaceId,
+        path: [...parent.path, id],
+        accessRootId: isPrivate ? id : parent.accessRootId,
+        type: input.type ?? 'room',
+        name: input.name,
+        isPrivate,
+        externalId: input.externalId,
+        metadata,
+        createdBy: userIdOf(actor),
+      });
       for (const member of input.members ?? []) {
         await assertCanAdd(tx, actor, member.userId);
         await writeMembership(tx, id, member.userId, member.role);
@@ -220,13 +242,13 @@ export async function createChild(
 }
 
 export async function updateRoom(
-  pool: Pool,
+  db: Database,
   actor: Actor,
   id: string,
   patch: RoomPatch,
 ): Promise<Room> {
-  const metadata = patch.metadata === undefined ? null : serializeMetadata(patch.metadata);
-  return withTransaction(pool, async (tx) => {
+  if (patch.metadata) assertMetadataSize(patch.metadata);
+  return db.transaction(async (tx) => {
     // Exclusive even for a rename: the room may be the space row itself, and two shared
     // locks upgraded by the update below would deadlock.
     await lockSpaceOf(tx, id, 'update');
@@ -234,62 +256,58 @@ export async function updateRoom(
     if (patch.isPrivate !== undefined && patch.isPrivate !== room.isPrivate) {
       await setPrivacy(tx, actor, room.id, patch.isPrivate);
     }
-    await tx.query(
-      `update rooms set name = coalesce($2, name), metadata = coalesce($3::jsonb, metadata),
-         updated_at = clock_timestamp()
-       where id = $1`,
-      [room.id, patch.name ?? null, metadata],
-    );
+    await tx
+      .update(rooms)
+      .set({ name: patch.name, metadata: patch.metadata, updatedAt: now })
+      .where(eq(rooms.id, room.id));
     return readRoom(tx, actor, room.id);
   });
 }
 
+/** Matches a room and everything below it. */
+function insideBranch(id: string) {
+  return arrayContains(rooms.path, [id]);
+}
+
 async function setPrivacy(tx: Db, actor: Actor, id: string, isPrivate: boolean): Promise<void> {
-  const { rows } = await tx.query<{ type: string; current: string; inherited: string | null }>(
-    `select r.type, r.access_root_id as current, parent.access_root_id as inherited
-     from rooms r left join rooms parent on parent.id = r.parent_id where r.id = $1`,
-    [id],
-  );
-  const room = rows[0];
+  const [room] = await tx
+    .select({ current: rooms.accessRootId, inherited: parent.accessRootId })
+    .from(rooms)
+    .leftJoin(parent, eq(parent.id, rooms.parentId))
+    .where(eq(rooms.id, id));
   if (!room?.inherited) throw new CoreError('space_cannot_be_private');
-  await tx.query('update rooms set is_private = $2 where id = $1', [id, isPrivate]);
+  await tx.update(rooms).set({ isPrivate }).where(eq(rooms.id, id));
   // Rooms below another private room keep that room as their access root.
-  await tx.query(
-    `update rooms set access_root_id = $2
-     where path @> array[$1::uuid] and access_root_id = $3`,
-    [id, isPrivate ? id : room.inherited, room.current],
-  );
+  await tx
+    .update(rooms)
+    .set({ accessRootId: isPrivate ? id : room.inherited })
+    .where(and(insideBranch(id), eq(rooms.accessRootId, room.current)));
   // Without a direct role, the person who closes the room would lock themselves out.
   if (isPrivate && actor.kind === 'user') await writeMembership(tx, id, actor.userId, 'admin');
 }
 
 /** Permanently deletes a room with everything below it. */
-export async function deleteRoom(pool: Pool, actor: Actor, id: string): Promise<void> {
-  await withTransaction(pool, async (tx) => {
+export async function deleteRoom(db: Database, actor: Actor, id: string): Promise<void> {
+  await db.transaction(async (tx) => {
     await lockSpaceOf(tx, id, 'update');
     const room = await authorize(tx, actor, id, 'admin');
     if (actor.kind === 'user') {
       if (room.type === 'space') throw new CoreError('insufficient_role');
-      const hidden = await tx.query(
-        `select 1 from rooms
-         where path @> array[$1::uuid] and effective_role($2, path, access_root_id) is null
-         limit 1`,
-        [id, actor.userId],
-      );
-      if (hidden.rowCount) throw new CoreError('contains_private_rooms');
+      const [hidden] = await tx
+        .select({ id: rooms.id })
+        .from(rooms)
+        .where(and(insideBranch(id), isNull(effectiveRole(actor.userId, rooms))))
+        .limit(1);
+      if (hidden) throw new CoreError('contains_private_rooms');
     }
-    await tx.query(
-      `insert into deleted_rooms (id, external_id, deleted_at)
-       select id, external_id, clock_timestamp() from rooms where path @> array[$1::uuid]`,
-      [id],
-    );
+    await tx.execute(sql`
+      insert into ${deletedRooms} (id, external_id, deleted_at)
+      select ${rooms.id}, ${rooms.externalId}, ${now} from ${rooms} where ${insideBranch(id)}`);
     await lockEvents(tx);
-    await tx.query(
-      `insert into events (type, payload)
-       select 'room.deleted', jsonb_build_object('roomId', id, 'spaceId', space_id)
-       from rooms where path @> array[$1::uuid] order by id`,
-      [id],
-    );
-    await tx.query('delete from rooms where path @> array[$1::uuid]', [id]);
+    await tx.execute(sql`
+      insert into ${events} (type, payload)
+      select 'room.deleted', jsonb_build_object('roomId', ${rooms.id}, 'spaceId', ${rooms.spaceId})
+      from ${rooms} where ${insideBranch(id)} order by ${rooms.id}`);
+    await tx.delete(rooms).where(insideBranch(id));
   });
 }

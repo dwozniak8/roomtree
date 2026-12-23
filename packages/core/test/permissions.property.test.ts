@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Role } from '../src/access.js';
-import type { Pool } from '../src/db.js';
+import type { Database } from '../src/db.js';
 import { putMember, removeMember } from '../src/members.js';
 import {
   createChild,
@@ -13,7 +13,7 @@ import {
   updateRoom,
 } from '../src/rooms.js';
 import { putUser } from '../src/users.js';
-import { migratedPool, server } from './helpers.js';
+import { migratedDatabase, server } from './helpers.js';
 
 const USERS = ['u0', 'u1', 'u2'];
 const ORDER: Role[] = ['viewer', 'member', 'admin'];
@@ -64,17 +64,17 @@ const operation = fc.oneof(
   { weight: 1, arbitrary: fc.record({ op: fc.constant('delete' as const), target }) },
 );
 
-let pool: Pool;
+let db: Database;
 beforeAll(async () => {
-  pool = await migratedPool();
-  for (const id of USERS) await putUser(pool, id, { name: id });
+  db = await migratedDatabase();
+  for (const id of USERS) await putUser(db, id, { name: id });
 });
-afterAll(() => pool.end());
+afterAll(() => db.$client.end());
 
 test('permissions match the reference model', { timeout: 180_000 }, async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(operation, { minLength: 5, maxLength: 30 }), async (operations) => {
-      const space = await createSpace(pool, { name: 'space' });
+      const space = await createSpace(db, { name: 'space' });
       const root: ModelRoom = { id: space.id, parent: null, isPrivate: false, roles: new Map() };
       let rooms = [root];
 
@@ -82,21 +82,21 @@ test('permissions match the reference model', { timeout: 180_000 }, async () => 
         const room = rooms[step.target % rooms.length] as ModelRoom;
         if (step.op === 'create') {
           const { isPrivate } = step;
-          const { id } = await createChild(pool, server, room.id, { name: 'r', isPrivate });
+          const { id } = await createChild(db, server, room.id, { name: 'r', isPrivate });
           rooms.push({ id, parent: room, isPrivate, roles: new Map() });
         } else if (step.op === 'put') {
-          await putMember(pool, server, room.id, step.user, step.role);
+          await putMember(db, server, room.id, step.user, step.role);
           room.roles.set(step.user, step.role);
         } else if (step.op === 'remove') {
           if (!room.roles.delete(step.user)) continue;
-          await removeMember(pool, server, room.id, step.user);
+          await removeMember(db, server, room.id, step.user);
         } else if (room === root) {
           // A space can be neither private nor deleted here.
         } else if (step.op === 'privacy') {
-          await updateRoom(pool, server, room.id, { isPrivate: step.isPrivate });
+          await updateRoom(db, server, room.id, { isPrivate: step.isPrivate });
           room.isPrivate = step.isPrivate;
         } else {
-          await deleteRoom(pool, server, room.id);
+          await deleteRoom(db, server, room.id);
           rooms = rooms.filter((other) => !isInside(other, room));
         }
       }
@@ -108,16 +108,16 @@ test('permissions match the reference model', { timeout: 180_000 }, async () => 
         for (const room of rooms) {
           const role = modelRole(room, userId);
           if (!role) {
-            await expect(getRoom(pool, actor, room.id)).rejects.toMatchObject({
+            await expect(getRoom(db, actor, room.id)).rejects.toMatchObject({
               code: 'room_not_found',
             });
             continue;
           }
-          expect(await getRoom(pool, actor, room.id)).toMatchObject({
+          expect(await getRoom(db, actor, room.id)).toMatchObject({
             role,
             parentId: visible(room.parent) ? room.parent?.id : null,
           });
-          const children = await listChildren(pool, actor, room.id);
+          const children = await listChildren(db, actor, room.id);
           expect(children.items.map((child) => child.id).toSorted()).toEqual(
             rooms
               .filter((r) => r.parent === room && visible(r))
@@ -125,7 +125,7 @@ test('permissions match the reference model', { timeout: 180_000 }, async () => 
               .toSorted(),
           );
         }
-        const entries = await listEntryRooms(pool, actor);
+        const entries = await listEntryRooms(db, actor);
         expect(entries.items.map((entry) => entry.id).toSorted()).toEqual(
           rooms
             .filter((r) => visible(r) && !visible(r.parent))
