@@ -49,8 +49,8 @@ export async function authorize(
 }
 
 /**
- * Structural changes lock the space row. Creating a room takes a shared lock; changing
- * privacy and deleting take an exclusive one, so a branch cannot grow while it changes.
+ * Structural changes lock the space row. Creating a room takes a shared lock; updating
+ * and deleting take an exclusive one, so a branch cannot grow while it changes.
  */
 export async function lockSpaceOf(tx: Db, roomId: string, mode: 'share' | 'update'): Promise<void> {
   if (!isUuid(roomId)) throw new CoreError('room_not_found');

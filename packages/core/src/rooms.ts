@@ -10,6 +10,7 @@ import {
   withTransaction,
 } from './db.js';
 import { CoreError, hasPgCode, UNIQUE_VIOLATION } from './errors.js';
+import { lockEvents } from './events.js';
 import { assertCanAdd, writeMembership } from './members.js';
 
 export type Metadata = Record<string, unknown>;
@@ -43,6 +44,12 @@ export interface ChildInput {
   metadata?: Metadata | undefined;
   externalId?: string | undefined;
   members?: { userId: string; role: Role }[] | undefined;
+}
+
+export interface RoomPatch {
+  name?: string | undefined;
+  isPrivate?: boolean | undefined;
+  metadata?: Metadata | undefined;
 }
 
 export const MAX_METADATA_BYTES = 16 * 1024;
@@ -210,4 +217,79 @@ export async function createChild(
     if (hasPgCode(error, UNIQUE_VIOLATION)) throw new CoreError('external_id_conflict');
     throw error;
   }
+}
+
+export async function updateRoom(
+  pool: Pool,
+  actor: Actor,
+  id: string,
+  patch: RoomPatch,
+): Promise<Room> {
+  const metadata = patch.metadata === undefined ? null : serializeMetadata(patch.metadata);
+  return withTransaction(pool, async (tx) => {
+    // Exclusive even for a rename: the room may be the space row itself, and two shared
+    // locks upgraded by the update below would deadlock.
+    await lockSpaceOf(tx, id, 'update');
+    const room = await authorize(tx, actor, id, 'admin');
+    if (patch.isPrivate !== undefined && patch.isPrivate !== room.isPrivate) {
+      await setPrivacy(tx, actor, room.id, patch.isPrivate);
+    }
+    await tx.query(
+      `update rooms set name = coalesce($2, name), metadata = coalesce($3::jsonb, metadata),
+         updated_at = clock_timestamp()
+       where id = $1`,
+      [room.id, patch.name ?? null, metadata],
+    );
+    return readRoom(tx, actor, room.id);
+  });
+}
+
+async function setPrivacy(tx: Db, actor: Actor, id: string, isPrivate: boolean): Promise<void> {
+  const { rows } = await tx.query<{ type: string; current: string; inherited: string | null }>(
+    `select r.type, r.access_root_id as current, parent.access_root_id as inherited
+     from rooms r left join rooms parent on parent.id = r.parent_id where r.id = $1`,
+    [id],
+  );
+  const room = rows[0];
+  if (!room?.inherited) throw new CoreError('space_cannot_be_private');
+  await tx.query('update rooms set is_private = $2 where id = $1', [id, isPrivate]);
+  // Rooms below another private room keep that room as their access root.
+  await tx.query(
+    `update rooms set access_root_id = $2
+     where path @> array[$1::uuid] and access_root_id = $3`,
+    [id, isPrivate ? id : room.inherited, room.current],
+  );
+  // Without a direct role, the person who closes the room would lock themselves out.
+  if (isPrivate && actor.kind === 'user') await writeMembership(tx, id, actor.userId, 'admin');
+}
+
+/** Permanently deletes a room with everything below it. */
+export async function deleteRoom(pool: Pool, actor: Actor, id: string): Promise<void> {
+  await withTransaction(pool, async (tx) => {
+    await lockSpaceOf(tx, id, 'update');
+    const room = await authorize(tx, actor, id, 'admin');
+    if (actor.kind === 'user') {
+      if (room.type === 'space') throw new CoreError('insufficient_role');
+      const hidden = await tx.query(
+        `select 1 from rooms
+         where path @> array[$1::uuid] and effective_role($2, path, access_root_id) is null
+         limit 1`,
+        [id, actor.userId],
+      );
+      if (hidden.rowCount) throw new CoreError('contains_private_rooms');
+    }
+    await tx.query(
+      `insert into deleted_rooms (id, external_id, deleted_at)
+       select id, external_id, clock_timestamp() from rooms where path @> array[$1::uuid]`,
+      [id],
+    );
+    await lockEvents(tx);
+    await tx.query(
+      `insert into events (type, payload)
+       select 'room.deleted', jsonb_build_object('roomId', id, 'spaceId', space_id)
+       from rooms where path @> array[$1::uuid] order by id`,
+      [id],
+    );
+    await tx.query('delete from rooms where path @> array[$1::uuid]', [id]);
+  });
 }

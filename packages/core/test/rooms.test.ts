@@ -4,11 +4,13 @@ import { putMember } from '../src/members.js';
 import {
   createChild,
   createSpace,
+  deleteRoom,
   getRoom,
   listChildren,
   listEntryRooms,
   listSpaces,
   type Room,
+  updateRoom,
 } from '../src/rooms.js';
 import { as, migratedPool, seed, server } from './helpers.js';
 
@@ -118,5 +120,86 @@ describe('creating', () => {
     await expect(
       createChild(pool, server, space.id, { name: 'r', metadata: { x: 'y'.repeat(16_384) } }),
     ).rejects.toMatchObject({ code: 'metadata_too_large' });
+  });
+});
+
+describe('updating', () => {
+  test('closing a room keeps its editor in and shuts others out, reopening restores them', async () => {
+    const room = await createChild(pool, server, space.id, { name: 'r' });
+    const child = await createChild(pool, server, room.id, { name: 'child' });
+    const closed = await updateRoom(pool, as('ada', space), room.id, { isPrivate: true });
+    expect(closed).toMatchObject({ isPrivate: true, role: 'admin' });
+    expect((await getRoom(pool, as('ada', space), child.id)).role).toBe('admin');
+    await expect(getRoom(pool, as('ben', space), child.id)).rejects.toMatchObject({
+      code: 'room_not_found',
+    });
+    await updateRoom(pool, as('ada', space), room.id, { isPrivate: false });
+    expect((await getRoom(pool, as('ben', space), child.id)).role).toBe('member');
+  });
+
+  test('a space cannot be private', async () => {
+    await expect(updateRoom(pool, server, space.id, { isPrivate: true })).rejects.toMatchObject({
+      code: 'space_cannot_be_private',
+    });
+  });
+
+  test('omitted fields stay unchanged', async () => {
+    const room = await createChild(pool, server, space.id, { name: 'r', metadata: { a: 1 } });
+    const updated = await updateRoom(pool, server, room.id, { name: 'renamed' });
+    expect(updated).toMatchObject({ name: 'renamed', metadata: { a: 1 } });
+  });
+
+  test('concurrent renames of a space do not deadlock', async () => {
+    const target = await createSpace(pool, { name: 'busy' });
+    for (let round = 0; round < 10; round++) {
+      await Promise.all(
+        Array.from({ length: 8 }, (_, i) => updateRoom(pool, server, target.id, { name: `n${i}` })),
+      );
+    }
+  });
+});
+
+describe('deleting', () => {
+  test('removes the branch and records one event per room', async () => {
+    const room = await createChild(pool, server, space.id, { name: 'r' });
+    const child = await createChild(pool, server, room.id, { name: 'child' });
+    await deleteRoom(pool, as('ada', space), room.id);
+    await expect(getRoom(pool, server, child.id)).rejects.toMatchObject({ code: 'room_not_found' });
+    const { rows } = await pool.query(
+      "select payload->>'roomId' as id from events where payload->>'roomId' = any ($1)",
+      [[room.id, child.id]],
+    );
+    expect(rows.map((row) => row.id).toSorted()).toEqual([room.id, child.id].toSorted());
+  });
+
+  test('a user cannot delete hidden rooms or a space, the server can', async () => {
+    const room = await createChild(pool, server, space.id, { name: 'r' });
+    await createChild(pool, server, room.id, { name: 'hidden', isPrivate: true });
+    const ada = as('ada', space);
+    await expect(deleteRoom(pool, ada, room.id)).rejects.toMatchObject({
+      code: 'contains_private_rooms',
+    });
+    await expect(deleteRoom(pool, ada, space.id)).rejects.toMatchObject({
+      code: 'insufficient_role',
+    });
+    await deleteRoom(pool, server, room.id);
+  });
+
+  test('concurrent creation, privacy changes and deletion keep the tree consistent', async () => {
+    for (let round = 0; round < 10; round++) {
+      const room = await createChild(pool, server, space.id, { name: 'r' });
+      await Promise.allSettled([
+        ...Array.from({ length: 5 }, () => createChild(pool, server, room.id, { name: 'c' })),
+        updateRoom(pool, server, room.id, { isPrivate: true }),
+        ...Array.from({ length: 5 }, () => createChild(pool, server, room.id, { name: 'c' })),
+        ...(round % 2 ? [deleteRoom(pool, server, room.id)] : []),
+      ]);
+      const { rows } = await pool.query(
+        'select access_root_id from rooms where path @> array[$1::uuid]',
+        [room.id],
+      );
+      if (round % 2) expect(rows).toEqual([]);
+      else expect(new Set(rows.map((row) => row.access_root_id))).toEqual(new Set([room.id]));
+    }
   });
 });
