@@ -1,7 +1,7 @@
 # Getting started
 
-Run Roomtree on your computer, get a user token, list the rooms and create one. You need Docker,
-`curl` and `jq`.
+Run Roomtree on your computer, get a user token, list the rooms and create one. You need Git,
+Docker with Compose v2, `curl` and `jq`. The ports 3000 and 4000 must be free.
 
 CI runs the `sh` blocks on this page, in order.
 
@@ -21,7 +21,8 @@ This starts PostgreSQL, prepares its schema and runs two servers:
 - `http://localhost:3000` is the Roomtree `dashboard`. It has the routes that every Roomtree
   service has, and a directory of the services.
 - `http://localhost:4000` is [a small backend](../examples/backend/server.js) that stands in for
-  yours. It signs user tokens.
+  yours. It signs user tokens. Its `/token` route signs a token for anyone who asks, so it is an
+  example only and must not be deployed.
 
 ## 2. Get a token
 
@@ -31,6 +32,8 @@ Here, Ada is a member of the room `acme`:
 ```sh
 TOKEN=$(curl -fsS "http://localhost:4000/token?user=ada&room=acme&role=member")
 ```
+
+The token lasts 15 minutes. If a later request returns `401`, run this step again to get a new one.
 
 ## 3. List the rooms
 

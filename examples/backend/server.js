@@ -1,3 +1,4 @@
+// An example only. The /token route signs a token for anyone who asks, so do not deploy this server.
 import { createServer } from 'node:http';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT } from 'jose';
 
@@ -21,8 +22,17 @@ function issueToken({ user, room, role }) {
     .sign(privateKey);
 }
 
-const server = createServer(async (request, response) => {
-  const { pathname, searchParams } = new URL(request.url, issuer);
+function send(response, statusCode, body) {
+  if (response.headersSent) {
+    response.destroy();
+    return;
+  }
+  response.statusCode = statusCode;
+  response.end(body);
+}
+
+async function route(response, url) {
+  const { pathname, searchParams } = url;
   if (pathname === '/.well-known/jwks.json') {
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(keys));
@@ -35,9 +45,23 @@ const server = createServer(async (request, response) => {
     response.end(await issueToken({ user, room, role }));
     return;
   }
-  response.statusCode = pathname === '/token' ? 400 : 404;
-  response.end('Use /token?user=ada&room=acme&role=member\n');
+  send(response, pathname === '/token' ? 400 : 404, 'Use /token?user=ada&room=acme&role=member\n');
+}
+
+const server = createServer((request, response) => {
+  let url;
+  try {
+    url = new URL(request.url, issuer);
+  } catch {
+    send(response, 400, 'The address cannot be parsed\n');
+    return;
+  }
+  route(response, url).catch((error) => {
+    console.error(error);
+    send(response, 500, 'Internal error\n');
+  });
 });
-server.listen(4000);
+// Only this container's network reaches the server. Outside Docker it listens on localhost.
+server.listen(4000, process.env.HOST ?? '127.0.0.1');
 
 process.on('SIGTERM', () => process.exit(0));
