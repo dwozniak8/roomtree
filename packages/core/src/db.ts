@@ -13,7 +13,18 @@ export function createDatabase(connectionString: string): Database {
   // connections, and connections checked out for a transaction, which have no listener of their own.
   pool.on('error', () => {});
   pool.on('connect', (client) => client.on('error', () => {}));
-  return drizzle({ client: pool });
+  const db = drizzle({ client: pool });
+  // Drizzle takes a connection before its `try`, so it loses the connection for good when `begin`
+  // fails, as it does during a database failover. Checking it out here always returns it.
+  db.transaction = async (run, config) => {
+    const client = await pool.connect();
+    try {
+      return await drizzle({ client }).transaction(run, config);
+    } finally {
+      client.release();
+    }
+  };
+  return db;
 }
 
 export interface Page<T> {
