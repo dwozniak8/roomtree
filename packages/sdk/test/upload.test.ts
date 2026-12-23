@@ -1,0 +1,143 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { text } from 'node:stream/consumers';
+import { afterEach, expect, test } from 'vitest';
+import { createDrive } from '../src/drive.js';
+
+type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void;
+
+const closers: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
+});
+
+/** A server that answers the requests in order, and remembers them. */
+async function script(...handlers: Handler[]) {
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    const handler = handlers.shift();
+    if (!handler) response.writeHead(500).end();
+    else void handler(request, response);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  closers.push(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { requests, drive: createDrive({ baseUrl, token: () => 'token' }) };
+}
+
+const json =
+  (status: number, body: object): Handler =>
+  async (request, response) => {
+    await text(request);
+    const type = status < 400 ? 'application/json' : 'application/problem+json';
+    response.writeHead(status, { 'content-type': type }).end(JSON.stringify(body));
+  };
+const problem = (status: number, code: string) => json(status, { status, code });
+const drop: Handler = (request) => {
+  request.destroy();
+};
+
+const announced = json(201, { id: 'f1' });
+const upload = { roomId: 'r1', file: new File(['hello'], 'a.txt', { type: 'text/plain' }) };
+const quick = { ...upload, retryDelayMs: 1 };
+
+test('a file is announced, then sent', async () => {
+  let input: unknown;
+  let sent = '';
+  const { requests, drive } = await script(
+    async (request, response) => {
+      input = JSON.parse(await text(request));
+      await announced(request, response);
+    },
+    async (request, response) => {
+      expect(request.headers.authorization).toBe('Bearer token');
+      expect(request.headers['content-length']).toBe('5');
+      sent = await text(request);
+      response.setHeader('content-type', 'application/json');
+      response.end('{"id":"f1","sha256":"x"}');
+    },
+  );
+  const progress: number[] = [];
+  const { data, error } = await drive.uploadFile({
+    ...upload,
+    metadata: { a: 1 },
+    onProgress: ({ sentBytes, totalBytes }) => progress.push(sentBytes, totalBytes),
+  });
+  expect(error).toBeUndefined();
+  expect(data).toEqual({ id: 'f1', sha256: 'x' });
+  expect(input).toEqual({
+    name: 'a.txt',
+    size: 5,
+    contentType: 'text/plain',
+    metadata: { a: 1 },
+  });
+  expect(sent).toBe('hello');
+  expect(progress.slice(-2)).toEqual([5, 5]);
+  expect(requests).toEqual(['POST /v1/rooms/r1/files', 'PUT /v1/files/f1/content']);
+});
+
+test('a transfer is repeated after a lost connection and while a dependency is down', async () => {
+  const { requests, drive } = await script(
+    problem(503, 'service_unavailable'),
+    announced,
+    drop,
+    problem(503, 'service_unavailable'),
+    json(200, { id: 'f1' }),
+  );
+  expect((await drive.uploadFile(quick)).data).toEqual({ id: 'f1' });
+  expect(requests).toHaveLength(5);
+});
+
+test('a repeated transfer that had already succeeded is a success', async () => {
+  const { requests, drive } = await script(
+    announced,
+    drop,
+    problem(409, 'file_already_uploaded'),
+    json(200, { id: 'f1', sha256: 'x' }),
+  );
+  expect((await drive.uploadFile(quick)).data).toEqual({ id: 'f1', sha256: 'x' });
+  expect(requests.at(-1)).toBe('GET /v1/files/f1');
+});
+
+test('an error that would not go away is not repeated', async () => {
+  const full = await script(problem(422, 'space_full'));
+  expect((await full.drive.uploadFile(quick)).error?.code).toBe('space_full');
+  expect(full.requests).toHaveLength(1);
+});
+
+test('a transfer that fails for good gives the reserved space back', async () => {
+  const { requests, drive } = await script(
+    announced,
+    problem(503, 'service_unavailable'),
+    problem(503, 'service_unavailable'),
+    (_request, response) => void response.writeHead(204).end(),
+  );
+  const { error } = await drive.uploadFile({ ...quick, retries: 1 });
+  expect(error?.code).toBe('service_unavailable');
+  expect(requests.at(-1)).toBe('DELETE /v1/files/f1');
+});
+
+test('an answer from a proxy is a problem too', async () => {
+  const { drive } = await script(announced, (_request, response) => {
+    response.writeHead(413, { 'content-type': 'text/html' }).end('<h1>Too large</h1>');
+  });
+  const { error } = await drive.uploadFile(quick);
+  expect(error).toMatchObject({ status: 413, code: 'unexpected_response' });
+});
+
+test('an upload can be aborted', async () => {
+  const controller = new AbortController();
+  const { requests, drive } = await script(
+    announced,
+    () => controller.abort(new Error('stopped')),
+    (_request, response) => void response.writeHead(204).end(),
+  );
+  await expect(drive.uploadFile({ ...quick, signal: controller.signal })).rejects.toThrow(
+    'stopped',
+  );
+  expect(requests.at(-1)).toBe('DELETE /v1/files/f1');
+});

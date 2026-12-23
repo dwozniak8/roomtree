@@ -47,6 +47,41 @@ When the response did not come from Roomtree, such as a proxy's, or when it is a
 returns the error code `unexpected_response`. A redirect usually means that `baseUrl` is wrong, for
 example `http` instead of `https`.
 
+### Upload a file
+
+`@roomtree/sdk/drive` has a client for the `drive` service. It has all of its routes, and
+`uploadFile`, which announces a file and sends its content:
+
+```ts
+import { createDrive } from '@roomtree/sdk/drive';
+
+const drive = createDrive({
+  baseUrl: 'https://drive.example.com',
+  token: () => getRoomtreeToken(),
+});
+
+const { data, error } = await drive.uploadFile({
+  roomId,
+  file: input.files[0],
+  onProgress: ({ sentBytes, totalBytes }) => showProgress(sentBytes / totalBytes),
+});
+if (error) console.error(error.code);
+else image.src = data.links.inline;
+```
+
+- After a lost connection or a temporary error, it repeats the request up to 3 times, with growing
+  pauses. A repeated transfer starts from the beginning. Change this with `retries` and
+  `retryDelayMs`.
+- When the upload fails for good, it deletes the announced file again. If the connection still fails
+  after the last repetition, the call throws.
+- `signal`, an `AbortSignal`, stops the upload.
+- In a browser it sends the content with `XMLHttpRequest`, because `fetch` cannot report progress. Your
+  own `fetch` option is then not used for the content. In Node.js, `onProgress` is called only at the
+  end.
+
+The [drive guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/drive.md) explains files,
+links and limits.
+
 ## In your backend
 
 ```ts
@@ -67,5 +102,5 @@ The server key gives full access to every space. Never send it to a browser.
 
 ## Changing the API
 
-`src/schema.ts` is generated. After changing a route, run `pnpm generate` in the repository root
+`src/schema.ts` and `src/drive-schema.ts` are generated. After changing a route, run `pnpm generate` in the repository root
 and commit the result.

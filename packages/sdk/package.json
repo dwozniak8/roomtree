@@ -13,6 +13,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./drive": {
+      "types": "./dist/drive.d.ts",
+      "default": "./dist/drive.js"
     }
   },
   "files": [
@@ -21,7 +25,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "generate": "openapi-typescript ../../docs/api/dashboard.yaml -o src/schema.ts --root-types --root-types-no-schema-prefix && biome check --write src/schema.ts",
+    "generate": "openapi-typescript ../../docs/api/dashboard.yaml -o src/schema.ts --root-types --root-types-no-schema-prefix && openapi-typescript ../../docs/api/drive.yaml -o src/drive-schema.ts --root-types --root-types-no-schema-prefix && biome check --write src/schema.ts src/drive-schema.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },
