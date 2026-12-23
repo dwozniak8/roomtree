@@ -16,7 +16,7 @@
 |---|---|---|
 | [1A](2026-12-23-roomtree-core.md) | `@roomtree/core` | done |
 | [1B](2026-12-23-roomtree-service-kit.md) | `@roomtree/service-kit` and the `dashboard` container | done |
-| **1C (this one)** | SDK, integration guide, Docker Compose, CI, open source files | |
+| **1C (this one)** | SDK, integration guide, Docker Compose, CI, open source files | done |
 
 This completes stage 1, except for the first release. Before that release, the work listed under "Before the first release" in plan 1B has to be done. Publishing the packages to npm is also decided then.
 
