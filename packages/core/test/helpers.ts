@@ -7,7 +7,7 @@ import { putUser } from '../src/users.js';
 
 export const server: Actor = { kind: 'server' };
 
-export function as(userId: string, space: Room): Actor {
+export function as(userId: string, space: Room): Extract<Actor, { kind: 'user' }> {
   return { kind: 'user', userId, spaceId: space.id };
 }
 

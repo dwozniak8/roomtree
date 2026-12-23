@@ -11,9 +11,12 @@ export {
 export { CoreError, type CoreErrorCode, isUnavailable, isUnstorableText } from './errors.js';
 export { type CoreEvent, consumeEvents, registerConsumer } from './events.js';
 export { type Identity, resolveIdentity, type TokenClaims } from './identity.js';
+export { accessibleRooms, directRooms, type UserAccess, usersWithAccess } from './lookup.js';
 export { listMembers, type Member, putMember, removeMember } from './members.js';
 export { getSchemaState, migrate, type SchemaState } from './migrate.js';
+export { type MigrationCommand, runMigrationCommand } from './migrate-command.js';
 export {
+  assertMetadataSize,
   type ChildInput,
   createChild,
   createSpace,

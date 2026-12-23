@@ -80,6 +80,8 @@ export const memberships = pgTable(
     // Null after removal: updatedAt then stops older tokens from restoring access.
     role: roomRole(),
     updatedAt: timestamptz('updated_at').notNull(),
+    // When the person last went from having no role here to having one.
+    addedAt: timestamptz('added_at').notNull().default(now),
   },
   (t) => [primaryKey({ columns: [t.roomId, t.userId] }), index('memberships_user').on(t.userId)],
 );

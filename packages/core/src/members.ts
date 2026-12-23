@@ -50,6 +50,10 @@ export async function listMembers(
   return toPage(rows, limit, (member) => member.userId);
 }
 
+/** For an update of a membership: a person who already has a role keeps their time of adding. */
+export const keepAddedAt = sql`case when ${memberships.role} is null then ${now}
+  else ${memberships.addedAt} end`;
+
 /** Writes a direct membership without checking the actor. */
 export async function writeMembership(
   tx: Db,
@@ -62,7 +66,7 @@ export async function writeMembership(
     .values({ roomId, userId, role, updatedAt: now })
     .onConflictDoUpdate({
       target: [memberships.roomId, memberships.userId],
-      set: { role, updatedAt: now },
+      set: { role, updatedAt: now, addedAt: keepAddedAt },
     });
 }
 

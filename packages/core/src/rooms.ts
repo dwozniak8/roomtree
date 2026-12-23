@@ -79,7 +79,8 @@ function afterCursor(page: PageRequest) {
   return page.cursor && isUuid(page.cursor) ? gt(rooms.id, page.cursor) : undefined;
 }
 
-function assertMetadataSize(metadata: Metadata): void {
+/** Refuses metadata over 16 KB, or nested too deeply to be stored. */
+export function assertMetadataSize(metadata: Metadata): void {
   if (serializedSize(metadata) > MAX_METADATA_BYTES) throw new CoreError('metadata_too_large');
 }
 

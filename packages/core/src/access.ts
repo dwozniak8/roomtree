@@ -26,7 +26,7 @@ export interface RoomAccess {
 
 /** The user's highest role in a room, including inherited ones, or null without access. */
 export function effectiveRole(
-  userId: string | null,
+  userId: string | AnyPgColumn | null,
   room: { path: AnyPgColumn; accessRootId: AnyPgColumn },
 ): SQL<Role | null> {
   return sql<Role | null>`effective_role(${userId}, ${room.path}, ${room.accessRootId})`;
