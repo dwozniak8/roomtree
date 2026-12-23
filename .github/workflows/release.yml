@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   image:
     name: Image of ${{ matrix.app }}
-    if: github.repository == 'dwozniak8/roomtree'
+    if: github.repository == 'roomtree-dev/roomtree'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -39,7 +39,7 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: metadata
         with:
-          images: ghcr.io/dwozniak8/roomtree-${{ matrix.app }}
+          images: ghcr.io/roomtree-dev/roomtree-${{ matrix.app }}
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}}

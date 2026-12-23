@@ -1,7 +1,7 @@
 # @roomtree/sdk
 
 A typed client for the HTTP API of Roomtree services. It works in browsers and in Node.js. The
-types come from the [OpenAPI document](https://github.com/dwozniak8/roomtree/blob/main/docs/api/dashboard.yaml).
+types come from the [OpenAPI document](https://github.com/roomtree-dev/roomtree/blob/main/docs/api/dashboard.yaml).
 
 ## Install
 
@@ -9,7 +9,7 @@ The package is not on npm yet. Until it is, build it from the repository, with N
 pnpm 10:
 
 ```console
-git clone https://github.com/dwozniak8/roomtree.git
+git clone https://github.com/roomtree-dev/roomtree.git
 cd roomtree
 pnpm install
 pnpm --filter @roomtree/sdk build
@@ -40,7 +40,7 @@ else console.log(data.items);
 
 A call returns `data` or `error`. It throws when there is no complete, valid response (for example
 without a network connection), or when `token` throws. The
-[error reference](https://github.com/dwozniak8/roomtree/blob/main/docs/errors.md) explains every
+[error reference](https://github.com/roomtree-dev/roomtree/blob/main/docs/errors.md) explains every
 `error.code`.
 
 When the response did not come from Roomtree, such as a proxy's, or when it is a redirect, the call

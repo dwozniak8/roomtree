@@ -16,7 +16,7 @@ concurrency:
 jobs:
   upload:
     name: Prepare the website
-    if: github.repository == 'dwozniak8/roomtree'
+    if: github.repository == 'roomtree-dev/roomtree'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

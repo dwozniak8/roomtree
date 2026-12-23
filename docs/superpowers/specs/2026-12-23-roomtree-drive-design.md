@@ -240,7 +240,7 @@ Drive reads the `core` events with the consumer that `core` already provides.
 
 ## 9. Previews and virus scanning
 
-Drive first only stores files and serves them as they are. Support for file types and their previews is a [later task](https://github.com/dwozniak8/roomtree/issues/33). A file is available to the room as soon as it is uploaded, and the documentation says clearly that it has not been scanned.
+Drive first only stores files and serves them as they are. Support for file types and their previews is a [later task](https://github.com/roomtree-dev/roomtree/issues/33). A file is available to the room as soon as it is uploaded, and the documentation says clearly that it has not been scanned.
 
 - **Previews:** `inline` shows the original image. A frontend that shows many large photos will load slowly. An adopter can run an image proxy, such as imgproxy, next to drive.
 - **Scanning:** ClamAV recommends 3 to 4 GB of memory, more than the rest of Roomtree needs. If it is added, it belongs between steps 3 and 4 of section 5.2, as an optional setting: a file simply appears later.

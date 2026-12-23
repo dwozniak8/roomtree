@@ -4,7 +4,7 @@
   "description": "Typed client for the HTTP API of Roomtree services",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dwozniak8/roomtree.git",
+    "url": "git+https://github.com/roomtree-dev/roomtree.git",
     "directory": "packages/sdk"
   },
   "license": "Apache-2.0",
