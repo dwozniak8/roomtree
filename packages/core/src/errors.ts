@@ -34,7 +34,8 @@ export function hasPgCode(error: unknown, code: string): boolean {
 const UNAVAILABLE =
   /^(08...|53300|57P0[1-3]|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH)$/;
 // `pg` gives these errors no code.
-const UNAVAILABLE_MESSAGE = /^(Connection terminated|timeout exceeded when trying to connect)/;
+const UNAVAILABLE_MESSAGE =
+  /^(Connection terminated|Client has encountered a connection error|timeout exceeded when trying to connect)/;
 
 /** True when the database cannot be reached, as opposed to a query that failed. */
 export function isUnavailable(error: unknown): boolean {

@@ -9,8 +9,10 @@ export type Db = PgDatabase<NodePgQueryResultHKT>;
 
 export function createDatabase(connectionString: string): Database {
   const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5_000 });
-  // Without a listener, an error on an idle connection would crash the process.
+  // Without a listener, an error on a connection would crash the process. That covers idle
+  // connections, and connections checked out for a transaction, which have no listener of their own.
   pool.on('error', () => {});
+  pool.on('connect', (client) => client.on('error', () => {}));
   return drizzle({ client: pool });
 }
 
