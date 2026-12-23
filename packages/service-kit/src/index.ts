@@ -1,7 +1,8 @@
 export { type AppOptions, createApp } from './app.js';
 export { type Access, identityOf } from './auth.js';
-export { type Config, loadConfig } from './config.js';
+export { type Config, loadConfig, StartupError } from './config.js';
 export { ERRORS, type ErrorCode, HttpError } from './errors.js';
+export { acceptRawBody } from './raw-body.js';
 export {
   metadata,
   name,
@@ -14,6 +15,7 @@ export {
   userId,
 } from './schemas.js';
 export {
+  type BackgroundTask,
   type OwnDatabase,
   type RunningService,
   runService,

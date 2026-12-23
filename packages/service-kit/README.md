@@ -42,6 +42,37 @@ await runService({
 An event can arrive more than once, so handling it again must change nothing. The migration command
 is one call of `runMigrationCommand` from `@roomtree/core`.
 
+### A service with further dependencies
+
+A service with its own database can also have variables of its own, another dependency and a
+background task:
+
+```ts
+await runService({
+  name: 'drive',
+  version: '1.0.0',
+  database: { migrationsFolder, migrateCommand: 'roomtree-drive-migrate' },
+  variables: z.object({ S3_BUCKET: z.string('is required') }),
+  connect: async (config) => openStorage(config.own.S3_BUCKET),
+  routes: (core, own, storage) => async (app) => {},
+  onEvent: async (event, own) => {},
+  task: { intervalMs: 10_000, run: async (own, storage, signal) => {} },
+});
+```
+
+- `variables` is checked together with the common variables, so all problems are printed at once. Its
+  messages must not contain the values.
+- `connect` runs before the service listens. Throw a `StartupError` to stop with a message for the
+  operator.
+- `task` runs at the start and after every interval, in each replica. `signal` is aborted when the
+  service stops, and stopping waits for the task to return.
+
+### A route that takes other bodies than JSON
+
+Call `acceptRawBody(app)` in a plugin of its own, and add the routes there. The body is not read or
+limited: the handler reads the stream `request.raw`. When the client disconnects during an upload, the
+service logs `upload_interrupted` at the level `info`.
+
 ## Rules worth knowing
 
 - Every route declares `config.access`: `public`, `user`, `server` or `any`. A route without it
