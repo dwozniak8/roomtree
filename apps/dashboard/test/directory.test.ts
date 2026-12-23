@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createDatabase, type Database, heartbeat, migrate } from '@roomtree/core';
 import { createApp, loadConfig } from '@roomtree/service-kit';
 import { createIssuer, emptyDatabase, ISSUER } from '@roomtree/testing';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { directoryRoutes } from '../src/routes.js';
 
+const manifest = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+const { version } = JSON.parse(manifest) as { version: string };
 const KEY = 'test-server-key';
 const issuer = await createIssuer();
 let db: Database;
@@ -22,7 +25,7 @@ beforeAll(async () => {
     LOG_LEVEL: 'error',
   });
   const routes = directoryRoutes(db);
-  app = await createApp({ name: 'dashboard', version: '1.0.0', config, db, routes });
+  app = await createApp({ name: 'dashboard', version, config, db, routes });
 });
 afterAll(async () => {
   await app.close();
@@ -57,4 +60,10 @@ test('the server key lists services, and a request without credentials is refuse
   const anonymous = await app.inject({ url: '/v1/services' });
   expect(anonymous.statusCode).toBe(401);
   expect(anonymous.json()).toMatchObject({ code: 'credentials_required' });
+});
+
+test('the committed OpenAPI document is up to date', async () => {
+  // After a deliberate change of the API, run `pnpm generate`.
+  const document = app.swagger({ yaml: true });
+  await expect(document).toMatchFileSnapshot('../../../docs/api/dashboard.yaml');
 });

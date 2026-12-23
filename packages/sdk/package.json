@@ -1,0 +1,38 @@
+{
+  "name": "@roomtree/sdk",
+  "version": "0.0.0",
+  "description": "Typed client for the HTTP API of Roomtree services",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dwozniak8/roomtree.git",
+    "directory": "packages/sdk"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "generate": "openapi-typescript ../../docs/api/dashboard.yaml -o src/schema.ts --root-types --root-types-no-schema-prefix && biome check --write src/schema.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@roomtree/core": "workspace:*",
+    "@roomtree/service-kit": "workspace:*",
+    "@roomtree/testing": "workspace:*",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

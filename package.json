@@ -11,6 +11,7 @@
     "build": "pnpm -r build",
     "check": "biome check .",
     "fix": "biome check --write .",
+    "generate": "pnpm build && pnpm --filter @roomtree/dashboard exec vitest run -u && pnpm --filter @roomtree/sdk generate",
     "prepare": "husky",
     "test": "pnpm build && pnpm -r test",
     "typecheck": "pnpm build && pnpm -r typecheck"

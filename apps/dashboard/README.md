@@ -21,8 +21,7 @@ docker build -t roomtree-dashboard -f apps/dashboard/Dockerfile .
 The image also contains the migration command. Run it once per deployment, before any service:
 
 ```sh
-docker run --rm -e CORE_DATABASE_URL roomtree-dashboard \
-  node node_modules/@roomtree/core/dist/migrate-cli.js
+docker run --rm -e CORE_DATABASE_URL roomtree-dashboard roomtree-core-migrate
 ```
 
 Then start the dashboard. Replace the example values with your own:
@@ -43,5 +42,5 @@ docker run -p 3000:3000 \
 | `JWT_ISSUER`                       | expected `iss` claim of user tokens                 |
 | `JWT_JWKS_URL` or `JWT_PUBLIC_KEY` | your JWKS address or PEM public key; exactly one    |
 
-The optional variables, such as `SERVER_KEY_HASHES` for the server key, are described under
-[Configuration](../../packages/service-kit/README.md#configuration) of the service kit.
+The optional variables, such as `SERVER_KEY_HASHES` for the server key, are described in the
+[integration guide](../../docs/integration.md#configure-the-services).
