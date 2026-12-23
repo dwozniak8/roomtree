@@ -132,9 +132,9 @@ test('deeply nested metadata is a client mistake, not a server error', async () 
     });
     return response.statusCode === 201 ? 'created' : response.json().code;
   };
-  // Where the stack runs out depends on who serializes, so every depth up to it is tried.
+  // Where the stack runs out depends on who serializes and on the machine, so start well below it.
   const outcomes = new Set<string>();
-  for (let depth = 4_000; depth <= 8_000; depth += 100) outcomes.add(await create(depth));
+  for (let depth = 100; depth <= 8_000; depth += 100) outcomes.add(await create(depth));
   expect([...outcomes]).toEqual(['created', 'metadata_too_large']);
 });
 
