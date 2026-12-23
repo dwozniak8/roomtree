@@ -1,16 +1,17 @@
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  type CoreEvent,
+  consumeEvents,
   createDatabase,
   type Database,
   getSchemaState,
   HEARTBEAT_INTERVAL_MS,
   heartbeat,
   isUnavailable,
-  type ServiceRegistration,
+  registerConsumer,
 } from '@roomtree/core';
 import closeWithGrace from 'close-with-grace';
-import type { FastifyBaseLogger } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { createApp } from './app.js';
 import { loadConfig, StartupError } from './config.js';
@@ -19,13 +20,39 @@ import { describeError } from './logging.js';
 /** Below the 10 seconds Docker waits before it kills a container. */
 const SHUTDOWN_LIMIT_MS = 8_000;
 
-export interface ServiceOptions {
+/** How soon a service notices an event, and how long it waits after a failure. */
+const EVENT_INTERVAL_MS = 1_000;
+
+export interface OwnDatabase {
+  migrationsFolder: string;
+  /** The command that applies the migrations, for the message about an outdated schema. */
+  migrateCommand: string;
+}
+
+interface CommonOptions {
   /** Identifies the service in the directory. Replicas share it. */
   name: string;
   version: string;
-  /** The routes that only this service has. */
-  routes?: ((db: Database) => FastifyPluginAsyncZod) | undefined;
 }
+
+interface WithoutDatabase extends CommonOptions {
+  database?: undefined;
+  /** The routes that only this service has. */
+  routes?: ((core: Database) => FastifyPluginAsyncZod) | undefined;
+}
+
+interface WithDatabase extends CommonOptions {
+  /** Makes `DATABASE_URL` required. */
+  database: OwnDatabase;
+  routes: (core: Database, own: Database) => FastifyPluginAsyncZod;
+  /**
+   * Handles the events of `core`, at least once and in order, so it must be idempotent. Replicas
+   * share the work.
+   */
+  onEvent: (event: CoreEvent, own: Database) => Promise<void>;
+}
+
+export type ServiceOptions = WithoutDatabase | WithDatabase;
 
 export interface RunningService {
   port: number;
@@ -41,31 +68,74 @@ export async function startService(
   options: ServiceOptions,
   env: NodeJS.ProcessEnv,
 ): Promise<RunningService> {
-  const { name, version, routes } = options;
-  const config = loadConfig(env);
+  const { name, version, database } = options;
+  const config = loadConfig(env, { ownDatabase: Boolean(database) });
   const db = createDatabase(config.coreDatabaseUrl);
+  const ownDb = config.databaseUrl ? createDatabase(config.databaseUrl) : undefined;
   let app: Awaited<ReturnType<typeof createApp>> | undefined;
   try {
     const schema = await getSchemaState(db);
     if (schema === 'outdated') {
       throw new StartupError('The core schema is outdated. Run roomtree-core-migrate first.');
     }
-    const started = await createApp({ name, version, config, db, routes: routes?.(db) });
+    const ownSchema = ownDb && database && (await getSchemaState(ownDb, database.migrationsFolder));
+    if (ownSchema === 'outdated') {
+      throw new StartupError(
+        `The ${name} schema is outdated. Run ${database?.migrateCommand} first.`,
+      );
+    }
+    const started = await createApp({
+      name,
+      version,
+      config,
+      db,
+      ownDb,
+      routes: options.database ? ownDb && options.routes(db, ownDb) : options.routes?.(db),
+    });
     app = started;
     if (schema === 'newer') started.log.warn('The core schema is newer than this service');
+    if (ownSchema === 'newer') started.log.warn(`The ${name} schema is newer than this service`);
+    // Before the first request: later events are then never missed.
+    if (ownDb) await registerConsumer(db, name);
     await started.listen({ host: '0.0.0.0', port: config.port });
-    const leave = joinDirectory(db, { name, version, publicUrl: config.publicUrl }, started.log);
+    const registration = { name, version, publicUrl: config.publicUrl };
+    const stop = [
+      repeat(
+        HEARTBEAT_INTERVAL_MS,
+        () => heartbeat(db, registration),
+        (err) => started.log.warn({ err }, 'The heartbeat failed'),
+      ),
+    ];
+    if (ownDb && options.database) {
+      const { onEvent } = options;
+      stop.push(
+        repeat(
+          EVENT_INTERVAL_MS,
+          (signal) => handleEvents(db, name, (event) => onEvent(event, ownDb), signal),
+          (err) => started.log.error({ err }, 'Handling an event of core failed'),
+        ),
+      );
+    }
     let closing: Promise<void> | undefined;
     return {
       port: (started.server.address() as AddressInfo).port,
       close: () => {
-        closing ??= shutDown([() => started.close(), () => leave(), () => db.$client.end()]);
+        closing ??= shutDown([
+          () => started.close(),
+          () => Promise.all(stop.map((end) => end())),
+          async () => ownDb?.$client.end(),
+          () => db.$client.end(),
+        ]);
         return closing;
       },
     };
   } catch (error) {
     // A failure to close is only printed, so that the startup error stays the one reported.
-    await shutDown([async () => app?.close(), () => db.$client.end()]).catch(printError);
+    await shutDown([
+      async () => app?.close(),
+      async () => ownDb?.$client.end(),
+      () => db.$client.end(),
+    ]).catch(printError);
     throw error;
   }
 }
@@ -120,18 +190,34 @@ function printError(error: unknown): void {
     console.error(error.message);
     return;
   }
-  if (isUnavailable(error)) console.error('Cannot reach the core database');
+  if (isUnavailable(error)) console.error('Cannot reach a database');
   console.error(JSON.stringify(describeError(error)));
 }
 
-/** Reports the service as available until the returned function is called. */
-function joinDirectory(db: Database, service: ServiceRegistration, log: FastifyBaseLogger) {
+/** Handles every waiting event, batch by batch. */
+async function handleEvents(
+  db: Database,
+  service: string,
+  handle: (event: CoreEvent) => Promise<void>,
+  signal: AbortSignal,
+): Promise<void> {
+  while (!signal.aborted && (await consumeEvents(db, service, handle))) {
+    // Another batch may be waiting.
+  }
+}
+
+/** Runs a task now and after every interval, until the returned function is called. */
+function repeat(
+  intervalMs: number,
+  task: (signal: AbortSignal) => Promise<unknown>,
+  onError: (error: unknown) => void,
+): () => Promise<void> {
   const controller = new AbortController();
   const { signal } = controller;
   const loop = async () => {
     while (!signal.aborted) {
-      await heartbeat(db, service).catch((err) => log.warn({ err }, 'The heartbeat failed'));
-      await sleep(HEARTBEAT_INTERVAL_MS, undefined, { signal }).catch(() => {});
+      await task(signal).catch(onError);
+      await sleep(intervalMs, undefined, { signal }).catch(() => {});
     }
   };
   const done = loop();

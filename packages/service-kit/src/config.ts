@@ -3,6 +3,8 @@ import { z } from 'zod';
 
 export interface Config {
   coreDatabaseUrl: string;
+  /** The service's own database. Set only when `loadConfig` was asked for it. */
+  databaseUrl?: string;
   publicUrl: string;
   jwtIssuer: string;
   /** Where the adopter's public keys come from. */
@@ -33,11 +35,12 @@ const list = z
 const required = (check: z.ZodType<string, string>) => z.string('is required').pipe(check);
 const httpUrl = z.url({ protocol: /^https?$/, error: 'must be an http(s) URL' });
 
+const postgresUrl = z.url({ protocol: /^postgres(ql)?$/, error: 'must be a postgres:// URL' });
+
 // Messages never include the value, because it may be a secret.
 const variables = z.object({
-  CORE_DATABASE_URL: required(
-    z.url({ protocol: /^postgres(ql)?$/, error: 'must be a postgres:// URL' }),
-  ),
+  CORE_DATABASE_URL: required(postgresUrl),
+  DATABASE_URL: postgresUrl.optional(),
   PUBLIC_URL: required(httpUrl),
   JWT_ISSUER: z.string('is required'),
   JWT_JWKS_URL: httpUrl.transform((url) => new URL(url)).optional(),
@@ -68,7 +71,10 @@ const variables = z.object({
 });
 
 /** Reads the configuration, or throws a `StartupError` that lists every problem. */
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv,
+  { ownDatabase = false }: { ownDatabase?: boolean } = {},
+): Config {
   // Docker Compose passes unset variables as empty strings.
   const given = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   const result = variables.safeParse(given);
@@ -77,6 +83,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   );
   if (!given.JWT_JWKS_URL === !given.JWT_PUBLIC_KEY) {
     problems.push('JWT_JWKS_URL, JWT_PUBLIC_KEY: set exactly one of them');
+  }
+  if (ownDatabase && !given.DATABASE_URL) problems.push('DATABASE_URL: is required');
+  // Each database has its own migrations, so sharing one would mix them up.
+  if (ownDatabase && given.DATABASE_URL && given.DATABASE_URL === given.CORE_DATABASE_URL) {
+    problems.push('DATABASE_URL: must be a different database than CORE_DATABASE_URL');
   }
   const jwtKeys = result.data?.JWT_JWKS_URL
     ? { url: result.data.JWT_JWKS_URL }
@@ -88,6 +99,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const { data } = result;
   return {
     coreDatabaseUrl: data.CORE_DATABASE_URL,
+    ...(ownDatabase && data.DATABASE_URL && { databaseUrl: data.DATABASE_URL }),
     publicUrl: data.PUBLIC_URL,
     jwtIssuer: data.JWT_ISSUER,
     jwtKeys,
