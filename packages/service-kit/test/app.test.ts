@@ -39,6 +39,8 @@ beforeAll(async () => {
           await getUser(db, 'secret-param').catch((error: unknown) => {
             request.log.error(error);
             request.log.error({ err: error });
+            request.log.error(error, undefined);
+            request.log.error({ err: error }, undefined);
           });
         } finally {
           await db.$client.query('alter table users_moved rename to users');
@@ -236,7 +238,7 @@ test('a query error is logged without its parameters, however it is passed', asy
   logs.length = 0;
   expect((await kit.call({}, 'GET', '/log/query')).status).toBe(200);
   const output = logs.join('');
-  expect(output.match(/"msg":"Failed query"/g)).toHaveLength(2);
+  expect(output.match(/"msg":"Failed query"/g)).toHaveLength(4);
   expect(output).not.toContain('secret-param');
 });
 

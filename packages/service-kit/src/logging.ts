@@ -44,7 +44,8 @@ export const hooks = {
             first.err instanceof Error
           ? first.err
           : undefined;
-    if (!error || args.length > 1) return method.apply(this, args);
+    // Pino also copies the raw message when `undefined` is passed as the message.
+    if (!error || args[1] !== undefined) return method.apply(this, args);
     const entry = first instanceof Error ? { err: first } : first;
     return method.apply(this, [entry, describeError(error).message]);
   },
