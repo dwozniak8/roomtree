@@ -1,7 +1,7 @@
 import type { CoreEvent, Database } from '@roomtree/core';
 import { and, asc, eq, inArray, lte, notExists, type SQL, sql } from 'drizzle-orm';
 import { removeFiles } from './removal.js';
-import { files, now, objects, roomState } from './schema.js';
+import { files, folders, now, objects, roomState } from './schema.js';
 import type { Storage } from './storage.js';
 
 /** How many objects are deleted from the storage at once. */
@@ -10,7 +10,7 @@ const BATCH = 20;
 const RETRY = sql`${now} + interval '1 minute'`;
 
 /**
- * Removes the files of a deleted room. Repeating it changes nothing, and it does not need the
+ * Removes the files and folders of a deleted room. Repeating it changes nothing, and it does not need the
  * storage. The files of a deleted user stay with their rooms.
  */
 export async function handleCoreEvent(event: CoreEvent, db: Database): Promise<void> {
@@ -23,6 +23,7 @@ export async function handleCoreEvent(event: CoreEvent, db: Database): Promise<v
       .values({ roomId, deletedAt: now })
       .onConflictDoUpdate({ target: roomState.roomId, set: { deletedAt: now } });
     await removeFiles(tx, eq(files.roomId, roomId));
+    await tx.delete(folders).where(eq(folders.roomId, roomId));
   });
 }
 

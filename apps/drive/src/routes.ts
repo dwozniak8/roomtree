@@ -24,13 +24,22 @@ import {
   listFiles,
   updateFile,
 } from './files.js';
+import {
+  createFolder,
+  deleteFolder,
+  type Folder,
+  listFolders,
+  MAX_DEPTH,
+  updateFolder,
+} from './folders.js';
 import { LINK_LIFETIME_MS, type Links } from './links.js';
 import { contentDisposition, displayedType, matchesTag, parseRange } from './serving.js';
 import { uploadContent } from './uploads.js';
 
 const MAX_IDS = 100;
 
-const fileName = z
+/** Of a file or a folder. */
+const entryName = z
   .string()
   .min(1)
   .max(255)
@@ -41,6 +50,7 @@ const fileSchema = z
   .object({
     id: z.uuid(),
     roomId: z.uuid(),
+    folderId: z.uuid().nullable().describe('Null at the top of the room'),
     uploaderId: z.string().nullable().describe('Null for a file of the server key'),
     name: z.string(),
     contentType: z.string().describe('What the uploader claims; it is not checked'),
@@ -67,8 +77,38 @@ const fileSchema = z
   })
   .meta({ id: 'File' });
 
+const folderSchema = z
+  .object({
+    id: z.uuid(),
+    roomId: z.uuid(),
+    parentId: z.uuid().nullable().describe('Null at the top of the room'),
+    name: z.string(),
+    createdBy: z.string().nullable().describe('Null for a folder of the server key'),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime(),
+  })
+  .meta({ id: 'Folder' });
+
+const newFolder = z.strictObject({
+  name: entryName,
+  parentId: z.uuid().nullable().optional().describe('Null or missing for the top of the room'),
+});
+
+const folderPatch = z
+  .strictObject({
+    name: entryName.optional(),
+    parentId: z.uuid().nullable().optional().describe('Null moves it to the top of the room'),
+  })
+  .refine((body) => Object.keys(body).length, 'Send at least one field');
+
 const newFile = z.strictObject({
-  name: fileName,
+  name: entryName,
+  folderId: z.uuid().nullable().optional().describe('Null or missing for the top of the room'),
+  folderPath: z
+    .array(entryName)
+    .max(MAX_DEPTH)
+    .optional()
+    .describe('Names of folders below `folderId`; missing ones are created'),
   size: z.int().min(0).describe('In bytes'),
   contentType: z
     .string()
@@ -86,7 +126,8 @@ const newFile = z.strictObject({
 
 const patchBody = z
   .strictObject({
-    name: fileName.optional(),
+    name: entryName.optional(),
+    folderId: z.uuid().nullable().optional().describe('Null moves it to the top of the room'),
     metadata: metadata.optional().describe('Replaces the stored object'),
   })
   .refine((body) => Object.keys(body).length, 'Send at least one field');
@@ -101,19 +142,34 @@ const idsQuery = z.strictObject({
 
 const listQuery = z.strictObject({ limit: pageQuery.shape.limit, cursor: z.uuid().optional() });
 
+const filesQuery = listQuery.extend({
+  folderId: z
+    .union([z.uuid(), z.literal('root')])
+    .optional()
+    .describe('Only the files directly in this folder, or with `root` at the top of the room'),
+});
+
 const contentResponse = {
   description: 'The content, or the requested range of it',
   content: { 'application/octet-stream': { schema: z.any() } },
 };
 
 function toBody(file: File, actor: Actor, links: Links): z.infer<typeof fileSchema> {
-  const { id, roomId, uploaderId, name, contentType, size, sha256, metadata } = file;
+  const { id, roomId, folderId, uploaderId, name, contentType, size, sha256, metadata } = file;
   return {
-    ...{ id, roomId, uploaderId, name, contentType, size, sha256, metadata },
+    ...{ id, roomId, folderId, uploaderId, name, contentType, size, sha256, metadata },
     createdAt: file.createdAt.toISOString(),
     updatedAt: file.updatedAt.toISOString(),
     uploadedAt: file.uploadedAt?.toISOString() ?? null,
     links: file.uploadedAt && linksOf(file, actor, links),
+  };
+}
+
+function toFolderBody(folder: Folder): z.infer<typeof folderSchema> {
+  return {
+    ...folder,
+    createdAt: folder.createdAt.toISOString(),
+    updatedAt: folder.updatedAt.toISOString(),
   };
 }
 
@@ -146,12 +202,15 @@ export function driveRoutes(
           operationId: 'listFiles',
           summary: 'Uploaded files of a room, newest first',
           params: roomParams,
-          querystring: listQuery,
+          querystring: filesQuery,
           response: { 200: pageOf(fileSchema) },
         },
       },
       async ({ actor, params, query }) => {
-        const { items, nextCursor } = await listFiles(drive, actor, params.id, query);
+        const { items, nextCursor } = await listFiles(drive, actor, params.id, {
+          ...query,
+          folderId: query.folderId === 'root' ? null : query.folderId,
+        });
         return { items: items.map((file) => toBody(file, actor, links)), nextCursor };
       },
     );
@@ -211,7 +270,7 @@ export function driveRoutes(
         config: { access: 'any' },
         schema: {
           operationId: 'updateFile',
-          summary: 'Change the name or metadata',
+          summary: 'Rename a file, move it to another folder, or replace its metadata',
           params: roomParams,
           body: patchBody,
           response: { 200: fileSchema },
@@ -234,6 +293,73 @@ export function driveRoutes(
       },
       async ({ actor, params }, reply) => {
         await deleteFile(drive, actor, params.id);
+        return reply.code(204).send();
+      },
+    );
+
+    app.get(
+      '/v1/rooms/:id/folders',
+      {
+        config: { access: 'any' },
+        schema: {
+          operationId: 'listFolders',
+          summary: 'Folders of a room at every level, oldest first',
+          params: roomParams,
+          querystring: listQuery,
+          response: { 200: pageOf(folderSchema) },
+        },
+      },
+      async ({ actor, params, query }) => {
+        const { items, nextCursor } = await listFolders(drive, actor, params.id, query);
+        return { items: items.map(toFolderBody), nextCursor };
+      },
+    );
+
+    app.post(
+      '/v1/rooms/:id/folders',
+      {
+        config: { access: 'any' },
+        schema: {
+          operationId: 'createFolder',
+          summary: 'Create a folder',
+          params: roomParams,
+          body: newFolder,
+          response: { 201: folderSchema },
+        },
+      },
+      async ({ actor, params, body }, reply) =>
+        reply.code(201).send(toFolderBody(await createFolder(drive, actor, params.id, body))),
+    );
+
+    app.patch(
+      '/v1/folders/:id',
+      {
+        config: { access: 'any' },
+        schema: {
+          operationId: 'updateFolder',
+          summary: 'Rename a folder or move it within its room',
+          params: roomParams,
+          body: folderPatch,
+          response: { 200: folderSchema },
+        },
+      },
+      async ({ actor, params, body }) =>
+        toFolderBody(await updateFolder(drive, actor, params.id, body)),
+    );
+
+    app.delete(
+      '/v1/folders/:id',
+      {
+        config: { access: 'any' },
+        schema: {
+          operationId: 'deleteFolder',
+          summary: 'Delete a folder for good, with everything in it',
+          params: roomParams,
+          response: { 204: noContent },
+        },
+      },
+      async ({ actor, params }, reply) => {
+        await deleteFolder(drive, actor, params.id);
         return reply.code(204).send();
       },
     );

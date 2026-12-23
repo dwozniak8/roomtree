@@ -21,6 +21,7 @@ test('a file is announced, uploaded and then visible to the room', async () => {
       ...input,
       id: expect.any(String),
       roomId: room,
+      folderId: null,
       uploaderId: 'ada',
       sha256: null,
       createdAt: expect.any(String),
@@ -160,7 +161,8 @@ test('announcing a file needs a role, a valid name and an allowed size', async (
     { sha256: 'abc' },
     { contentType: 'text' },
     { contentType: 'text/plain\r\nx: y' },
-    { folderId: randomUUID() },
+    { folderId: 'root' },
+    { folder: 'x' },
   ]) {
     expect(await announce(input), JSON.stringify(input)).toMatchObject(
       problem(400, 'validation_failed'),
