@@ -103,6 +103,23 @@ test('a repeated transfer that had already succeeded is a success', async () => 
   expect(requests.at(-1)).toBe('GET /v1/files/f1');
 });
 
+test('a file that is known to be stored is never deleted', async () => {
+  const failing = await script(
+    announced,
+    drop,
+    problem(409, 'file_already_uploaded'),
+    problem(503, 'service_unavailable'),
+    problem(503, 'service_unavailable'),
+  );
+  const { error } = await failing.drive.uploadFile({ ...quick, retries: 1 });
+  expect(error?.code).toBe('service_unavailable');
+  expect(failing.requests.filter((request) => request.startsWith('DELETE'))).toEqual([]);
+
+  const lost = await script(announced, problem(409, 'file_already_uploaded'), drop, drop);
+  await expect(lost.drive.uploadFile({ ...quick, retries: 1 })).rejects.toThrow();
+  expect(lost.requests.filter((request) => request.startsWith('DELETE'))).toEqual([]);
+});
+
 test('an error that would not go away is not repeated', async () => {
   const full = await script(problem(422, 'space_full'));
   expect((await full.drive.uploadFile(quick)).error?.code).toBe('space_full');

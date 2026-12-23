@@ -36,7 +36,8 @@ export type UploadResult = { data: File; error?: undefined } | { data?: undefine
 export interface Drive extends Client<paths> {
   /**
    * Announces a file and sends its content. Temporary failures are repeated. When the upload fails
-   * for good, the announced file is deleted again. Returns `{ data }` or `{ error }`, like every
+   * for good, the announced file is deleted again, unless drive has said that its content is stored
+   * and only loading the file failed. Returns `{ data }` or `{ error }`, like every
    * call, and throws when the connection still fails after the last repetition.
    */
   uploadFile(upload: Upload): Promise<UploadResult>;
@@ -74,6 +75,7 @@ async function uploadFile(
   if (!announced.data) return announced;
   const path = { id: announced.data.id };
   let result: UploadResult | undefined;
+  let isStored = false;
   try {
     result = await repeat(upload, () =>
       sendContent(options, path.id, file, {
@@ -83,13 +85,16 @@ async function uploadFile(
     );
     // An earlier attempt succeeded, but its answer was lost.
     if (result.error?.code === 'file_already_uploaded') {
+      isStored = true;
       result = await repeat(upload, () => client.GET('/v1/files/{id}', { params: { path } }));
       return result;
     }
     return result;
   } finally {
     // Otherwise the space stays reserved for a day. If this fails too, that is what happens.
-    if (!result?.data) await client.DELETE('/v1/files/{id}', { params: { path } }).catch(() => {});
+    if (!result?.data && !isStored) {
+      await client.DELETE('/v1/files/{id}', { params: { path } }).catch(() => {});
+    }
   }
 }
 
