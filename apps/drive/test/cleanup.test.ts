@@ -9,6 +9,8 @@ import { recording, type TestDrive, testDrive } from './helpers.js';
 const { signal } = new AbortController();
 const keys = new Set<string>();
 let down = false;
+/** Objects that the storage never deletes. */
+const stuck = new Set<string>();
 const deleted: string[] = [];
 let drive: TestDrive;
 beforeAll(async () => {
@@ -16,7 +18,7 @@ beforeAll(async () => {
     wrap: (storage) => ({
       ...recording(keys)(storage),
       delete: async (key) => {
-        if (down) throw new HttpError('service_unavailable');
+        if (down || stuck.has(key)) throw new HttpError('service_unavailable');
         deleted.push(key);
         await storage.delete(key);
       },
@@ -54,10 +56,10 @@ test('while the storage is down, objects wait and events are still handled', asy
   await expect(cleanUp(drive.db, drive.storage, signal)).rejects.toMatchObject({
     code: 'service_unavailable',
   });
-  const waiting = sql`select count(*)::int as count from objects where delete_after <= now()`;
+  const waiting = sql`select count(*)::int as count from objects where delete_after is not null`;
   expect((await drive.db.execute(waiting)).rows).toEqual([{ count: 2 }]);
   down = false;
-  await cleanUp(drive.db, drive.storage, signal);
+  await drive.cleanAll();
   expect((await drive.db.execute(waiting)).rows).toEqual([{ count: 0 }]);
 });
 
@@ -80,6 +82,39 @@ test('replicas share the work, also of more than one batch', async () => {
   await Promise.all([1, 2, 3].map(() => cleanUp(drive.db, drive.storage, signal)));
   expect(deleted.sort()).toEqual(ids.sort());
   expect(await drive.storage.get(ids[0] as string, undefined, signal)).toBeNull();
+});
+
+test('objects that cannot be deleted do not hold up the others, and are tried again', async () => {
+  await drive.cleanAll();
+  const add = async (count: number, age: string) => {
+    const ids = Array.from({ length: count }, () => randomUUID());
+    await drive.db.execute(sql`
+      insert into objects select id::uuid, now() - ${age}::interval
+      from unnest(${sql.param(ids)}::text[]) as id`);
+    return ids;
+  };
+  // More than two batches, and all of them come before the good ones.
+  const bad = await add(45, '1 hour');
+  const good = await add(100, '1 minute');
+  /** Those of the objects above that still have a row. */
+  const left = async (condition = sql`true`) => {
+    const { rows } = await drive.db.execute<{ id: string }>(sql`
+      select id from objects
+      where id::text = any(${sql.param([...bad, ...good])}::text[]) and ${condition}`);
+    return rows.map(({ id }) => id).sort();
+  };
+  for (const id of bad) stuck.add(id);
+  deleted.length = 0;
+  await expect(cleanUp(drive.db, drive.storage, signal)).rejects.toMatchObject({
+    code: 'service_unavailable',
+  });
+  expect(deleted.sort()).toEqual(good.sort());
+  expect(await left()).toEqual(bad.sort());
+  // They are due again within minutes.
+  expect(await left(sql`delete_after between now() and now() + interval '5 minutes'`)).toEqual(bad);
+  stuck.clear();
+  await drive.cleanAll();
+  expect(await left()).toEqual([]);
 });
 
 test('a file without content for a day is deleted, and its space is free again', async () => {
