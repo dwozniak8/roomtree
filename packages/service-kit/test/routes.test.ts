@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { type TestApp, testApp } from './helpers.js';
+import { SERVER_KEY, type TestApp, testApp } from './helpers.js';
 
 let kit: TestApp;
 beforeAll(async () => {
@@ -118,6 +118,24 @@ test('a misspelled field and a claimed external ID are refused', async () => {
     status: 422,
     body: { code: 'metadata_too_large' },
   });
+});
+
+test('deeply nested metadata is a client mistake, not a server error', async () => {
+  const { id } = (await kit.asServer('POST', '/v1/spaces', { name: 'Deep' })).body;
+  // Under 16 KB, but too deep for `JSON.stringify`, so it is sent as text.
+  const create = async (depth: number) => {
+    const response = await kit.app.inject({
+      method: 'POST',
+      url: `/v1/rooms/${id}/children`,
+      headers: { 'x-roomtree-key': SERVER_KEY, 'content-type': 'application/json' },
+      payload: `{"name":"a","metadata":{"a":${'['.repeat(depth)}${']'.repeat(depth)}}}`,
+    });
+    return response.statusCode === 201 ? 'created' : response.json().code;
+  };
+  // Where the stack runs out depends on who serializes, so every depth up to it is tried.
+  const outcomes = new Set<string>();
+  for (let depth = 4_000; depth <= 8_000; depth += 100) outcomes.add(await create(depth));
+  expect([...outcomes]).toEqual(['created', 'metadata_too_large']);
 });
 
 test('members are managed by URL-encoded user ID, and only the server sees emails', async () => {

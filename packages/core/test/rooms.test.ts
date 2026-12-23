@@ -121,6 +121,13 @@ describe('creating', () => {
       createChild(db, server, space.id, { name: 'r', metadata: { x: 'y'.repeat(16_384) } }),
     ).rejects.toMatchObject({ code: 'metadata_too_large' });
   });
+
+  test('metadata too deeply nested to serialize is too large', async () => {
+    const metadata = JSON.parse(`{"a":${'['.repeat(100_000)}${']'.repeat(100_000)}}`);
+    await expect(createChild(db, server, space.id, { name: 'r', metadata })).rejects.toMatchObject({
+      code: 'metadata_too_large',
+    });
+  });
 });
 
 describe('updating', () => {

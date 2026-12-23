@@ -80,8 +80,24 @@ function afterCursor(page: PageRequest) {
 }
 
 function assertMetadataSize(metadata: Metadata): void {
-  if (Buffer.byteLength(JSON.stringify(metadata)) > MAX_METADATA_BYTES) {
-    throw new CoreError('metadata_too_large');
+  if (serializedSize(metadata) > MAX_METADATA_BYTES) throw new CoreError('metadata_too_large');
+}
+
+/**
+ * Later steps serialize the metadata again with more of the stack in use, so this check asks for
+ * spare depth: it serializes the value wrapped in that many arrays.
+ */
+const SPARE_DEPTH = 1_000;
+
+function serializedSize(metadata: Metadata): number {
+  let wrapped: unknown = metadata;
+  for (let depth = 0; depth < SPARE_DEPTH; depth += 1) wrapped = [wrapped];
+  try {
+    return Buffer.byteLength(JSON.stringify(wrapped)) - 2 * SPARE_DEPTH;
+  } catch (error) {
+    // Thousands of nested levels overflow the stack. Such metadata cannot be stored either.
+    if (error instanceof RangeError) return Number.POSITIVE_INFINITY;
+    throw error;
   }
 }
 
