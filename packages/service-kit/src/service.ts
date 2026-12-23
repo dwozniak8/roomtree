@@ -74,7 +74,9 @@ async function shutDown(steps: (() => Promise<unknown>)[]): Promise<void> {
     try {
       await step();
     } catch (error) {
-      failure ??= { error };
+      // The first failure is thrown; later ones are printed so that none is lost.
+      if (failure) printError(error);
+      else failure = { error };
     }
   }
   if (failure) throw failure.error;
@@ -91,10 +93,18 @@ export async function runService(options: ServiceOptions): Promise<void> {
     return;
   }
   // Handles SIGINT and SIGTERM, a second signal, and errors, then exits the process.
-  closeWithGrace({ delay: SHUTDOWN_LIMIT_MS, logger: { error: printError } }, async ({ err }) => {
-    if (err) printError(err);
-    await service.close();
-  });
+  closeWithGrace(
+    {
+      delay: SHUTDOWN_LIMIT_MS,
+      logger: { error: printError },
+      // Node documents these signals as unsafe to handle after a real fault.
+      skip: ['SIGSEGV', 'SIGBUS', 'SIGFPE', 'SIGILL'],
+    },
+    async ({ err }) => {
+      if (err) printError(err);
+      await service.close();
+    },
+  );
 }
 
 /** Prints an error without the data it carries. Only known problems get their own text. */
