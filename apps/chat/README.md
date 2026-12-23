@@ -27,7 +27,7 @@ docker run --rm -e DATABASE_URL roomtree-chat roomtree-chat-migrate
 Then start the service. Replace the example values with your own:
 
 ```sh
-docker run -p 3000:3000 \
+docker run -p 3701:3000 \
   -e CORE_DATABASE_URL=postgres://USER:PASSWORD@db.example.com:5432/roomtree \
   -e DATABASE_URL=postgres://USER:PASSWORD@db.example.com:5432/roomtree_chat \
   -e PUBLIC_URL=https://chat.example.com \

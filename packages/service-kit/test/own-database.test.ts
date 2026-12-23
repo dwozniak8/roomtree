@@ -60,6 +60,12 @@ test('a service checks its own schema and handles the events of core', async () 
     );
   }
   await Promise.all(replicas.map((replica) => replica.close()));
+  await vi.waitFor(async () => {
+    const { rows } = await own.$client.query(
+      'select pid from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()',
+    );
+    expect(rows).toEqual([]);
+  });
   await Promise.all([core.$client.end(), own.$client.end()]);
 });
 

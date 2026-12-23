@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { type Actor, effectiveRole, type Role } from './access.js';
 import type { Db } from './db.js';
 import { memberships, rooms, users } from './schema.js';
@@ -70,7 +70,8 @@ export async function accessibleRooms(db: Db, actor: User, roomIds: string[]): P
     .from(rooms)
     .where(
       and(
-        inArray(rooms.id, roomIds),
+        // One parameter, however many rooms there are.
+        sql`${rooms.id} = any(${sql.param(roomIds)}::uuid[])`,
         eq(rooms.spaceId, actor.spaceId),
         isNotNull(effectiveRole(actor.userId, rooms)),
       ),

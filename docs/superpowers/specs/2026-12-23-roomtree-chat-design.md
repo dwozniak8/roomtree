@@ -111,7 +111,7 @@ The server key can use all of these. The access of the caller is that to the mes
 
 ### 5.3 Sending
 
-- A client can set `clientId`, up to 100 characters. Sending the same `clientId` again in the same room as the same author returns the first message with `200` instead of creating another with `201`.
+- A client can set `clientId`, up to 100 characters. Sending the same `clientId` again in the same room as the same author returns the first message with `200` instead of creating another with `201`. This also holds when a person mentioned in it has lost access since.
 - With a user token, the author is the user. With the server key, `authorId` is optional: it names an existing user, or is left out for a system message without an author.
 - Sending a message moves the author's read position to it.
 
@@ -149,7 +149,7 @@ A thread is a room of the type `thread` below the message's room. `POST /v1/mess
 
 **Who follows a room.** The person's own choice comes first. Without one, they follow the room if they have a direct role in it, which includes its creator. Sending a message sets the choice to following, unless the person has chosen to stop. A mention always sets it to following.
 
-**What is unread.** Messages with a `number` above the read position, except the person's own and deleted ones. Without a read position, counting starts at `added_at`, so a new member does not begin with the whole history. When a mention or `PUT .../follow` makes someone follow a room they have never read, their position is set: just before the mentioning message, or at the latest one.
+**What is unread.** Messages with a `number` above the read position, except the person's own and deleted ones. Without a read position, counting starts at `added_at`, so a new member does not begin with the whole history. When a mention or `PUT .../follow` makes someone follow a room they have never read, their position is set: just before the mentioning message, or at the latest one. With a direct role, it is set to where the room was at `added_at`.
 
 - `GET /v1/unread` returns `roomId`, `unreadCount`, `mentionCount` and `lastNumber`. Counting stops at 100, so 100 means "100 or more".
 - It covers only rooms in the token's space that the person can still access.

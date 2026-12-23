@@ -38,6 +38,7 @@ ALTER TABLE "messages" ADD CONSTRAINT "messages_room_id_room_state_room_id_fk" F
 CREATE INDEX "mentions_user" ON "mentions" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "messages_number" ON "messages" USING btree ("room_id","number");--> statement-breakpoint
 CREATE UNIQUE INDEX "messages_change" ON "messages" USING btree ("room_id","change_number");--> statement-breakpoint
+CREATE INDEX "messages_created" ON "messages" USING btree ("room_id","created_at","number");--> statement-breakpoint
 CREATE UNIQUE INDEX "messages_client" ON "messages" USING btree ("room_id",coalesce("author_id", ''),"client_id");--> statement-breakpoint
 CREATE INDEX "messages_thread" ON "messages" USING btree ("thread_id");--> statement-breakpoint
 CREATE INDEX "room_users_user" ON "room_users" USING btree ("user_id");

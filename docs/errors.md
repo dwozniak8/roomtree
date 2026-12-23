@@ -102,7 +102,7 @@ Status 404. The person has no role of their own in this room. They may have an i
 
 Status 422. `mentions` contains someone who cannot read the room, is blocked or does not exist.
 
-**What to do:** Offer only people from `GET /v1/rooms/{id}/members`, or add the person to the room first.
+**What to do:** Offer people from `GET /v1/rooms/{id}/members`, or add the person to the room first. That list also contains blocked people, so if the error remains, send the message without the mention.
 
 ## message_deleted
 

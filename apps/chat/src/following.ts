@@ -2,12 +2,15 @@ import {
   type Actor,
   accessibleRooms,
   authorize,
+  CoreError,
+  type Database,
   type Db,
   directRooms,
   type Page,
   usersWithAccess,
 } from '@roomtree/core';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, type SQL, sql } from 'drizzle-orm';
+import { lockRoom } from './numbers.js';
 import { roomState, roomUsers } from './schema.js';
 
 type User = Extract<Actor, { kind: 'user' }>;
@@ -38,18 +41,27 @@ export async function followAsAuthor(
     });
 }
 
+/** The latest number of the room when the person was added to it, which is where they start. */
+const numberAt = (roomId: SQL, time: SQL) => sql`coalesce((
+  select m.number from messages m where m.room_id = ${roomId} and m.created_at <= ${time}
+  order by m.created_at desc, m.number desc limit 1
+), 0)`;
+
 /**
- * Starts following. `readNumber` applies only to someone who has read nothing and did not follow
- * the room through a direct role. For them, unread messages start at the time they were added.
+ * Starts following. Someone who has read nothing gets a read position: the time they were added,
+ * if they have a direct role in the room, and otherwise `readNumber`.
  */
 export async function follow(
   tx: Db,
   roomId: string,
   userId: string,
-  isDirect: boolean,
+  addedAt: Date | null,
   readNumber: number,
 ): Promise<void> {
-  const start = isDirect ? null : readNumber;
+  const start = addedAt
+    ? sql`least(${numberAt(sql`${roomId}::uuid`, sql`${addedAt.toISOString()}::timestamptz`)},
+        ${readNumber}::bigint)`
+    : sql`${readNumber}::bigint`;
   await tx
     .insert(roomUsers)
     .values({ roomId, userId, following: true, readNumber: start })
@@ -57,56 +69,62 @@ export async function follow(
       target: [roomUsers.roomId, roomUsers.userId],
       set: {
         following: true,
-        readNumber: sql`coalesce(${roomUsers.readNumber}, ${start}::bigint)`,
+        readNumber: sql`coalesce(${roomUsers.readNumber}, excluded.read_number)`,
       },
     });
 }
 
-async function lastNumberOf(db: Db, roomId: string): Promise<number> {
-  const [state] = await db
-    .select({ lastNumber: roomState.lastNumber })
-    .from(roomState)
-    .where(eq(roomState.roomId, roomId));
-  return state?.lastNumber ?? 0;
-}
-
 export async function setFollowing(
   core: Db,
-  db: Db,
+  db: Database,
   actor: User,
   roomId: string,
   following: boolean,
 ): Promise<void> {
   const { userId } = actor;
   await authorize(core, actor, roomId, 'viewer');
-  if (following) {
-    const [access] = await usersWithAccess(core, roomId, [userId]);
-    await follow(db, roomId, userId, Boolean(access?.addedAt), await lastNumberOf(db, roomId));
-    return;
-  }
-  await db
-    .insert(roomUsers)
-    .values({ roomId, userId, following })
-    .onConflictDoUpdate({ target: [roomUsers.roomId, roomUsers.userId], set: { following } });
+  const [access] = following ? await usersWithAccess(core, roomId, [userId]) : [];
+  await db.transaction(async (tx) => {
+    const last = await lockRoom(tx, roomId);
+    if (following) {
+      await follow(tx, roomId, userId, access?.addedAt ?? null, last);
+      return;
+    }
+    await tx
+      .insert(roomUsers)
+      .values({ roomId, userId, following })
+      .onConflictDoUpdate({ target: [roomUsers.roomId, roomUsers.userId], set: { following } });
+  });
 }
 
 /** The position only moves forward, and never past the latest number of the room. */
 export async function markRead(
   core: Db,
-  db: Db,
+  db: Database,
   actor: User,
   roomId: string,
   number: number,
 ): Promise<void> {
   await authorize(core, actor, roomId, 'viewer');
-  const readNumber = Math.min(number, await lastNumberOf(db, roomId));
-  await db
-    .insert(roomUsers)
-    .values({ roomId, userId: actor.userId, readNumber })
-    .onConflictDoUpdate({
-      target: [roomUsers.roomId, roomUsers.userId],
-      set: { readNumber: sql`greatest(${roomUsers.readNumber}, ${readNumber}::bigint)` },
-    });
+  await db.transaction(async (tx) => {
+    // A shared lock is enough to wait for a deletion, and lets many people read at once.
+    const [state] = await tx
+      .select({ lastNumber: roomState.lastNumber, deletedAt: roomState.deletedAt })
+      .from(roomState)
+      .where(eq(roomState.roomId, roomId))
+      .for('share');
+    // Nothing was ever sent here, so there is nothing to read.
+    if (!state) return;
+    if (state.deletedAt) throw new CoreError('room_not_found');
+    const readNumber = Math.min(number, state.lastNumber);
+    await tx
+      .insert(roomUsers)
+      .values({ roomId, userId: actor.userId, readNumber })
+      .onConflictDoUpdate({
+        target: [roomUsers.roomId, roomUsers.userId],
+        set: { readNumber: sql`greatest(${roomUsers.readNumber}, ${readNumber}::bigint)` },
+      });
+  });
 }
 
 /** Followed rooms with something unread, ordered by room ID. */
@@ -135,9 +153,7 @@ export async function listUnread(
   const times = [...since.values()].map((time) => time?.toISOString() ?? null);
 
   const unread = sql`m.room_id = r.room_id and m.deleted_at is null
-    and m.author_id is distinct from ${userId}
-    and case when u.read_number is null then m.created_at > r.since
-      else m.number > u.read_number end`;
+    and m.author_id is distinct from ${userId} and m.number > p.number`;
   const { rows } = await db.execute<
     Record<'room_id' | 'unread' | 'mentioned' | 'last', string>
   >(sql`
@@ -145,6 +161,9 @@ export async function listUnread(
     from unnest(${sql.param(ids)}::uuid[], ${sql.param(times)}::timestamptz[]) as r (room_id, since)
     join room_state s on s.room_id = r.room_id and s.deleted_at is null
     left join room_users u on u.room_id = r.room_id and u.user_id = ${userId}
+    cross join lateral (
+      select coalesce(u.read_number, ${numberAt(sql`r.room_id`, sql`r.since`)}) as number
+    ) p
     cross join lateral (
       select count(*) as unread
       from (select 1 from messages m where ${unread} limit ${MAX_COUNT}) x

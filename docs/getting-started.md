@@ -1,7 +1,7 @@
 # Getting started
 
 Run Roomtree on your computer, get a user token, list the rooms and create one. You need Git,
-Docker with Compose v2, `curl` and `jq`. The ports 3000, 3001 and 4000 must be free.
+Docker with Compose v2, `curl` and `jq`. The ports 3700, 3701 and 3710 must be free.
 
 CI runs the `sh` blocks on this page, in order.
 
@@ -18,10 +18,10 @@ docker compose -f examples/compose.yaml up --build --wait
 
 This starts PostgreSQL, prepares its databases and runs three servers:
 
-- `http://localhost:3000` is the Roomtree `dashboard`. It has the routes that every Roomtree
+- `http://localhost:3700` is the Roomtree `dashboard`. It has the routes that every Roomtree
   service has, and a directory of the services.
-- `http://localhost:3001` is the Roomtree `chat`. [Its guide](chat.md) shows how to send messages.
-- `http://localhost:4000` is [a small backend](../examples/backend/server.js) that stands in for
+- `http://localhost:3701` is the Roomtree `chat`. [Its guide](chat.md) shows how to send messages.
+- `http://localhost:3710` is [a small backend](../examples/backend/server.js) that stands in for
   yours. It signs user tokens. Its `/token` route signs a token for anyone who asks, so it is an
   example only and must not be deployed.
 
@@ -31,7 +31,7 @@ Your backend decides who the user is, which room they start in and what role the
 Here, Ada is a member of the room `acme`:
 
 ```sh
-TOKEN=$(curl -fsS "http://localhost:4000/token?user=ada&room=acme&role=member")
+TOKEN=$(curl -fsS "http://localhost:3710/token?user=ada&room=acme&role=member")
 ```
 
 The token lasts 15 minutes. If a later request returns `401`, run this step again to get a new one.
@@ -39,7 +39,7 @@ The token lasts 15 minutes. If a later request returns `401`, run this step agai
 ## 3. List the rooms
 
 ```sh
-curl -fsS http://localhost:3000/v1/rooms -H "Authorization: Bearer $TOKEN" | jq
+curl -fsS http://localhost:3700/v1/rooms -H "Authorization: Bearer $TOKEN" | jq
 ```
 
 The list has one room, `acme`, of the type `space`. Nobody created it by hand: a token with a
@@ -48,9 +48,9 @@ The list has one room, `acme`, of the type `space`. Nobody created it by hand: a
 ## 4. Create a child room
 
 ```sh
-SPACE=$(curl -fsS http://localhost:3000/v1/rooms -H "Authorization: Bearer $TOKEN" | jq -er '.items[0].id')
+SPACE=$(curl -fsS http://localhost:3700/v1/rooms -H "Authorization: Bearer $TOKEN" | jq -er '.items[0].id')
 
-curl -fsS "http://localhost:3000/v1/rooms/$SPACE/children" \
+curl -fsS "http://localhost:3700/v1/rooms/$SPACE/children" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name": "General"}' | jq
@@ -59,7 +59,7 @@ curl -fsS "http://localhost:3000/v1/rooms/$SPACE/children" \
 Ada created the room, so her `role` in it is `admin`. It is now listed below the space:
 
 ```sh
-curl -fsS "http://localhost:3000/v1/rooms/$SPACE/children" -H "Authorization: Bearer $TOKEN" |
+curl -fsS "http://localhost:3700/v1/rooms/$SPACE/children" -H "Authorization: Bearer $TOKEN" |
   jq -e '.items[] | select(.name == "General")'
 ```
 

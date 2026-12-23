@@ -24,6 +24,9 @@ This is a record of what was built and decided, not a list of steps.
 - **Until 2B, clients ask for changes** with `changedAfter`. The live connection will use the same numbers, so clients keep this code for catching up.
 - **`author_not_allowed` and `empty_message`** were added to the errors of the spec.
 
+- **A deleted user who is restored at once still loses their mentions and read positions.** Erasing a person has to work, even when chat handles the event after the restoration.
+
 ## Left for later
 
+- A message that is being sent while its author or a mentioned person is deleted can leave their ID in `mentions` or `room_users`. The row has no content and nobody can see it.
 - **2B:** state in the documentation that `DATABASE_URL` cannot point to PgBouncer in transaction mode, and that `NOTIFY` limits writes per second. Neither applies before `LISTEN` is used.

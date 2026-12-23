@@ -81,3 +81,23 @@ test('nothing of a deleted message is left', async () => {
   expect(await count('messages', "text like '%secret%' or metadata::text like '%secret%'")).toBe(0);
   expect(await count('mentions', `message_id = '${id}'`)).toBe(0);
 });
+
+// Core still has the room here, as for a request that checked its access just before the deletion.
+test('requests on their way leave nothing behind in a deleted room', async () => {
+  const { room, as } = await chat.space({ ada: 'member', ben: 'member' });
+  const { id } = (await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' })).body;
+  await chat.db.execute(sql`update room_state set deleted_at = now() where room_id = ${room}`);
+  const ben = as('ben');
+  for (const response of [
+    await ben('PUT', `/v1/rooms/${room}/read`, { number: 1 }),
+    await ben('PUT', `/v1/rooms/${room}/follow`),
+    await ben('DELETE', `/v1/rooms/${room}/follow`),
+  ]) {
+    expect(response).toMatchObject({ status: 404, body: { code: 'room_not_found' } });
+  }
+  expect(await count('room_users', `room_id = '${room}' and user_id = 'ben'`)).toBe(0);
+  expect(await as('ada')('PATCH', `/v1/messages/${id}`, { text: 'y' })).toMatchObject({
+    status: 404,
+    body: { code: 'message_not_found' },
+  });
+});

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type TestChat, testChat } from './helpers.js';
 
 let chat: TestChat;
@@ -130,6 +131,24 @@ test('sending the same clientId again returns the first message', async () => {
   expect(await chat.server('POST', url, body)).toMatchObject({ status: 200, body: { number: 3 } });
 });
 
+test('repeating a request works even if a new message would be refused now', async () => {
+  const { id, room, as } = await chat.space({ ada: 'member', ben: 'member', dan: 'member' });
+  const url = `/v1/rooms/${room}/messages`;
+  const body = { text: 'x', mentions: ['ben'], clientId: 'c1' };
+  const byAda = await as('ada')('POST', url, body);
+  const byDan = await chat.server('POST', url, { ...body, authorId: 'dan' });
+  await chat.server('DELETE', `/v1/rooms/${id}/members/ben`);
+  await chat.server('DELETE', '/v1/users/dan');
+  expect(await as('ada')('POST', url, body)).toMatchObject({
+    status: 200,
+    body: { id: byAda.body.id },
+  });
+  expect(await chat.server('POST', url, { ...body, authorId: 'dan' })).toMatchObject({
+    status: 200,
+    body: { id: byDan.body.id },
+  });
+});
+
 test('content is limited', async () => {
   const { room, as } = await chat.space({ ada: 'member', ben: 'member' });
   const ada = as('ada');
@@ -213,6 +232,7 @@ test('history goes back page by page, and changes go forward', async () => {
   expect([texts(first), first.lastNumber]).toEqual([['3', '2'], 3]);
   const second = (await ada('GET', `${url}?limit=2&cursor=${first.nextCursor}`)).body;
   expect([texts(second), second.nextCursor]).toEqual([['1'], null]);
+  expect((await ada('GET', `${url}?cursor=0`)).body.items).toEqual([]);
 
   await ada('PATCH', `/v1/messages/${ids[0]}`, { text: '1b' });
   await ada('PATCH', `/v1/messages/${ids[0]}`, { text: '1c' });
@@ -245,7 +265,7 @@ test('numbers have no gaps when many people write at once', async () => {
 });
 
 test('a message has one thread', async () => {
-  const { room, as } = await chat.space({ ada: 'member', ben: 'member' });
+  const { room, as } = await chat.space({ ada: 'member', ben: 'member', vic: 'viewer' });
   const sent = await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
   const url = `/v1/messages/${sent.body.id}`;
   const opened = await Promise.all(
@@ -257,6 +277,10 @@ test('a message has one thread', async () => {
   expect((await as('ada')('GET', url)).body).toMatchObject({
     threadId: thread?.body.id,
     changeNumber: 2,
+  });
+  expect(await as('vic')('POST', `${url}/thread`, { name: 'x' })).toMatchObject({
+    status: 403,
+    body: { code: 'insufficient_role' },
   });
   const children = await as('ada')('GET', `/v1/rooms/${room}/children`);
   expect(children.body.items).toHaveLength(1);
@@ -272,4 +296,23 @@ test('a deleted message gets no new thread', async () => {
   await as('ada')('DELETE', `/v1/messages/${sent.body.id}`);
   const thread = await as('ada')('POST', `/v1/messages/${sent.body.id}/thread`, { name: 'x' });
   expect(thread).toMatchObject({ status: 409, body: { code: 'message_deleted' } });
+});
+
+test('lastNumber never covers a change that the response lacks', async () => {
+  const { room, as } = await chat.space({ ada: 'member' });
+  const url = `/v1/rooms/${room}/messages`;
+  const { id } = (await as('ada')('POST', url, { text: '1' })).body;
+  let response: ReturnType<ReturnType<typeof as>> | undefined;
+  await chat.db.transaction(async (tx) => {
+    // The request can read messages now, but has to wait for the number of the room.
+    await tx.execute(sql`lock table room_state in access exclusive mode`);
+    response = as('ada')('GET', `${url}?changedAfter=1`);
+    await vi.waitFor(async () => {
+      const waiting = await tx.execute(sql`select 1 from pg_locks where not granted`);
+      expect(waiting.rowCount).toBe(1);
+    });
+    await tx.execute(sql`update room_state set last_number = 2 where room_id = ${room}`);
+    await tx.execute(sql`update messages set text = '2', change_number = 2 where id = ${id}`);
+  });
+  expect((await response)?.body).toMatchObject({ lastNumber: 2, items: [{ text: '2' }] });
 });

@@ -15,7 +15,7 @@ with one shared model of users, rooms and permissions. You bring the login and t
 
 ## Try it
 
-You need Git and Docker with Compose v2, and the ports 3000, 3001 and 4000 must be free.
+You need Git and Docker with Compose v2, and the ports 3700, 3701 and 3710 must be free.
 [Getting started](docs/getting-started.md) also needs `curl` and `jq`.
 
 ```console

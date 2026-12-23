@@ -143,3 +143,39 @@ test('rooms that became inaccessible, or belong to another space, are left out',
     expect(response).toMatchObject({ status: 404, body: { code: 'room_not_found' } });
   }
 });
+
+test('a first mention is unread for the mentioned person only', async () => {
+  const { room, as } = await chat.space({ ada: 'member', ben: 'member', cleo: 'member' });
+  const [ada, ben, cleo] = [as('ada'), as('ben'), as('cleo')];
+  const url = `/v1/rooms/${room}/messages`;
+  await cleo('PUT', `/v1/rooms/${room}/follow`);
+  await ada('POST', url, { text: 'before' });
+  await ada('POST', url, { text: 'you', mentions: ['ben'] });
+  expect(await unread(ben)).toEqual({ [room]: [1, 1] });
+  expect(await unread(cleo)).toEqual({ [room]: [2, 0] });
+});
+
+test('a mention added by an edit starts following too', async () => {
+  const { room, as } = await chat.space({ ada: 'member', ben: 'member' });
+  const { id } = (await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: '1' })).body;
+  await as('ada')('PATCH', `/v1/messages/${id}`, { mentions: ['ben'] });
+  expect(await unread(as('ben'))).toEqual({ [room]: [1, 1] });
+});
+
+test('a followed room keeps counting after the direct role is gone', async () => {
+  const { id, as } = await chat.space({ ada: 'admin', ben: 'member', cleo: 'member' });
+  const ada = as('ada');
+  const room = (await ada('POST', `/v1/rooms/${id}/children`, { name: 'x' })).body.id;
+  const url = `/v1/rooms/${room}/messages`;
+  await ada('POST', url, { text: 'before' });
+  for (const sub of ['ben', 'cleo']) {
+    await ada('PUT', `/v1/rooms/${room}/members/${sub}`, { role: 'member' });
+  }
+  await ada('POST', url, { text: 'after' });
+  await as('ben')('PUT', `/v1/rooms/${room}/follow`);
+  await ada('POST', url, { text: 'you', mentions: ['cleo'] });
+  for (const sub of ['ben', 'cleo']) await ada('DELETE', `/v1/rooms/${room}/members/${sub}`);
+  await ada('POST', url, { text: 'later' });
+  expect(await unread(as('ben'))).toEqual({ [room]: [3, 0] });
+  expect(await unread(as('cleo'))).toEqual({ [room]: [3, 1] });
+});

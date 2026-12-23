@@ -1,4 +1,4 @@
-import { CoreError, type CoreEvent, type Database } from '@roomtree/core';
+import type { CoreEvent, Database } from '@roomtree/core';
 import { eq } from 'drizzle-orm';
 import { lockRoom, takeNumber } from './numbers.js';
 import { mentions, messages, now, roomState, roomUsers } from './schema.js';
@@ -27,20 +27,14 @@ async function forgetRoom(db: Database, roomId: string): Promise<void> {
 }
 
 async function detachThread(db: Database, message: { id: string; roomId: string }): Promise<void> {
-  try {
-    await db.transaction(async (tx) => {
-      const last = await lockRoom(tx, message.roomId);
-      const changeNumber = await takeNumber(tx, message.roomId, last);
-      await tx
-        .update(messages)
-        .set({ threadId: null, changeNumber })
-        .where(eq(messages.id, message.id));
-    });
-  } catch (error) {
-    // The room of the message is deleted too, and the message with it.
-    if (error instanceof CoreError && error.code === 'room_not_found') return;
-    throw error;
-  }
+  await db.transaction(async (tx) => {
+    const last = await lockRoom(tx, message.roomId);
+    const changeNumber = await takeNumber(tx, message.roomId, last);
+    await tx
+      .update(messages)
+      .set({ threadId: null, changeNumber })
+      .where(eq(messages.id, message.id));
+  });
 }
 
 /** The person's messages stay. */

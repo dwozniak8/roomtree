@@ -3,8 +3,8 @@
 The `chat` service adds messages to your rooms: history, threads, mentions and unread counts. This
 page has two people talk on your computer, then explains what your application has to know.
 
-You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3000,
-3001 and 4000 must be free. CI runs the `sh` blocks on this page, in order.
+You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700,
+3701 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
 
 ## Try it
 
@@ -14,7 +14,7 @@ You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the reposi
 docker compose -f examples/compose.yaml up --build --wait
 ```
 
-Chat listens on `http://localhost:3001`. Like every Roomtree service, it also has the common routes
+Chat listens on `http://localhost:3701`. Like every Roomtree service, it also has the common routes
 for rooms and members.
 
 ### 2. Prepare a room
@@ -23,9 +23,9 @@ Ada and Ben are members of the space `acme`. Ada creates a room in it, and Ben c
 because roles are inherited:
 
 ```sh
-CHAT=http://localhost:3001
-ADA=$(curl -fsS "http://localhost:4000/token?user=ada&room=acme&role=member")
-BEN=$(curl -fsS "http://localhost:4000/token?user=ben&room=acme&role=member")
+CHAT=http://localhost:3701
+ADA=$(curl -fsS "http://localhost:3710/token?user=ada&room=acme&role=member")
+BEN=$(curl -fsS "http://localhost:3710/token?user=ben&room=acme&role=member")
 
 # Ben exists in Roomtree from his first request.
 curl -fsS "$CHAT/v1/me" -H "Authorization: Bearer $BEN" | jq

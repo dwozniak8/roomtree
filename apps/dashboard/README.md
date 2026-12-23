@@ -27,7 +27,7 @@ docker run --rm -e CORE_DATABASE_URL roomtree-dashboard roomtree-core-migrate
 Then start the dashboard. Replace the example values with your own:
 
 ```sh
-docker run -p 3000:3000 \
+docker run -p 3700:3000 \
   -e CORE_DATABASE_URL=postgres://USER:PASSWORD@db.example.com:5432/roomtree \
   -e PUBLIC_URL=https://dashboard.example.com \
   -e JWT_ISSUER=https://app.example.com \

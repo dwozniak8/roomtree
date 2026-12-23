@@ -50,6 +50,7 @@ export const messages = pgTable(
   (t) => [
     uniqueIndex('messages_number').on(t.roomId, t.number),
     uniqueIndex('messages_change').on(t.roomId, t.changeNumber),
+    index('messages_created').on(t.roomId, t.createdAt, t.number),
     // System messages have no author, and user IDs are never empty.
     uniqueIndex('messages_client').on(t.roomId, sql`coalesce(${t.authorId}, '')`, t.clientId),
     index('messages_thread').on(t.threadId),
