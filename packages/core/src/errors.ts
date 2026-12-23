@@ -31,5 +31,22 @@ export function hasPgCode(error: unknown, code: string): boolean {
   return ('code' in error && error.code === code) || hasPgCode(error.cause, code);
 }
 
+const UNAVAILABLE =
+  /^(08...|53300|57P0[1-3]|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH)$/;
+// `pg` gives these errors no code.
+const UNAVAILABLE_MESSAGE = /^(Connection terminated|timeout exceeded when trying to connect)/;
+
+/** True when the database cannot be reached, as opposed to a query that failed. */
+export function isUnavailable(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if ('code' in error && UNAVAILABLE.test(String(error.code))) return true;
+  return UNAVAILABLE_MESSAGE.test(error.message) || isUnavailable(error.cause);
+}
+
+/** True for text PostgreSQL cannot store, such as a NUL character. */
+export function isUnstorableText(error: unknown): boolean {
+  return ['22021', '22P02', '22P05'].some((code) => hasPgCode(error, code));
+}
+
 export const UNIQUE_VIOLATION = '23505';
 export const FOREIGN_KEY_VIOLATION = '23503';

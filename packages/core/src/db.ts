@@ -8,7 +8,7 @@ export type Database = NodePgDatabase & { $client: pg.Pool };
 export type Db = PgDatabase<NodePgQueryResultHKT>;
 
 export function createDatabase(connectionString: string): Database {
-  const pool = new pg.Pool({ connectionString });
+  const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 5_000 });
   // Without a listener, an error on an idle connection would crash the process.
   pool.on('error', () => {});
   return drizzle({ client: pool });
