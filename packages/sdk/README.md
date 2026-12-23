@@ -102,5 +102,5 @@ The server key gives full access to every space. Never send it to a browser.
 
 ## Changing the API
 
-`src/schema.ts` and `src/drive-schema.ts` are generated. After changing a route, run `pnpm generate` in the repository root
-and commit the result.
+`src/schema.ts` and `src/drive-schema.ts` are generated. After changing a route, run
+`pnpm generate` in the repository root and commit the result.
