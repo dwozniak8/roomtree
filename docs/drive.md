@@ -160,6 +160,8 @@ Every uploaded file in a response has `links`:
 - After an hour a link gives [`invalid_link`](errors.md#invalid_link). Load the file again, for example
   with `GET /v1/files?ids=…`, and use the new links. This also happens to a video that is paused for
   long.
+- Drive ends a download when nothing moves for two minutes, also because the client has stopped reading.
+  The rest can be loaded with a `Range` request, as browsers do for a video.
 - A link that the server key gets names no person. It works until it expires or the file is deleted, so
   be careful whom you give it to.
 - Every response has new links, and a browser caches by address. Keep the file objects you have loaded
@@ -211,8 +213,10 @@ server {
     proxy_pass http://drive:3000;
     proxy_http_version 1.1;
     proxy_buffering off;
-    # The address contains the link.
+    # The address contains the link, and nginx also writes it to the error log, for example while
+    # drive cannot be reached. Such errors still appear for the other addresses.
     access_log off;
+    error_log /dev/null emerg;
   }
 }
 ```

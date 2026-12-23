@@ -202,9 +202,9 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, or cannot fetch your public keys.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow.
 
-**What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL` and the logs.
+**What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
 
 ## size_mismatch
 
