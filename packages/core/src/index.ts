@@ -8,7 +8,7 @@ export {
   type Page,
   type PageRequest,
 } from './db.js';
-export { CoreError, type CoreErrorCode } from './errors.js';
+export { CoreError, type CoreErrorCode, isUnavailable, isUnstorableText } from './errors.js';
 export { type CoreEvent, consumeEvents, registerConsumer } from './events.js';
 export { type Identity, resolveIdentity, type TokenClaims } from './identity.js';
 export { listMembers, type Member, putMember, removeMember } from './members.js';
