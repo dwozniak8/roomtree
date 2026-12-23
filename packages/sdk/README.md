@@ -3,6 +3,23 @@
 A typed client for the HTTP API of Roomtree services. It works in browsers and in Node.js. The
 types come from the [OpenAPI document](https://github.com/dwozniak8/roomtree/blob/main/docs/api/dashboard.yaml).
 
+## Install
+
+The package is not on npm yet. Until it is, build it from the repository, with Node.js 24 and
+pnpm 10:
+
+```console
+git clone https://github.com/dwozniak8/roomtree.git
+cd roomtree
+pnpm install
+pnpm --filter @roomtree/sdk build
+cd packages/sdk
+pnpm pack
+```
+
+`pnpm pack` writes `roomtree-sdk-0.0.0.tgz` there. Install the archive in your application, for
+example with `npm install /path/to/roomtree/packages/sdk/roomtree-sdk-0.0.0.tgz`.
+
 ## In your frontend
 
 ```ts
@@ -21,8 +38,8 @@ else console.log(data.items);
 
 `token` is called before every request. Cache the token and renew it shortly before it expires.
 
-A call returns `data` or `error`. It throws only when there is no response (for example without a
-network connection) or when `token` throws. The
+A call returns `data` or `error`. It throws when there is no complete, valid response (for example
+without a network connection), or when `token` throws. The
 [error reference](https://github.com/dwozniak8/roomtree/blob/main/docs/errors.md) explains every
 `error.code`.
 
@@ -38,8 +55,13 @@ const roomtree = createRoomtree({
   serverKey: process.env.ROOMTREE_SERVER_KEY,
 });
 
-await roomtree.DELETE('/v1/users/{userId}', { params: { path: { userId: 'ada' } } });
+const { error } = await roomtree.DELETE('/v1/users/{userId}', {
+  params: { path: { userId: 'ada' } },
+});
+if (error) throw new Error(error.code);
 ```
+
+HTTP errors do not throw, so always check `error`.
 
 The server key gives full access to every space. Never send it to a browser.
 
