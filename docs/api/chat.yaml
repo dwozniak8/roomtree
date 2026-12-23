@@ -1,0 +1,1261 @@
+openapi: 3.1.0
+info:
+  title: Roomtree chat
+  version: 0.0.0
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serverKey:
+      type: apiKey
+      in: header
+      name: X-Roomtree-Key
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+        code:
+          type: string
+        requestId:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required:
+              - field
+              - message
+      required:
+        - type
+        - title
+        - status
+        - code
+        - requestId
+    Room:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        parentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        spaceId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+            - space
+            - room
+            - thread
+        name:
+          type: string
+        isPrivate:
+          type: boolean
+        externalId:
+          type:
+            - string
+            - "null"
+        metadata:
+          type: object
+          propertyNames:
+            type: string
+          additionalProperties: {}
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        role:
+          anyOf:
+            - type: string
+              enum:
+                - viewer
+                - member
+                - admin
+            - type: "null"
+      required:
+        - id
+        - parentId
+        - spaceId
+        - type
+        - name
+        - isPrivate
+        - externalId
+        - metadata
+        - createdAt
+        - updatedAt
+        - role
+    Member:
+      type: object
+      properties:
+        userId:
+          type: string
+        name:
+          type: string
+        avatarUrl:
+          type:
+            - string
+            - "null"
+        email:
+          type:
+            - string
+            - "null"
+        role:
+          type: string
+          enum:
+            - viewer
+            - member
+            - admin
+        directRole:
+          anyOf:
+            - type: string
+              enum:
+                - viewer
+                - member
+                - admin
+            - type: "null"
+      required:
+        - userId
+        - name
+        - avatarUrl
+        - role
+        - directRole
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type:
+            - string
+            - "null"
+        avatarUrl:
+          type:
+            - string
+            - "null"
+        disabled:
+          type: boolean
+      required:
+        - id
+        - name
+        - email
+        - avatarUrl
+        - disabled
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Orders the messages of a room
+        changeNumber:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Number of the latest change
+        authorId:
+          description: Null for a system message
+          type:
+            - string
+            - "null"
+        clientId:
+          type:
+            - string
+            - "null"
+        text:
+          type: string
+        mentions:
+          type: array
+          items:
+            type: string
+        metadata:
+          anyOf:
+            - type: object
+              propertyNames:
+                type: string
+              additionalProperties: {}
+            - type: "null"
+        threadId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        createdAt:
+          type: string
+          format: date-time
+        editedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        deletedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: A deleted message has no content
+      required:
+        - id
+        - roomId
+        - number
+        - changeNumber
+        - authorId
+        - clientId
+        - text
+        - mentions
+        - metadata
+        - threadId
+        - createdAt
+        - editedAt
+        - deletedAt
+    UnreadRoom:
+      type: object
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        unreadCount:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Counting stops at 100
+        mentionCount:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Counting stops at 100
+        lastNumber:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+      required:
+        - roomId
+        - unreadCount
+        - mentionCount
+        - lastNumber
+paths:
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: The profile, starting room and role of the token owner
+      security: &a1
+        - userToken: []
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+                  room:
+                    anyOf:
+                      - $ref: "#/components/schemas/Room"
+                      - type: "null"
+                  role:
+                    anyOf:
+                      - type: string
+                        enum:
+                          - viewer
+                          - member
+                          - admin
+                      - type: "null"
+                required:
+                  - user
+                  - room
+                  - role
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms:
+    get:
+      operationId: listRooms
+      summary: Accessible rooms whose parent is inaccessible or absent
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}:
+    get:
+      operationId: getRoom
+      summary: Room details
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: &a2
+        - userToken: []
+        - serverKey: []
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    patch:
+      operationId: updateRoom
+      summary: Change the name, privacy or metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                isPrivate:
+                  type: boolean
+                metadata:
+                  description: Replaces the stored object
+                  type: object
+                  propertyNames:
+                    type: string
+                  additionalProperties: {}
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteRoom
+      summary: Permanently delete a room with everything below it
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/children:
+    get:
+      operationId: listChildren
+      summary: Accessible direct child rooms
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createChild
+      summary: Create a child room
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                type:
+                  default: room
+                  type: string
+                  enum:
+                    - room
+                    - thread
+                isPrivate:
+                  default: false
+                  type: boolean
+                metadata:
+                  type: object
+                  propertyNames:
+                    type: string
+                  additionalProperties: {}
+                externalId:
+                  description: Server key only
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                members:
+                  maxItems: 100
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      userId:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                      role:
+                        type: string
+                        enum:
+                          - viewer
+                          - member
+                          - admin
+                    required:
+                      - userId
+                      - role
+                    additionalProperties: false
+              required:
+                - name
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/members:
+    get:
+      operationId: listMembers
+      summary: Direct and inherited members; emails only with the server key
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Member"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/members/{userId}:
+    put:
+      operationId: putMember
+      summary: Add a member or change their role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum:
+                    - viewer
+                    - member
+                    - admin
+              required:
+                - role
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: removeMember
+      summary: Remove a direct membership
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/spaces:
+    post:
+      operationId: createSpace
+      summary: Create a space
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                externalId:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                metadata:
+                  type: object
+                  propertyNames:
+                    type: string
+                  additionalProperties: {}
+              required:
+                - name
+              additionalProperties: false
+      security: &a3
+        - serverKey: []
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      operationId: listSpaces
+      summary: List spaces
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: query
+          name: externalId
+          required: false
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/users/{userId}:
+    put:
+      operationId: putUser
+      summary: Create, replace, disable or restore a user; an omitted `email` or
+        `avatarUrl` is cleared, an omitted `disabled` keeps its value
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                email:
+                  anyOf:
+                    - type: string
+                      minLength: 1
+                      maxLength: 320
+                    - type: "null"
+                avatarUrl:
+                  anyOf:
+                    - type: string
+                      minLength: 1
+                      maxLength: 2048
+                    - type: "null"
+                disabled:
+                  type: boolean
+              required:
+                - name
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      operationId: getUser
+      summary: Profile and state of a user
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteUser
+      summary: Erase the profile and memberships of a user
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a3
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/messages:
+    get:
+      operationId: listMessages
+      summary: History of a room, newest first, or its changes since a number
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: integer
+            minimum: 0
+            maximum: 9007199254740991
+          in: query
+          name: cursor
+          required: false
+          description: Continues with older messages
+        - schema:
+            type: integer
+            minimum: 0
+            maximum: 9007199254740991
+          in: query
+          name: changedAfter
+          required: false
+          description: Returns the messages changed after this number, oldest change first
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Message"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                  lastNumber:
+                    type: integer
+                    minimum: -9007199254740991
+                    maximum: 9007199254740991
+                required:
+                  - items
+                  - nextCursor
+                  - lastNumber
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: sendMessage
+      summary: Send a message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  default: ""
+                  type: string
+                  maxLength: 10000
+                mentions:
+                  default: []
+                  maxItems: 50
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 255
+                metadata:
+                  anyOf:
+                    - type: object
+                      propertyNames:
+                        type: string
+                      additionalProperties: {}
+                    - type: "null"
+                clientId:
+                  description: Sending the same ID again returns the first message
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                authorId:
+                  description: Server key only; without it, a system message
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: A message with this clientId exists already
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/messages/{id}:
+    get:
+      operationId: getMessage
+      summary: One message
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    patch:
+      operationId: editMessage
+      summary: Edit a message; only its author and the server can
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                  maxLength: 10000
+                mentions:
+                  description: Replaces the stored list
+                  maxItems: 50
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 255
+                metadata:
+                  description: Replaces the stored object; null removes it
+                  anyOf:
+                    - type: object
+                      propertyNames:
+                        type: string
+                      additionalProperties: {}
+                    - type: "null"
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteMessage
+      summary: Erase the content of a message for good
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/messages/{id}/thread:
+    post:
+      operationId: openThread
+      summary: Open the thread of a message
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+              required:
+                - name
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: The message already has this thread
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/unread:
+    get:
+      operationId: listUnread
+      summary: Followed rooms with unread messages
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            format: uuid
+          in: query
+          name: cursor
+          required: false
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UnreadRoom"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/read:
+    put:
+      operationId: markRead
+      summary: Mark the messages up to a number as read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                number:
+                  type: integer
+                  minimum: 0
+                  maximum: 9007199254740991
+              required:
+                - number
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a1
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/follow:
+    put:
+      operationId: followRoom
+      summary: Count the unread messages of a room
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a1
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: unfollowRoom
+      summary: Stop counting them, until a mention
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a1
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
