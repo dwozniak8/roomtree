@@ -202,6 +202,36 @@ test('an unknown query parameter is refused, so that a misspelled filter is noti
   expect(await kit.as({ roomId: 'q' }, 'GET', '/v1/rooms?limt=1')).toMatchObject(refused);
 });
 
+test('a user token cannot call the server routes', async () => {
+  const claims = { sub: 'ada', roomId: 'server-only', role: 'admin' };
+  const routes = [
+    ['POST', '/v1/spaces', { name: 'x' }],
+    ['GET', '/v1/spaces'],
+    ['PUT', '/v1/users/ada', { name: 'x' }],
+    ['GET', '/v1/users/ada'],
+    ['DELETE', '/v1/users/ada'],
+  ] as const;
+  for (const [method, url, body] of routes) {
+    expect(await kit.as(claims, method, url, body)).toMatchObject({
+      status: 401,
+      body: { code: 'credentials_required' },
+    });
+  }
+});
+
+test('the parent of a room is null when the user cannot access it', async () => {
+  const space = (await kit.asServer('POST', '/v1/spaces', { name: 'N', externalId: 'n' })).body;
+  const children = `/v1/rooms/${space.id}/children`;
+  const room = (await kit.asServer('POST', children, { name: 'r', isPrivate: true })).body;
+  await kit.asServer('PUT', '/v1/users/guest-n', { name: 'Guest' });
+  await kit.asServer('PUT', `/v1/rooms/${room.id}/members/guest-n`, { role: 'viewer' });
+  const claims = { sub: 'guest-n', roomId: 'n' };
+  const hidden = { id: room.id, parentId: null, spaceId: space.id };
+  expect((await kit.as(claims, 'GET', `/v1/rooms/${room.id}`)).body).toMatchObject(hidden);
+  expect((await kit.as(claims, 'GET', '/v1/rooms')).body.items).toMatchObject([hidden]);
+  expect((await kit.asServer('GET', `/v1/rooms/${room.id}`)).body.parentId).toBe(space.id);
+});
+
 test('OpenAPI describes every route, its credentials and errors', () => {
   const document = kit.app.swagger() as unknown as {
     paths: Record<
