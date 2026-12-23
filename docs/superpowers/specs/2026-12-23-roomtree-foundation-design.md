@@ -242,6 +242,8 @@ There are no foreign keys between databases, so services clean up their data bas
 
 The format follows RFC 9457 (`application/problem+json`) with the fields `type`, `title`, `status`, `code` and `requestId`. `type` is `urn:roomtree:error:<code>`. Validation errors also include `errors`, a list of fields.
 
+Requests that are not valid HTTP never reach a route and are the only exception.
+
 | Status | Meaning |
 |---|---|
 | `400` | malformed request |

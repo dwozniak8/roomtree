@@ -76,11 +76,11 @@ export class HttpError extends Error {
   }
 }
 
-export function handleError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+export function handleError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
   const code = codeOf(error);
   if (ERRORS[code].status >= 500) request.log.error({ err: error }, code);
   // Tells the adopter why a token was refused. The client only gets the code.
-  if (code === 'invalid_token' && error.cause instanceof Error) {
+  if (code === 'invalid_token' && error instanceof Error && error.cause instanceof Error) {
     request.log.info({ reason: error.cause.message }, code);
   }
   return sendProblem(reply, code, fieldErrors(error));
@@ -109,21 +109,23 @@ function sendProblem(reply: FastifyReply, code: ErrorCode, errors?: FieldErrors)
     .send(body);
 }
 
-function codeOf(error: FastifyError): ErrorCode {
+function codeOf(error: unknown): ErrorCode {
+  // Anything else thrown, such as a string, is a bug of ours.
+  if (!(error instanceof Error)) return 'internal_error';
   if (error instanceof CoreError || error instanceof HttpError) return error.code;
   if (hasZodFastifySchemaValidationErrors(error)) return 'validation_failed';
   if (isUnavailable(error)) return 'service_unavailable';
   if (isUnstorableText(error)) return 'bad_request';
   // What remains with a 4xx status comes from Fastify itself.
-  const { statusCode = 500 } = error;
+  const { statusCode = 500 } = error as FastifyError;
   if (statusCode < 400 || statusCode >= 500) return 'internal_error';
   if (statusCode === 413) return 'payload_too_large';
   if (statusCode === 415) return 'unsupported_media_type';
   return 'bad_request';
 }
 
-function fieldErrors(error: FastifyError): FieldErrors {
-  if (!hasZodFastifySchemaValidationErrors(error)) return undefined;
+function fieldErrors(error: unknown): FieldErrors {
+  if (!(error instanceof Error) || !hasZodFastifySchemaValidationErrors(error)) return undefined;
   return error.validation.map((issue) => ({
     field: issue.instancePath.split('/').filter(Boolean).join('.'),
     message: issue.message ?? 'Invalid value',

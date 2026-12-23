@@ -10,7 +10,7 @@ import {
 import { addAuthentication } from './auth.js';
 import type { Config } from './config.js';
 import { handleError, handleNotFound } from './errors.js';
-import { serializers } from './logging.js';
+import { hooks, serializers } from './logging.js';
 import { addOpenApi } from './openapi.js';
 import { healthRoutes } from './routes/health.js';
 
@@ -33,10 +33,13 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       level: config.logLevel,
       base: { service: name },
       serializers,
+      hooks,
       ...(logStream && { stream: logStream }),
     },
     logController: new LogController({ requestIdLogLabel: 'requestId' }),
     genReqId: () => randomUUID(),
+    // Open connections finish their requests during shutdown, instead of getting Fastify's own error format.
+    return503OnClosing: false,
     // Counted before decoding, where one character of a 255-character ID can take nine.
     routerOptions: { maxParamLength: 255 * 9 },
     frameworkErrors: handleError,
@@ -53,6 +56,8 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     origin: config.corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     maxAge: 600,
+    // A request that is not a preflight is passed on, instead of being answered as text.
+    strictPreflight: false,
   });
   await addOpenApi(app, { title: `Roomtree ${name}`, version });
   addAuthentication(app, db, config);

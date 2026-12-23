@@ -14,9 +14,12 @@ export interface ErrorDescription {
 export function describeError(error: unknown): ErrorDescription {
   if (!(error instanceof Error)) return { type: typeof error, message: '', stack: '' };
   const isQuery = 'query' in error;
+  // Fastify's messages can contain the URL; its codes do not.
+  const code = 'code' in error ? error.code : undefined;
+  const isFastify = typeof code === 'string' && code.startsWith('FST_');
   return {
     type: error.name,
-    message: isQuery ? 'Failed query' : error.message,
+    message: isFastify ? code : isQuery ? 'Failed query' : error.message,
     ...(isQuery && { query: error.query }),
     ...('code' in error && { code: error.code }),
     // Only the frames, because the first lines of a stack repeat the message.
@@ -24,6 +27,28 @@ export function describeError(error: unknown): ErrorDescription {
     ...(error.cause !== undefined && { cause: describeError(error.cause) }),
   };
 }
+
+/**
+ * Pino copies an error's raw message into `msg` when no message is given. Drizzle's messages
+ * contain the query parameters, so the safe message from `describeError` is passed instead.
+ */
+export const hooks = {
+  logMethod(this: unknown, args: unknown[], method: (...args: unknown[]) => void) {
+    const [first] = args;
+    const error =
+      first instanceof Error
+        ? first
+        : typeof first === 'object' &&
+            first !== null &&
+            'err' in first &&
+            first.err instanceof Error
+          ? first.err
+          : undefined;
+    if (!error || args.length > 1) return method.apply(this, args);
+    const entry = first instanceof Error ? { err: first } : first;
+    return method.apply(this, [entry, describeError(error).message]);
+  },
+};
 
 export const serializers = {
   err: describeError,

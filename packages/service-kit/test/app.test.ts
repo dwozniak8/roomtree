@@ -1,4 +1,4 @@
-import { createDatabase, createSpace } from '@roomtree/core';
+import { createDatabase, createSpace, getUser } from '@roomtree/core';
 import { serveKeys } from '@roomtree/testing';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -7,6 +7,7 @@ import { identityOf } from '../src/auth.js';
 import { migratedDatabase, SERVER_KEY, type TestApp, testApp } from './helpers.js';
 
 const logs: string[] = [];
+let counted = 0;
 let kit: TestApp;
 beforeAll(async () => {
   const db = await migratedDatabase();
@@ -26,6 +27,24 @@ beforeAll(async () => {
         },
         async (request) => createSpace(db, request.body),
       );
+      app.get('/counted', { config: { access: 'public' } }, async () => {
+        counted += 1;
+        return 'ok';
+      });
+      app.get('/string', { config: { access: 'public' } }, () => Promise.reject('boom'));
+      // A real Drizzle error: the table is renamed for the duration of the query.
+      app.get('/log/query', { config: { access: 'public' } }, async (request) => {
+        await db.$client.query('alter table users rename to users_moved');
+        try {
+          await getUser(db, 'secret-param').catch((error: unknown) => {
+            request.log.error(error);
+            request.log.error({ err: error });
+          });
+        } finally {
+          await db.$client.query('alter table users_moved rename to users');
+        }
+        return { status: 'ok' };
+      });
       app.get('/fail', { config: { access: 'public' } }, async () => {
         throw new Error('internal details');
       });
@@ -211,4 +230,72 @@ test('a failing JWKS endpoint is logged and answers 503', async () => {
     await app.close();
     await keys.close();
   }
+});
+
+test('a query error is logged without its parameters, however it is passed', async () => {
+  logs.length = 0;
+  expect((await kit.call({}, 'GET', '/log/query')).status).toBe(200);
+  const output = logs.join('');
+  expect(output.match(/"msg":"Failed query"/g)).toHaveLength(2);
+  expect(output).not.toContain('secret-param');
+});
+
+test('a thrown string, not only an Error, becomes internal_error', async () => {
+  for (const url of ['/string']) {
+    const response = await kit.app.inject({ method: 'GET', url });
+    expect(response.statusCode).toBe(500);
+    expect(response.headers['content-type']).toBe('application/problem+json');
+    expect(response.json().code).toBe('internal_error');
+  }
+});
+
+test('an OPTIONS request without CORS headers is not answered as text and does not reach a route', async () => {
+  counted = 0;
+  const response = await kit.app.inject({ method: 'OPTIONS', url: '/counted' });
+  expect(String(response.headers['content-type'] ?? '')).not.toContain('text/plain');
+  expect(counted).toBe(0);
+});
+
+test('a token with a server key is ambiguous on every kind of route', async () => {
+  const both = { ...(await bearer()), 'x-roomtree-key': SERVER_KEY };
+  for (const url of ['/user', '/any/x', '/server']) {
+    expect((await kit.call(both, 'GET', url)).body.code).toBe('ambiguous_credentials');
+  }
+});
+
+test('HEAD and nested routes are protected without credentials', async () => {
+  const nested = await testApp({
+    routes: async (app) => {
+      app.get('/user', { config: { access: 'user' } }, async () => 'open');
+      await app.register(
+        async (scope) => {
+          scope.get('/deep', { config: { access: 'user' } }, async () => 'open');
+        },
+        { prefix: '/nested' },
+      );
+    },
+  });
+  try {
+    const head = await nested.app.inject({ method: 'HEAD', url: '/user' });
+    expect(head.statusCode).toBe(401);
+    expect(head.headers['content-type']).toBe('application/problem+json');
+    expect(await nested.call({}, 'GET', '/nested/deep')).toMatchObject({
+      status: 401,
+      body: { code: 'credentials_required' },
+    });
+  } finally {
+    await nested.close();
+  }
+});
+
+test('a nested route without config.access stops the server', async () => {
+  const routes: FastifyPluginAsyncZod = async (app) => {
+    await app.register(
+      async (scope) => {
+        scope.get('/forgotten', async () => 'open');
+      },
+      { prefix: '/nested' },
+    );
+  };
+  await expect(testApp({ db: kit.db, routes })).rejects.toThrow(/access is required/);
 });
