@@ -10,14 +10,14 @@ services:
       # The port is not published. Use a password in your own installation.
       POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
-      # Creates the database of chat.
+      # Creates the databases of chat and drive.
       - ./databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro
     healthcheck:
       test: pg_isready -h 127.0.0.1 -U postgres
       interval: 1s
       retries: 60
 
-  # Both migrations run once per deployment and must succeed before the services start.
+  # The migrations run once per deployment and must succeed before the services start.
   migrate:
     image: roomtree-dashboard
     build: &dashboard
@@ -42,6 +42,20 @@ services:
     command: roomtree-chat-migrate
     environment:
       DATABASE_URL: &chat-database postgres://postgres@postgres/roomtree_chat
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  drive-migrate:
+    image: roomtree-drive
+    build: &drive
+      context: ..
+      dockerfile: apps/Dockerfile
+      args:
+        APP: drive
+    command: roomtree-drive-migrate
+    environment:
+      DATABASE_URL: &drive-database postgres://postgres@postgres/roomtree_drive
     depends_on:
       postgres:
         condition: service_healthy
@@ -91,6 +105,49 @@ services:
       backend:
         condition: service_healthy
 
+  drive:
+    image: roomtree-drive
+    build: *drive
+    # Reads the credentials that the storage has generated. In your own installation, set
+    # S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY from your secret store instead.
+    command: sh -c 'set -a && . /credentials/env && exec node dist/main.js'
+    environment:
+      PUBLIC_URL: http://localhost:3702
+      DATABASE_URL: *drive-database
+      S3_ENDPOINT: http://storage:7070
+      S3_BUCKET: roomtree
+      <<: *shared
+    ports:
+      - 127.0.0.1:3702:3000
+    volumes:
+      - storage-credentials:/credentials:ro
+    healthcheck:
+      interval: 1s
+      retries: 60
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      drive-migrate:
+        condition: service_completed_successfully
+      storage:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
+  # Keeps the files of drive in an ordinary folder and offers it as S3. Its port is not published,
+  # because only drive talks to it.
+  storage:
+    image: versity/versitygw:v1.12.0
+    entrypoint: sh /storage.sh
+    volumes:
+      - ./storage.sh:/storage.sh:ro
+      - storage-files:/files
+      - storage-credentials:/credentials
+    healthcheck:
+      test: wget -qO- http://127.0.0.1:7070/health
+      interval: 1s
+      retries: 60
+
   # Stands in for your own backend, which signs in users and issues their tokens.
   backend:
     build: backend
@@ -104,3 +161,7 @@ services:
       test: wget -qO- http://127.0.0.1:3710/.well-known/jwks.json
       interval: 1s
       retries: 60
+
+volumes:
+  storage-files:
+  storage-credentials:
