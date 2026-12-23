@@ -29,12 +29,13 @@ export type VerifyToken = (token: string) => Promise<TokenClaims>;
 
 export function createTokenVerifier(
   config: Pick<Config, 'jwtIssuer' | 'jwtKeys' | 'jwksMaxStaleSeconds'>,
+  onKeyFailure: (error: unknown) => void,
 ): VerifyToken {
   const { jwtKeys } = config;
   const algorithms = 'url' in jwtKeys ? ALGORITHMS : [jwtKeys.alg];
   const getKey: JWTVerifyGetKey =
     'url' in jwtKeys
-      ? remoteKeys(jwtKeys.url, config.jwksMaxStaleSeconds)
+      ? remoteKeys(jwtKeys.url, config.jwksMaxStaleSeconds, onKeyFailure)
       : async () => jwtKeys.publicKey;
 
   return async (token) => {
@@ -52,11 +53,11 @@ export function createTokenVerifier(
       }
       return claims;
     } catch (cause) {
+      if (cause instanceof HttpError) throw cause;
       if (cause instanceof errors.JWTExpired) throw new HttpError('token_expired', { cause });
-      if (cause instanceof errors.JOSEError || cause instanceof z.ZodError) {
-        throw new HttpError('invalid_token', { cause });
-      }
-      throw cause;
+      // Anything else is the token's fault: jose and zod errors, but also RangeError and TypeError
+      // from hostile headers or unusable keys.
+      throw new HttpError('invalid_token', { cause });
     }
   };
 }
