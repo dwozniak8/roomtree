@@ -13,6 +13,10 @@ import { handleError, handleNotFound } from './errors.js';
 import { hooks, serializers } from './logging.js';
 import { addOpenApi } from './openapi.js';
 import { healthRoutes } from './routes/health.js';
+import { memberRoutes } from './routes/members.js';
+import { roomRoutes } from './routes/rooms.js';
+import { spaceRoutes } from './routes/spaces.js';
+import { userRoutes } from './routes/users.js';
 
 export interface AppOptions {
   name: string;
@@ -63,6 +67,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   addAuthentication(app, db, config);
 
   await app.register(healthRoutes, { db });
+  await app.register(roomRoutes, { db });
+  await app.register(memberRoutes, { db });
+  await app.register(spaceRoutes, { db });
+  await app.register(userRoutes, { db });
   // biome-ignore lint/nursery/noMisusedPromises: Fastify awaits its plugins.
   if (routes) await app.register(routes);
   await app.ready();
