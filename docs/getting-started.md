@@ -1,0 +1,68 @@
+# Getting started
+
+Run Roomtree on your computer, get a user token, list the rooms and create one. You need Docker,
+`curl` and `jq`.
+
+CI runs the `sh` blocks on this page, in order.
+
+## 1. Start the example
+
+```console
+git clone https://github.com/dwozniak8/roomtree.git
+cd roomtree
+```
+
+```sh
+docker compose -f examples/compose.yaml up --build --wait
+```
+
+This starts PostgreSQL, prepares its schema and runs two servers:
+
+- `http://localhost:3000` is the Roomtree `dashboard`. It has the routes that every Roomtree
+  service has, and a directory of the services.
+- `http://localhost:4000` is [a small backend](../examples/backend/server.js) that stands in for
+  yours. It signs user tokens.
+
+## 2. Get a token
+
+Your backend decides who the user is, which room they start in and what role they have there.
+Here, Ada is a member of the room `acme`:
+
+```sh
+TOKEN=$(curl -fsS "http://localhost:4000/token?user=ada&room=acme&role=member")
+```
+
+## 3. List the rooms
+
+```sh
+curl -fsS http://localhost:3000/v1/rooms -H "Authorization: Bearer $TOKEN" | jq
+```
+
+The list has one room, `acme`, of the type `space`. Nobody created it by hand: a token with a
+`role` creates its space when it is first used.
+
+## 4. Create a child room
+
+```sh
+SPACE=$(curl -fsS http://localhost:3000/v1/rooms -H "Authorization: Bearer $TOKEN" | jq -er '.items[0].id')
+
+curl -fsS "http://localhost:3000/v1/rooms/$SPACE/children" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "General"}' | jq
+```
+
+Ada created the room, so her `role` in it is `admin`. It is now listed below the space:
+
+```sh
+curl -fsS "http://localhost:3000/v1/rooms/$SPACE/children" -H "Authorization: Bearer $TOKEN" |
+  jq -e '.items[] | select(.name == "General")'
+```
+
+## 5. Clean up
+
+```sh
+docker compose -f examples/compose.yaml down --volumes
+```
+
+Next, connect [your own backend](integration.md).

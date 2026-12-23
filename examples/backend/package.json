@@ -1,0 +1,9 @@
+{
+  "name": "roomtree-example-backend",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "jose": "6.3.1"
+  }
+}

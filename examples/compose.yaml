@@ -1,0 +1,63 @@
+# A complete Roomtree installation for trying it out on your own computer:
+#   docker compose -f examples/compose.yaml up --build --wait
+name: roomtree-example
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: roomtree
+      # Only containers of this example can connect. Use a password in your own installation.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U postgres
+      interval: 1s
+      retries: 60
+
+  # Runs once per deployment and must succeed before any service starts.
+  migrate:
+    image: roomtree-dashboard
+    build: &dashboard
+      context: ..
+      dockerfile: apps/dashboard/Dockerfile
+    command: roomtree-core-migrate
+    environment:
+      CORE_DATABASE_URL: &database postgres://postgres@postgres/roomtree
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  dashboard:
+    image: roomtree-dashboard
+    build: *dashboard
+    environment:
+      CORE_DATABASE_URL: *database
+      PUBLIC_URL: http://localhost:3000
+      JWT_ISSUER: http://localhost:4000
+      JWT_JWKS_URL: http://backend:4000/.well-known/jwks.json
+      # The origin of your frontend.
+      CORS_ORIGINS: http://localhost:5173
+      # Optional: a hash of your server key, see docs/integration.md.
+      SERVER_KEY_HASHES: ${SERVER_KEY_HASHES:-}
+    ports:
+      - 127.0.0.1:3000:3000
+    healthcheck:
+      interval: 1s
+      retries: 60
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+
+  # Stands in for your own backend, which signs in users and issues their tokens.
+  backend:
+    build: backend
+    environment:
+      ISSUER: http://localhost:4000
+    ports:
+      - 127.0.0.1:4000:4000
+    healthcheck:
+      test: wget -qO- http://127.0.0.1:4000/.well-known/jwks.json
+      interval: 1s
+      retries: 60
