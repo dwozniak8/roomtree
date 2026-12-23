@@ -14,7 +14,8 @@ with one shared model of users, rooms and permissions. You bring the login and t
 
 ## Try it
 
-You need Docker.
+You need Git and Docker with Compose v2, and the ports 3000 and 4000 must be free.
+[Getting started](docs/getting-started.md) also needs `curl` and `jq`.
 
 ```console
 git clone https://github.com/dwozniak8/roomtree.git
@@ -22,7 +23,8 @@ cd roomtree
 docker compose -f examples/compose.yaml up --build --wait
 ```
 
-Then follow [Getting started](docs/getting-started.md) to list the rooms and create one.
+These commands are step 1 of Getting started. Continue with
+[step 2, get a token](docs/getting-started.md#2-get-a-token), then list the rooms and create one.
 
 ## Documentation
 

@@ -17,7 +17,7 @@ The tests start PostgreSQL in a container, so Docker must be running.
 | Command          | What it does                                                 |
 | ---------------- | ------------------------------------------------------------ |
 | `pnpm check`     | checks formatting and code style with Biome                  |
-| `pnpm fix`       | fixes what Biome can fix; also runs on every commit          |
+| `pnpm fix`       | fixes what Biome can fix; on commit, only in staged files    |
 | `pnpm typecheck` | checks types                                                 |
 | `pnpm test`      | builds everything and runs all tests                         |
 | `pnpm generate`  | updates the OpenAPI document and the SDK after an API change |
@@ -26,7 +26,8 @@ The tests start PostgreSQL in a container, so Docker must be running.
 
 - Add a test that fails without your change.
 - Run `pnpm generate` if you changed a route, and commit the result.
-- Describe a new error code in `docs/errors.md`. A test checks this.
+- Describe a new error code in `docs/errors.md`, where the errors are in alphabetical order. A test
+  checks this.
 - After changing the database schema, run `pnpm --filter @roomtree/core db:generate`.
 - Look for a popular package before writing your own solution, but add one only when it clearly
   simplifies the code. Its license must be compatible with Apache 2.0.
@@ -34,5 +35,6 @@ The tests start PostgreSQL in a container, so Docker must be running.
 - Write code, comments and commit messages in English. Commit messages follow
   [Conventional Commits](https://www.conventionalcommits.org/).
 
-CI runs all these checks. By contributing, you agree that your work is licensed under the
+CI checks formatting, types, tests, generated files, migrations and licenses. Reviewers check the
+rest. By contributing, you agree that your work is licensed under the
 [Apache License 2.0](LICENSE), and to follow the [Code of Conduct](CODE_OF_CONDUCT.md).

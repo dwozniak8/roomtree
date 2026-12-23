@@ -7,3 +7,6 @@ It applies in issues, pull requests and everywhere else the project is represent
 To report a problem privately, use
 [the private form](https://github.com/dwozniak8/roomtree/security/advisories/new) and start the
 title with "Conduct". Only the maintainers can read it.
+
+Do not report a problem in a public issue. If the form is not available, open an issue that only
+asks for a private contact, with no details.
