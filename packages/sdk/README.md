@@ -22,11 +22,13 @@ else console.log(data.items);
 `token` is called before every request. Cache the token and renew it shortly before it expires.
 
 A call returns `data` or `error`. It throws only when there is no response (for example without a
-network connection), when the response is a redirect, or when `token` throws. The
-[error reference](https://github.com/dwozniak8/roomtree/blob/main/docs/errors.md) explains every `error.code`.
+network connection) or when `token` throws. The
+[error reference](https://github.com/dwozniak8/roomtree/blob/main/docs/errors.md) explains every
+`error.code`.
 
-When something between your code and Roomtree answers, such as a proxy, the call returns the error
-code `unexpected_response`. The response did not come from Roomtree, so retry or check the proxy.
+When the response did not come from Roomtree, such as a proxy's, or when it is a redirect, the call
+returns the error code `unexpected_response`. A redirect usually means that `baseUrl` is wrong, for
+example `http` instead of `https`.
 
 ## In your backend
 

@@ -90,18 +90,77 @@ async function stub(handler: (req: IncomingMessage, res: ServerResponse) => void
   };
 }
 
-test('a redirect to another origin is refused, and the server key is not sent there', async () => {
+test('a redirect is an unexpected response, and the server key is not sent to its target', async () => {
   const target = await stub((_req, res) => res.end('{}'));
   const origin = await stub((_req, res) => {
     res.writeHead(302, { location: `${target.url}/v1/rooms` }).end();
   });
   try {
     const roomtree = createRoomtree({ baseUrl: origin.url, serverKey: SERVER_KEY });
-    await expect(roomtree.GET('/v1/rooms')).rejects.toThrow();
+    const { data, error, response } = await roomtree.GET('/v1/rooms');
+    expect(data).toBeUndefined();
+    expect(error?.code).toBe('unexpected_response');
+    expect(response.status).toBe(502);
     expect(target.requests).toEqual([]);
   } finally {
     await origin.close();
     await target.close();
+  }
+});
+
+test('a response that fails before it arrives is reported with status 502', async () => {
+  const roomtree = createRoomtree({
+    baseUrl,
+    fetch: async () => Response.error(),
+  });
+  const { data, error, response } = await roomtree.GET('/v1/rooms');
+  expect(data).toBeUndefined();
+  expect(error?.code).toBe('unexpected_response');
+  expect(response.status).toBe(502);
+});
+
+test('a 304 response is reported with status 502', async () => {
+  const server = await stub((_req, res) => {
+    res.writeHead(304).end();
+  });
+  try {
+    const roomtree = createRoomtree({ baseUrl: server.url });
+    const { error, response } = await roomtree.GET('/v1/rooms');
+    expect(error?.code).toBe('unexpected_response');
+    expect(response.status).toBe(502);
+  } finally {
+    await server.close();
+  }
+});
+
+test('the retry-after header of an unexpected response is kept', async () => {
+  const server = await stub((_req, res) => {
+    res.writeHead(503, { 'content-type': 'text/html', 'retry-after': '120' }).end('<h1>Busy</h1>');
+  });
+  try {
+    const roomtree = createRoomtree({ baseUrl: server.url });
+    const { error, response } = await roomtree.GET('/v1/rooms');
+    expect(error?.code).toBe('unexpected_response');
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('120');
+  } finally {
+    await server.close();
+  }
+});
+
+test('a token that rejects makes the call reject, and nothing is sent', async () => {
+  const server = await stub((_req, res) => res.end('{}'));
+  try {
+    const roomtree = createRoomtree({
+      baseUrl: server.url,
+      token: async () => {
+        throw new Error('no token');
+      },
+    });
+    await expect(roomtree.GET('/v1/rooms')).rejects.toThrow('no token');
+    expect(server.requests).toEqual([]);
+  } finally {
+    await server.close();
   }
 });
 
