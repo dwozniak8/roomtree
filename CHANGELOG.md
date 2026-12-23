@@ -11,5 +11,5 @@ versions follow [Semantic Versioning](https://semver.org/).
 - User tokens signed by your backend, and an optional server key
 - The `dashboard` service, with a directory of the running services
 - The `chat` service: messages, threads, mentions and unread counts over HTTP
-- The `drive` service: files in rooms, kept in your own S3-compatible storage
-- A typed SDK that also uploads files, an integration guide and a Docker Compose example
+- The `drive` service: files and folders in rooms, kept in your own S3-compatible storage
+- A typed SDK that also uploads files and directories, an integration guide and a Docker Compose example

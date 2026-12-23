@@ -1,6 +1,6 @@
 # Roomtree drive
 
-Files in Roomtree rooms, kept in an S3-compatible storage. The [drive guide](../../docs/drive.md) shows
+Files and folders in Roomtree rooms, kept in an S3-compatible storage. The [drive guide](../../docs/drive.md) shows
 how to use it, and the [OpenAPI document](../../docs/api/drive.yaml) lists its routes.
 
 Drive does not scan files for viruses, and a deleted file cannot be restored.
@@ -15,7 +15,8 @@ docker build -t roomtree-drive -f apps/Dockerfile --build-arg APP=drive .
 
 Drive uses two PostgreSQL databases: the shared `core` database, and one of its own for the names, sizes
 and other data of files. Create the second one yourself, for example with
-`CREATE DATABASE roomtree_drive;`. Both can be on the same server.
+`CREATE DATABASE roomtree_drive;`. Both can be on the same server,
+which needs PostgreSQL 15 or newer. Our tests use 17.
 
 The image contains a migration command for each. Run both once per deployment, before the service
 starts. If you run several services, `roomtree-core-migrate` is needed only once for all of them:
