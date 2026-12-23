@@ -139,7 +139,7 @@ footer a { padding: 10px 0; }
     <a href="#cost">Calculate</a>
     <a href="#roadmap">Roadmap</a>
     <a href="#questions">Questions</a>
-    <a href="https://github.com/dwozniak8/roomtree">GitHub</a>
+    <a href="https://github.com/roomtree-dev/roomtree">GitHub</a>
   </nav>
   <div class="hero">
     <div>
@@ -147,7 +147,7 @@ footer a { padding: 10px 0; }
       <p>Roomtree adds rooms, permissions and messages to the application you already have. You run it on your own server, keep your own login and design the screens yourself.</p>
       <div class="go">
         <a href="#try">Try it with Docker</a>
-        <a href="https://github.com/dwozniak8/roomtree">Read the code</a>
+        <a href="https://github.com/roomtree-dev/roomtree">Read the code</a>
       </div>
       <ul class="ticks"><li>No fee per user</li><li>No second account for your users</li><li>Messages in your own database</li></ul>
       <p class="state">In early development. Nothing is released yet, but everything marked “works” below runs today.</p>
@@ -218,7 +218,7 @@ footer a { padding: 10px 0; }
     <div>
       <h3>What the token says</h3>
       <p>Ada is a member of <code>acme</code>. If that room does not exist yet, the token creates it. Nobody registers in Roomtree, and there are no accounts to synchronise.</p>
-      <p><a href="https://github.com/dwozniak8/roomtree/blob/main/docs/integration.md">Read the integration guide</a></p>
+      <p><a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/integration.md">Read the integration guide</a></p>
     </div>
 <pre><code>{
   "iss": "https://app.example.com",
@@ -238,9 +238,9 @@ footer a { padding: 10px 0; }
   <p>Each is a separate container. If you do not need one, you do not run it, and the others keep working.</p>
   <dl>
     <div><dt>Rooms</dt><dd>Works</dd><dd>Spaces, rooms and threads in one tree. A role given once reaches everything below it, and a private room has its own list of people. All services share this.</dd></div>
-    <div><dt>Chat</dt><dd>Works over HTTP</dd><dd>Messages with your own data attached, edits, threads, mentions and unread counts. A repeated request never sends a message twice. <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/chat.md">Chat guide</a></dd></div>
+    <div><dt>Chat</dt><dd>Works over HTTP</dd><dd>Messages with your own data attached, edits, threads, mentions and unread counts. A repeated request never sends a message twice. <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/chat.md">Chat guide</a></dd></div>
     <div><dt>Dashboard</dt><dd>Works</dd><dd>Shows which services run in your installation, at which address and in which version.</dd></div>
-    <div><dt>SDK</dt><dd>Works, without chat</dd><dd>A typed client for browsers and Node.js. Until it covers chat, use the <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/api/chat.yaml">OpenAPI document</a>.</dd></div>
+    <div><dt>SDK</dt><dd>Works, without chat</dd><dd>A typed client for browsers and Node.js. Until it covers chat, use the <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/api/chat.yaml">OpenAPI document</a>.</dd></div>
     <div><dt>Drive</dt><dd>In progress</dd><dd>Files in the same rooms with the same permissions, kept in your own S3-compatible storage.</dd></div>
     <div><dt>Live chat</dt><dd>Planned</dd><dd>New messages arrive at once, over WebSocket. Today your frontend asks for what has changed.</dd></div>
   </dl>
@@ -285,9 +285,9 @@ footer a { padding: 10px 0; }
     <div>
       <h2>Start the whole example with one command</h2>
       <p>You need Git and Docker with Compose v2. The example starts PostgreSQL, the services and a small backend that signs tokens in place of yours.</p>
-      <p>Then <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/getting-started.md#2-get-a-token">get a token</a>, or let two people <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/chat.md">talk to each other</a>.</p>
+      <p>Then <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/getting-started.md#2-get-a-token">get a token</a>, or let two people <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/chat.md">talk to each other</a>.</p>
     </div>
-<pre><code>git clone https://github.com/dwozniak8/roomtree.git
+<pre><code>git clone https://github.com/roomtree-dev/roomtree.git
 cd roomtree
 docker compose -f examples/compose.yaml up --build --wait</code></pre>
   </div>
@@ -303,7 +303,7 @@ docker compose -f examples/compose.yaml up --build --wait</code></pre>
     <li><b>Next</b><h3>Live chat</h3><p>WebSocket, then reactions, typing, presence and search</p></li>
     <li><b>Later</b><h3>File previews</h3><p>Thumbnails first, then other file types</p></li>
   </ol>
-  <p class="note">As of 23 December 2026. The order can change. <a href="https://github.com/dwozniak8/roomtree/issues">See the open issues</a></p>
+  <p class="note">As of 23 December 2026. The order can change. <a href="https://github.com/roomtree-dev/roomtree/issues">See the open issues</a></p>
 </section>
 
 <section class="band">
@@ -337,8 +337,8 @@ docker compose -f examples/compose.yaml up --build --wait</code></pre>
   <h2>For teams whose application needs conversations, not another tool</h2>
   <p>A customer portal, a booking system, a learning platform, an internal panel: places where people already sign in and should be able to talk about what they see there.</p>
   <div class="go">
-    <a href="https://github.com/dwozniak8/roomtree/issues/new">Tell us what your app needs</a>
-    <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/getting-started.md">Read Getting started</a>
+    <a href="https://github.com/roomtree-dev/roomtree/issues/new">Tell us what your app needs</a>
+    <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/getting-started.md">Read Getting started</a>
   </div>
   <p class="state">We have no customers or case studies yet, and we do not pretend to.</p>
 </section>
@@ -346,10 +346,10 @@ docker compose -f examples/compose.yaml up --build --wait</code></pre>
 
 <footer class="band">
   <div>
-    <a href="https://github.com/dwozniak8/roomtree">GitHub</a>
-    <a href="https://github.com/dwozniak8/roomtree/blob/main/CONTRIBUTING.md">Contribute</a>
-    <a href="https://github.com/dwozniak8/roomtree/blob/main/SECURITY.md">Report a security problem</a>
-    <a href="https://github.com/dwozniak8/roomtree/blob/main/LICENSE">License</a>
+    <a href="https://github.com/roomtree-dev/roomtree">GitHub</a>
+    <a href="https://github.com/roomtree-dev/roomtree/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/roomtree-dev/roomtree/blob/main/SECURITY.md">Report a security problem</a>
+    <a href="https://github.com/roomtree-dev/roomtree/blob/main/LICENSE">License</a>
   </div>
 </footer>
 

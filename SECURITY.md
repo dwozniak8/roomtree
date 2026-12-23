@@ -2,7 +2,7 @@
 
 Please do not report security problems in public issues.
 
-Use [the private form](https://github.com/dwozniak8/roomtree/security/advisories/new) instead. Only
+Use [the private form](https://github.com/roomtree-dev/roomtree/security/advisories/new) instead. Only
 the maintainers can read it. Describe what an attacker could do and how to reproduce it. Leave out
 real tokens, keys and personal data.
 

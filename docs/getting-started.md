@@ -8,7 +8,7 @@ CI runs the `sh` blocks on this page, in order.
 ## 1. Start the example
 
 ```console
-git clone https://github.com/dwozniak8/roomtree.git
+git clone https://github.com/roomtree-dev/roomtree.git
 cd roomtree
 ```
 

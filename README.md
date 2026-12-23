@@ -19,7 +19,7 @@ You need Git and Docker with Compose v2, and the ports 3700, 3701 and 3710 must 
 [Getting started](docs/getting-started.md) also needs `curl` and `jq`.
 
 ```console
-git clone https://github.com/dwozniak8/roomtree.git
+git clone https://github.com/roomtree-dev/roomtree.git
 cd roomtree
 docker compose -f examples/compose.yaml up --build --wait
 ```
