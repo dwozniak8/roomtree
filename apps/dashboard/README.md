@@ -21,8 +21,7 @@ docker build -t roomtree-dashboard -f apps/dashboard/Dockerfile .
 The image also contains the migration command. Run it once per deployment, before any service:
 
 ```sh
-docker run --rm -e CORE_DATABASE_URL roomtree-dashboard \
-  node node_modules/@roomtree/core/dist/migrate-cli.js
+docker run --rm -e CORE_DATABASE_URL roomtree-dashboard roomtree-core-migrate
 ```
 
 Then start the dashboard. Replace the example values with your own:
