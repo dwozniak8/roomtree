@@ -193,6 +193,15 @@ test('spaces are listed page by page and found by external ID', async () => {
   expect(await kit.asServer('GET', '/v1/spaces?limit=201')).toMatchObject({ status: 400 });
 });
 
+test('an unknown query parameter is refused, so that a misspelled filter is noticed', async () => {
+  const { id } = (await kit.asServer('POST', '/v1/spaces', { name: 'Q', externalId: 'q' })).body;
+  const refused = { status: 400, body: { code: 'validation_failed' } };
+  expect(await kit.asServer('GET', '/v1/spaces?externalID=q')).toMatchObject(refused);
+  expect(await kit.asServer('GET', `/v1/rooms/${id}/children?limt=1`)).toMatchObject(refused);
+  expect(await kit.asServer('GET', `/v1/rooms/${id}/members?limt=1`)).toMatchObject(refused);
+  expect(await kit.as({ roomId: 'q' }, 'GET', '/v1/rooms?limt=1')).toMatchObject(refused);
+});
+
 test('OpenAPI describes every route, its credentials and errors', () => {
   const document = kit.app.swagger() as unknown as {
     paths: Record<

@@ -13,7 +13,8 @@ export const metadata = z.record(z.string(), z.unknown());
 export const roomParams = z.object({ id: z.string() });
 export const userParams = z.object({ userId });
 
-export const pageQuery = z.object({
+// Strict, like the bodies: a misspelled filter must not return everything.
+export const pageQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
   cursor: z.string().min(1).optional(),
 });
