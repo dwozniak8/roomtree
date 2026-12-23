@@ -48,6 +48,16 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     routerOptions: { maxParamLength: 255 * 9 },
     frameworkErrors: handleError,
   });
+  // Set when shutdown starts. A response then asks the client to close its connection; otherwise
+  // shutdown waits for the keep-alive timeout of connections that were busy.
+  let closing = false;
+  app.addHook('preClose', async () => {
+    closing = true;
+  });
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (closing) reply.header('connection', 'close');
+    return payload;
+  });
   // Fastify accepts plain text by default; every body here is JSON.
   app.removeContentTypeParser('text/plain');
   app.setValidatorCompiler(validatorCompiler);

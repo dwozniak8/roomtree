@@ -20,6 +20,9 @@ await runService({
 The service refuses to start when its configuration is invalid or when the `core` schema is
 outdated. It never migrates that schema: run `roomtree-core-migrate` first.
 
+On `SIGINT` or `SIGTERM` the service finishes the requests in progress for up to 8 seconds, then
+exits. A second signal exits at once.
+
 ## Rules worth knowing
 
 - Every route declares `config.access`: `public`, `user`, `server` or `any`. A route without it

@@ -6,13 +6,18 @@ import {
   getSchemaState,
   HEARTBEAT_INTERVAL_MS,
   heartbeat,
+  isUnavailable,
   type ServiceRegistration,
 } from '@roomtree/core';
+import closeWithGrace from 'close-with-grace';
 import type { FastifyBaseLogger } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { createApp } from './app.js';
 import { loadConfig, StartupError } from './config.js';
 import { describeError } from './logging.js';
+
+/** Below the 10 seconds Docker waits before it kills a container. */
+const SHUTDOWN_LIMIT_MS = 8_000;
 
 export interface ServiceOptions {
   /** Identifies the service in the directory. Replicas share it. */
@@ -24,7 +29,10 @@ export interface ServiceOptions {
 
 export interface RunningService {
   port: number;
-  /** Finishes the requests in progress, then disconnects from the database. */
+  /**
+   * Finishes the requests in progress, then disconnects from the database. Calling it again
+   * returns the same promise.
+   */
   close(): Promise<void>;
 }
 
@@ -45,12 +53,12 @@ export async function startService(
     if (schema === 'newer') app.log.warn('The core schema is newer than this service');
     await app.listen({ host: '0.0.0.0', port: config.port });
     const leave = joinDirectory(db, { name, version, publicUrl: config.publicUrl }, app.log);
+    let closing: Promise<void> | undefined;
     return {
       port: (app.server.address() as AddressInfo).port,
-      close: async () => {
-        await app.close();
-        await leave();
-        await db.$client.end();
+      close: () => {
+        closing ??= shutDown([() => app.close(), () => leave(), () => db.$client.end()]);
+        return closing;
       },
     };
   } catch (error) {
@@ -59,18 +67,48 @@ export async function startService(
   }
 }
 
+/** Runs every step, even when an earlier one fails. The first failure is the one thrown. */
+async function shutDown(steps: (() => Promise<unknown>)[]): Promise<void> {
+  let failure: { error: unknown } | undefined;
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+  if (failure) throw failure.error;
+}
+
 /** Runs a service as the main program of a container. */
 export async function runService(options: ServiceOptions): Promise<void> {
+  let service: RunningService;
   try {
-    const service = await startService(options, process.env);
-    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-      process.once(signal, () => void service.close());
-    }
+    service = await startService(options, process.env);
   } catch (error) {
-    const expected = error instanceof StartupError;
-    console.error(expected ? error.message : JSON.stringify(describeError(error)));
+    printError(error);
     process.exitCode = 1;
+    return;
   }
+  // Handles SIGINT and SIGTERM, a second signal, and errors, then exits the process.
+  closeWithGrace({ delay: SHUTDOWN_LIMIT_MS, logger: { error: printError } }, async ({ err }) => {
+    if (err) printError(err);
+    await service.close();
+  });
+}
+
+/** Prints an error without the data it carries. Only known problems get their own text. */
+function printError(error: unknown): void {
+  if (typeof error === 'string') {
+    console.error(error);
+    return;
+  }
+  if (error instanceof StartupError) {
+    console.error(error.message);
+    return;
+  }
+  if (isUnavailable(error)) console.error('Cannot reach the core database');
+  console.error(JSON.stringify(describeError(error)));
 }
 
 /** Reports the service as available until the returned function is called. */
