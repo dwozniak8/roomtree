@@ -30,6 +30,8 @@ The delivered code differs from the code in this plan where reviews found defect
   - Protect `v*` tags, because the release workflow does not check that the commit is on `main` and passed CI.
   - Write down the release order: change the version, `pnpm generate`, changelog, merge, tag.
   - After the first image, make its GHCR package public.
+  - `roomtree-core-migrate`: refuse a `CORE_DATABASE_URL` that does not start with `postgres://` or `postgresql://`, because the error for such a value is unclear and can contain part of the password; say so when the connection timed out.
+  - Guides: say `up -d` instead of `restart` for Compose also in the `JWT_PUBLIC_KEY` steps and under `invalid_server_key`.
 - **Drive (stage 3):** do not log an interrupted upload as `service_unavailable`.
 
 ## Global Constraints
