@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes the container image when a maintainer pushes a version tag, such as v0.1.0.
+# Publishes the container images when a maintainer pushes a version tag, such as v0.1.0.
 on:
   push:
     tags: ["v*.*.*"]
@@ -8,11 +8,14 @@ on:
 permissions: {}
 
 jobs:
-  dashboard:
-    name: Dashboard image
+  image:
+    name: Image of ${{ matrix.app }}
     if: github.repository == 'dwozniak8/roomtree'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      matrix:
+        app: [dashboard, chat]
     permissions:
       contents: read
       packages: write
@@ -20,8 +23,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag matches the version of the dashboard
-        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version apps/dashboard/package.json)"
+      - name: The tag matches the version of every service
+        # Each job checks all of them, so that a mistake in one publishes none.
+        run: |
+          for app in dashboard chat; do
+            test "$GITHUB_REF_NAME" = "v$(jq -r .version "apps/$app/package.json")"
+          done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -32,7 +39,7 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: metadata
         with:
-          images: ghcr.io/dwozniak8/roomtree-dashboard
+          images: ghcr.io/dwozniak8/roomtree-${{ matrix.app }}
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
@@ -40,7 +47,8 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: apps/dashboard/Dockerfile
+          file: apps/Dockerfile
+          build-args: APP=${{ matrix.app }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.metadata.outputs.tags }}

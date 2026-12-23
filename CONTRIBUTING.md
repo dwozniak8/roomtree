@@ -14,13 +14,13 @@ pnpm test
 
 The tests start PostgreSQL in a container, so Docker must be running.
 
-| Command          | What it does                                                 |
-| ---------------- | ------------------------------------------------------------ |
-| `pnpm check`     | checks formatting and code style with Biome                  |
-| `pnpm fix`       | fixes what Biome can fix; on commit, only in staged files    |
-| `pnpm typecheck` | checks types                                                 |
-| `pnpm test`      | builds everything and runs all tests                         |
-| `pnpm generate`  | updates the OpenAPI document and the SDK after an API change |
+| Command          | What it does                                                  |
+| ---------------- | ------------------------------------------------------------- |
+| `pnpm check`     | checks formatting and code style with Biome                   |
+| `pnpm fix`       | fixes what Biome can fix; on commit, only in staged files     |
+| `pnpm typecheck` | checks types                                                  |
+| `pnpm test`      | builds everything and runs all tests                          |
+| `pnpm generate`  | updates the OpenAPI documents and the SDK after an API change |
 
 ## Before you open a pull request
 
@@ -28,7 +28,8 @@ The tests start PostgreSQL in a container, so Docker must be running.
 - Run `pnpm generate` if you changed a route, and commit the result.
 - Describe a new error code in `docs/errors.md`, where the errors are in alphabetical order. A test
   checks this.
-- After changing the database schema, run `pnpm --filter @roomtree/core db:generate`.
+- After changing a database schema, run `pnpm --filter @roomtree/core db:generate`, or the same for
+  `@roomtree/chat`.
 - Look for a popular package before writing your own solution, but add one only when it clearly
   simplifies the code. Its license must be compatible with Apache 2.0.
 - Add a line to `CHANGELOG.md` if users will notice the change.

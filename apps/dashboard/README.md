@@ -15,7 +15,7 @@ configuration do not need it.
 Build it from the repository root:
 
 ```sh
-docker build -t roomtree-dashboard -f apps/dashboard/Dockerfile .
+docker build -t roomtree-dashboard -f apps/Dockerfile --build-arg APP=dashboard .
 ```
 
 The image also contains the migration command. Run it once per deployment, before any service:

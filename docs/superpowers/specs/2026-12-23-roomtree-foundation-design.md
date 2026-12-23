@@ -128,7 +128,7 @@ Needed only for operations without a user present: revoking access immediately, 
 |---|---|
 | `users` | `id` (= `sub`, primary key), `name`, `email`, `avatar_url`, `profile_updated_at`, `disabled_at`, `deleted_at` |
 | `rooms` | `id` (UUID), `parent_id`, `space_id`, `path` (array of IDs from the root to the room, inclusive), `access_root_id`, `type`, `name`, `is_private`, `external_id`, `metadata`, `created_by`, `created_at`, `updated_at` |
-| `memberships` | `room_id`, `user_id`, `role`, `updated_at`; primary key (`room_id`, `user_id`). After removal, the row stays with an empty role |
+| `memberships` | `room_id`, `user_id`, `role`, `updated_at`, `added_at` (when the person last went from no direct role to having one); primary key (`room_id`, `user_id`). After removal, the row stays with an empty role |
 | `deleted_rooms` | `id`, `external_id`, `deleted_at` |
 | `events` | `id` (increasing), `type`, `payload`, `created_at` |
 | `event_cursors` | `service`, `last_event_id` |
@@ -311,7 +311,7 @@ With invalid configuration, a service does not start and prints all problems at 
 - Images for amd64 and arm64, running without root privileges, versioned with SemVer.
 - `/health/live` checks the process, and `/health/ready` also checks the `core` database.
 - Services keep no in-memory state that correctness depends on, so multiple replicas can run.
-- The sample Compose file contains PostgreSQL, a one-off migration job that must succeed before the services start, the dashboard and a small adopter backend that issues tokens.
+- The sample Compose file contains PostgreSQL, one-off migration jobs that must succeed before the services start, the services and a small adopter backend that issues tokens.
 
 ## 16. Open source
 

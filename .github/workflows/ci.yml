@@ -37,8 +37,10 @@ jobs:
         # drizzle-kit exits with 0 even when it cannot decide without a prompt, so check the message.
         shell: bash
         run: |
-          pnpm --filter @roomtree/core db:generate 2>&1 | tee "$RUNNER_TEMP/migrations.log"
-          grep -q 'No schema changes' "$RUNNER_TEMP/migrations.log"
+          for package in core chat; do
+            pnpm --filter "@roomtree/$package" db:generate 2>&1 | tee "$RUNNER_TEMP/migrations.log"
+            grep -q 'No schema changes' "$RUNNER_TEMP/migrations.log"
+          done
       - name: Licenses
         run: pnpm licenses list --prod --json | node scripts/check-licenses.mjs
 
@@ -52,6 +54,7 @@ jobs:
           persist-credentials: false
       - run: ./scripts/run-docs.sh docs/getting-started.md
       - run: ./scripts/run-docs.sh docs/integration.md
+      - run: ./scripts/run-docs.sh docs/chat.md
       - name: Logs
         if: failure()
         run: docker compose -f examples/compose.yaml logs

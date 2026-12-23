@@ -1,7 +1,7 @@
 # Getting started
 
 Run Roomtree on your computer, get a user token, list the rooms and create one. You need Git,
-Docker with Compose v2, `curl` and `jq`. The ports 3000 and 4000 must be free.
+Docker with Compose v2, `curl` and `jq`. The ports 3000, 3001 and 4000 must be free.
 
 CI runs the `sh` blocks on this page, in order.
 
@@ -16,10 +16,11 @@ cd roomtree
 docker compose -f examples/compose.yaml up --build --wait
 ```
 
-This starts PostgreSQL, prepares its schema and runs two servers:
+This starts PostgreSQL, prepares its databases and runs three servers:
 
 - `http://localhost:3000` is the Roomtree `dashboard`. It has the routes that every Roomtree
   service has, and a directory of the services.
+- `http://localhost:3001` is the Roomtree `chat`. [Its guide](chat.md) shows how to send messages.
 - `http://localhost:4000` is [a small backend](../examples/backend/server.js) that stands in for
   yours. It signs user tokens. Its `/token` route signs a token for anyone who asks, so it is an
   example only and must not be deployed.
@@ -68,4 +69,4 @@ curl -fsS "http://localhost:3000/v1/rooms/$SPACE/children" -H "Authorization: Be
 docker compose -f examples/compose.yaml down --volumes
 ```
 
-Next, connect [your own backend](integration.md).
+Next, [send messages](chat.md) or connect [your own backend](integration.md).

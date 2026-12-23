@@ -23,6 +23,25 @@ outdated. It never migrates that schema: run `roomtree-core-migrate` first.
 On `SIGINT` or `SIGTERM` the service finishes the requests in progress for up to 8 seconds, then
 exits. A second signal exits at once.
 
+### A service with its own database
+
+Add `database`. `DATABASE_URL` is then required, and the service refuses to start when that schema is
+outdated. `routes` gets both databases, and `onEvent` gets the events of `core`, such as a deleted
+room:
+
+```ts
+await runService({
+  name: 'chat',
+  version: '1.0.0',
+  database: { migrationsFolder, migrateCommand: 'roomtree-chat-migrate' },
+  routes: (core, own) => async (app) => {},
+  onEvent: async (event, own) => {},
+});
+```
+
+An event can arrive more than once, so handling it again must change nothing. The migration command
+is one call of `runMigrationCommand` from `@roomtree/core`.
+
 ## Rules worth knowing
 
 - Every route declares `config.access`: `public`, `user`, `server` or `any`. A route without it
@@ -30,7 +49,8 @@ exits. A second signal exits at once.
 - `request.actor` is who performs the request. Pass it to `@roomtree/core`, which checks roles.
 - Throw `HttpError` or let a `CoreError` through. Both become `application/problem+json`.
 - A new error code needs a status and a title in `src/errors.ts`.
-- Request bodies use `z.strictObject`, so that a misspelled field is an error.
+- Request bodies and queries use `z.strictObject`, so that a misspelled field is an error. For a list,
+  use `pageQuery` and `pageOf`.
 - Never log a request body, a token or a user's profile.
 
 ## Configuration
