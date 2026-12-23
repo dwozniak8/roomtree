@@ -1,0 +1,13 @@
+# Changelog
+
+Notable changes to Roomtree. The format follows [Keep a Changelog](https://keepachangelog.com/), and
+versions follow [Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Added
+
+- Users, the room tree, permissions and events, shared by all services
+- User tokens signed by your backend, and an optional server key
+- The `dashboard` service, with a directory of the running services
+- A typed SDK, an integration guide and a Docker Compose example

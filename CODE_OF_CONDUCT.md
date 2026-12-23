@@ -1,0 +1,9 @@
+# Code of Conduct
+
+This project follows the
+[Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
+It applies in issues, pull requests and everywhere else the project is represented.
+
+To report a problem privately, use
+[the private form](https://github.com/dwozniak8/roomtree/security/advisories/new) and start the
+title with "Conduct". Only the maintainers can read it.
