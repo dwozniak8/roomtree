@@ -32,9 +32,13 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - name: The OpenAPI document and the SDK are up to date
-        run: pnpm generate && git diff --exit-code
+        run: pnpm generate && git add --intent-to-add . && git diff --exit-code
       - name: Migrations match the schema
-        run: pnpm --filter @roomtree/core db:generate && test -z "$(git status --porcelain)"
+        # drizzle-kit exits with 0 even when it cannot decide without a prompt, so check the message.
+        shell: bash
+        run: |
+          pnpm --filter @roomtree/core db:generate 2>&1 | tee "$RUNNER_TEMP/migrations.log"
+          grep -q 'No schema changes' "$RUNNER_TEMP/migrations.log"
       - name: Licenses
         run: pnpm licenses list --prod --json | node scripts/check-licenses.mjs
 

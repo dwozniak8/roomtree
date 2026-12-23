@@ -3,6 +3,8 @@
 import { readFileSync } from 'node:fs';
 
 // Compatible with Apache 2.0. Ask in the pull request before adding one.
+// A license is compared as one string. An SPDX expression such as `(MIT OR Apache-2.0)`
+// is not matched by its parts, so it needs its own entry.
 const ACCEPTED = [
   '0BSD',
   'Apache-2.0',

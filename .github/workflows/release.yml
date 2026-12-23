@@ -33,6 +33,7 @@ jobs:
         id: metadata
         with:
           images: ghcr.io/dwozniak8/roomtree-dashboard
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
