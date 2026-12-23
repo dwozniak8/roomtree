@@ -119,6 +119,7 @@ services:
       <<: *shared
     ports:
       - 127.0.0.1:3702:3000
+    networks: [default, storage]
     volumes:
       - storage-credentials:/credentials:ro
     healthcheck:
@@ -135,10 +136,11 @@ services:
         condition: service_healthy
 
   # Keeps the files of drive in an ordinary folder and offers it as S3. Its port is not published,
-  # because only drive talks to it.
+  # and only drive is in its network.
   storage:
     image: versity/versitygw:v1.12.0
     entrypoint: sh /storage.sh
+    networks: [storage]
     volumes:
       - ./storage.sh:/storage.sh:ro
       - storage-files:/files
@@ -161,6 +163,9 @@ services:
       test: wget -qO- http://127.0.0.1:3710/.well-known/jwks.json
       interval: 1s
       retries: 60
+
+networks:
+  storage:
 
 volumes:
   storage-files:
