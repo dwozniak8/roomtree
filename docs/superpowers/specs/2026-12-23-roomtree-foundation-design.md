@@ -201,7 +201,7 @@ All routes in 7.1 and 7.2 behave identically in every service.
 | Endpoint | Action |
 |---|---|
 | `POST /v1/spaces`, `GET /v1/spaces` | create and list spaces; the list has an `externalId` filter |
-| `PUT /v1/users/{userId}` | create, update, disable or restore |
+| `PUT /v1/users/{userId}` | create, update, disable or restore; without `disabled`, a blocked user stays blocked |
 | `GET /v1/users/{userId}` | profile and state |
 | `DELETE /v1/users/{userId}` | delete |
 

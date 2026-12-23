@@ -16,6 +16,7 @@ export interface UserInput {
   name: string;
   email?: string | null | undefined;
   avatarUrl?: string | null | undefined;
+  /** Omit it to keep the current state. */
   disabled?: boolean | undefined;
 }
 
@@ -27,13 +28,17 @@ const userFields = {
   disabled: sql<boolean>`${users.disabledAt} is not null`,
 };
 
-/** Creates, replaces or restores a user. Omitted optional fields are cleared. */
+/**
+ * Creates a user, replaces the profile or restores an erased user. An omitted `email` or
+ * `avatarUrl` is cleared, but only an explicit `disabled` blocks or unblocks.
+ */
 export async function putUser(db: Db, id: string, input: UserInput): Promise<User> {
   const values = {
     name: input.name,
     email: input.email ?? null,
     avatarUrl: input.avatarUrl ?? null,
-    disabledAt: input.disabled ? now : null,
+    // Drizzle leaves out a column whose value is `undefined`.
+    disabledAt: input.disabled === undefined ? undefined : input.disabled ? now : null,
     profileUpdatedAt: now,
   };
   const [user] = await db

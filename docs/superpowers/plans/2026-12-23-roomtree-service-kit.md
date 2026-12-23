@@ -25,7 +25,6 @@ The delivered code differs from the code in this plan where reviews found defect
 - **1C:** tell adopters to set `kid` in their tokens and keys; remove the unused `*Input` schemas and `additionalProperties: false` on responses from the OpenAPI document before committing it; cache dependencies in the Dockerfile; make `roomtree-core-migrate` available in the image; document that a `DELETE` with a JSON content type needs a body.
 - **First domain service:** export `pageQuery` and mention strict query schemas in the README; show which route or plugin failed at startup; limit the wait for an `onClose` hook that hangs after a failed startup; log a warning for PostgreSQL error `22P02`, which can also hide our own bad casts.
 - **Before the first release:** a query timeout that destroys the connection, because every request hangs when the network drops packets without an error; move `@types/pg` to the dependencies of `core`; decide on peer dependencies for Fastify and Zod.
-  - Decide whether `PUT /v1/users/{id}` without `disabled` should restore a blocked person, and record it in the spec.
   - Reserve the `@roomtree` scope on npm; ship `src` with the source maps and absolute README links in `core` and `service-kit`; decide how the SDK covers the document of a second service.
   - Protect `v*` tags, because the release workflow does not check that the commit is on `main` and passed CI.
   - Write down the release order: change the version, `pnpm generate`, changelog, merge, tag.
