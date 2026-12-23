@@ -30,7 +30,8 @@ pre b { color: var(--amber); font-weight: 400; }
 nav { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; margin-bottom: clamp(28px, 5vw, 64px); }
 nav a { padding: 10px 0; text-decoration: none; font-weight: 600; }
 nav a:hover { text-decoration: underline; }
-nav a:first-child { margin-right: auto; font-size: 22px; font-weight: 800; }
+nav a:first-child { display: flex; gap: 10px; align-items: center; margin-right: auto; font-size: 24px; font-weight: 800; }
+nav svg { width: 28px; }
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px 56px; align-items: center; }
 .hero p { margin-top: 20px; font-size: 20px; max-width: 32em; }
 .go { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; margin-top: 28px; }
@@ -134,7 +135,7 @@ footer a { padding: 10px 0; }
 <body>
 <header class="band top">
   <nav aria-label="Main">
-    <a href="./">Roomtree</a>
+    <a href="./"><svg viewBox="8 2 48 58" aria-hidden="true"><path d="M17 55V11h19l11 11-11 11H17M30 33l17 17" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/><g fill="#ffb400"><circle cx="17" cy="11" r="7.5"/><circle cx="47" cy="22" r="7.5"/><circle cx="47" cy="52" r="7.5"/></g></svg>Roomtree</a>
     <a href="#services">What you get</a>
     <a href="#cost">Calculate</a>
     <a href="#roadmap">Roadmap</a>

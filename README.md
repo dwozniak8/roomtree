@@ -1,3 +1,5 @@
+<img src="site/logo.svg" alt="" width="72">
+
 # Roomtree
 
 Roomtree is a headless workspace that you run yourself: API services for your own application,
