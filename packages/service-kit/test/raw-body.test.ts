@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { type AddressInfo, connect } from 'node:net';
 import { buffer } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 import { HttpError } from '../src/errors.js';
@@ -20,6 +21,12 @@ beforeAll(async () => {
         raw.put('/v1/raw', { config: { access: 'public' } }, async (request) => {
           const body = await buffer(request.raw);
           return { parsed: request.body ?? null, bytes: body.length };
+        });
+      });
+      await app.register(async (raw) => {
+        acceptRawBody(raw);
+        raw.put('/v1/refused', { config: { access: 'public' } }, async () => {
+          throw new HttpError('file_already_uploaded');
         });
       });
       app.put(
@@ -42,7 +49,14 @@ afterAll(() => kit.close());
 test('a raw route gets the unread body, whatever its type and size', async () => {
   // Larger than the limit for JSON, which is 1 MB.
   const body = Buffer.alloc(2_000_000, '{');
-  for (const type of ['application/json', 'text/html; charset=utf-8', 'x/y', undefined]) {
+  for (const type of [
+    'application/json',
+    'text/html; charset=utf-8',
+    'x/y',
+    'foo',
+    'a b/c',
+    undefined,
+  ]) {
     const response = await fetch(`${url}/v1/raw`, {
       method: 'PUT',
       body,
@@ -84,6 +98,25 @@ test('an interrupted upload is not logged as an unavailable dependency', async (
     .find((log) => log.msg === 'upload_interrupted');
   expect(entry).toMatchObject({ level: 30, requestId: expect.any(String) });
   expect(logs.join('')).not.toMatch(/service_unavailable|"level":50/);
+});
+
+test('a client that goes silent after an early answer does not keep its connection', async () => {
+  const { server } = kit.app;
+  // Longer than any pause of a healthy transfer.
+  expect(server.timeout).toBe(120_000);
+  server.timeout = 300;
+  try {
+    const socket = connect(Number(new URL(url).port), '127.0.0.1');
+    const closed = once(socket, 'close');
+    socket.write('PUT /v1/refused HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\npart');
+    const [answer] = await once(socket, 'data');
+    expect(String(answer)).toMatch(/ 409 /);
+    // It is still sending, so Node.js does not treat the connection as idle.
+    socket.write('more');
+    expect(await Promise.race([closed.then(() => 'closed'), sleep(3_000, 'open')])).toBe('closed');
+  } finally {
+    server.timeout = 120_000;
+  }
 });
 
 test('an error can name the field at fault', async () => {

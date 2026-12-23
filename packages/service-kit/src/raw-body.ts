@@ -15,6 +15,10 @@ declare module 'fastify' {
 export function acceptRawBody(app: FastifyInstance): void {
   app.removeAllContentTypeParsers();
   app.addContentTypeParser('*', (_request, _payload, done) => done(null));
+  // Fastify refuses a malformed type before it looks for a parser, and here no type matters.
+  app.addHook('onRequest', async ({ raw }) => {
+    delete raw.headers['content-type'];
+  });
   app.addHook('onRoute', ({ config }) => {
     if (config) config.rawBody = true;
   });
