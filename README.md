@@ -1,4 +1,4 @@
-<img src="site/logo.svg" alt="" width="72">
+<img src="docs/logo.svg" alt="" width="72">
 
 # Roomtree
 
@@ -35,6 +35,7 @@ These commands are step 1 of Getting started. Continue with
 - [Integration guide](docs/integration.md): tokens, rooms and permissions, the server key
 - [Chat guide](docs/chat.md): messages, history and unread counts
 - [Error reference](docs/errors.md)
+- [API reference](https://roomtree-dev.github.io/api/) on the [website](https://roomtree-dev.github.io/)
 - OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml) and [`chat`](docs/api/chat.yaml), and
   the [SDK](packages/sdk/README.md)
 - Designs of the [foundation](docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md) and of
