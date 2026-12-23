@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Roomtree</title>
+<meta name="description" content="Rooms, permissions and chat for your own application, as API services that you run yourself. Open source, Apache 2.0.">
+<link rel="icon" href="icon.svg">
+<style>
+@font-face { font-family: Figtree; src: url(figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+:root { color-scheme: light dark; --bg: light-dark(#fff, #0e1116); --ink: light-dark(#0b0d12, #f2f4f8); --soft: light-dark(#4a5060, #aab2c2); --line: light-dark(#d5d9e2, #333a48); --blue: #0a5cff; --link: light-dark(#0a4fdb, #8db4ff); --amber: #ffb400; }
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 Figtree, system-ui, sans-serif; overflow-x: clip; }
+.band { padding: clamp(36px, 5vw, 76px) max(5vw, 16px); }
+.band > * { max-width: 1160px; margin-inline: auto; }
+h1, h2, h3, p, ol, ul, pre, dl, dd { margin: 0; }
+h1 { font-size: clamp(36px, 5.4vw, 60px); line-height: 1.04; font-weight: 800; letter-spacing: -.02em; text-wrap: balance; }
+h2 { font-size: clamp(28px, 3.6vw, 42px); line-height: 1.08; font-weight: 800; letter-spacing: -.015em; text-wrap: balance; }
+h3 { font-size: 20px; line-height: 1.25; font-weight: 700; }
+a { color: var(--link); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; }
+pre { overflow-x: auto; padding: 20px; background: light-dark(#0e1116, #1c2330); color: #f2f4f8; border-radius: 8px; line-height: 1.6; }
+pre b { color: var(--amber); font-weight: 400; }
+
+.top { background: var(--blue); color: #fff; padding-top: 20px; }
+.top a { color: #fff; }
+.top :focus-visible { outline-color: #fff; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; margin-bottom: clamp(28px, 5vw, 64px); }
+nav a { padding: 10px 0; text-decoration: none; font-weight: 600; }
+nav a:hover { text-decoration: underline; }
+nav a:first-child { margin-right: auto; font-size: 22px; font-weight: 800; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px 56px; align-items: center; }
+.hero p { margin-top: 20px; font-size: 20px; max-width: 32em; }
+.go { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; margin-top: 28px; }
+.go a { font-weight: 600; padding: 10px 0; }
+.top .go a:first-child { background: var(--amber); color: #0b0d12; padding: 13px 22px; border-radius: 6px; font-weight: 700; text-decoration: none; }
+.hero .state { font-size: 16px; margin-top: 24px; }
+
+.who { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; }
+.who legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.who label { cursor: pointer; }
+.who input { position: absolute; opacity: 0; }
+.who span { display: block; min-height: 44px; padding: 9px 18px; border: 2px solid #fff; border-radius: 22px; font-weight: 700; }
+.who input:checked + span { background: #fff; color: #0a4fdb; }
+.who input:focus-visible + span { outline: 3px solid var(--amber); outline-offset: 3px; }
+.top .why { min-height: 3.2em; margin-top: 14px; font-size: 17px; }
+svg { display: block; width: 100%; height: auto; }
+.tree { margin-top: 8px; }
+.tree path { fill: none; stroke: #fff; stroke-width: 9; stroke-linejoin: round; stroke-linecap: round; }
+.tree path.private { stroke-dasharray: 2 17; }
+.tree circle { fill: var(--blue); stroke: #fff; stroke-width: 6; }
+.tree .on circle { fill: var(--amber); stroke: #0b0d12; }
+.tree text { fill: #fff; font: 700 21px Figtree, system-ui, sans-serif; }
+.tree .role { font-weight: 500; font-size: 18px; }
+
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; list-style: none; padding: 0; margin-top: 36px; }
+.steps li { border-top: 9px solid var(--blue); padding-top: 26px; position: relative; }
+.steps li::before { content: ""; position: absolute; top: -17px; left: 0; width: 25px; height: 25px; border-radius: 50%; background: var(--bg); border: 6px solid var(--ink); }
+.steps p { margin-top: 8px; color: var(--soft); }
+.pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 28px 56px; align-items: start; }
+.pair p { margin-top: 14px; }
+.how .pair { margin-top: 48px; }
+
+.now { background: var(--amber); color: #0b0d12; }
+.now a { color: #0b0d12; }
+.now :focus-visible { outline-color: #0b0d12; }
+.now dl { margin-top: 32px; border-top: 3px solid #0b0d12; }
+.now dl div { display: grid; grid-template-columns: 9em 9em minmax(0, 1fr); gap: 4px 24px; padding: 16px 0; border-bottom: 1px solid #0b0d12; align-items: baseline; }
+.now dt { font-size: 22px; font-weight: 800; }
+.now dd:nth-of-type(1) { font-weight: 700; }
+
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; margin-top: 32px; }
+.facts p { margin-top: 6px; color: var(--soft); }
+footer { border-top: 1px solid var(--line); }
+footer div { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+footer a { padding: 10px 0; }
+@media (max-width: 860px) {
+  .hero, .pair, .steps { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .now dl div { grid-template-columns: minmax(0, 1fr) auto; }
+  .now dd:nth-of-type(2) { grid-column: 1 / -1; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  nav a:first-child { flex-basis: 100%; }
+}
+</style>
+</head>
+<body>
+<header class="band top">
+  <nav aria-label="Main">
+    <a href="./">Roomtree</a>
+    <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/getting-started.md">Getting started</a>
+    <a href="https://github.com/dwozniak8/roomtree#documentation">Documentation</a>
+    <a href="https://github.com/dwozniak8/roomtree">GitHub</a>
+  </nav>
+  <div class="hero">
+    <div>
+      <h1>Add rooms and chat to your app, and keep your own login</h1>
+      <p>Roomtree is a set of API services that you run next to your application. Your backend signs a token, and your users have rooms, permissions and messages. You design the interface.</p>
+      <div class="go">
+        <a href="#try">Try it with Docker</a>
+        <a href="https://github.com/dwozniak8/roomtree">Read the code</a>
+      </div>
+      <p class="state">In early development. Nothing is released yet, but everything marked “works” below runs today.</p>
+    </div>
+    <div>
+      <fieldset class="who">
+        <legend>Which rooms can this person see?</legend>
+        <label><input type="radio" name="who" value="ada" checked><span>Ada</span></label>
+        <label><input type="radio" name="who" value="ben"><span>Ben</span></label>
+        <label><input type="radio" name="who" value="cleo"><span>Cleo</span></label>
+      </fieldset>
+      <p class="why" id="why" aria-live="polite">Ada is a member of Acme. Her role reaches every room below it, but stops at the private one.</p>
+      <svg class="tree" viewBox="0 0 440 350" role="img" aria-labelledby="tree-title">
+        <title id="tree-title">A tree of rooms: Acme contains General and Design. General contains the thread Launch date. Design contains the private room Budget.</title>
+        <path d="M28 36V196L58 226H82M28 66L58 96H82M82 96V128L112 158H140"></path>
+        <path class="private" d="M82 226V270L112 300H140"></path>
+        <g id="rooms"></g>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="band how">
+  <h2>One signed token is the whole integration</h2>
+  <ol class="steps">
+    <li><h3>Your backend signs a token</h3><p>It says who the user is, which room they start in and what their role is there. Any JWT library can do it.</p></li>
+    <li><h3>Your frontend calls the services</h3><p>Over plain HTTP, with the typed SDK or any client. Every service has an OpenAPI document.</p></li>
+    <li><h3>Roomtree checks every request</h3><p>If you remove a role or make a room private, it takes effect with the next request.</p></li>
+  </ol>
+  <div class="pair">
+    <div>
+      <h3>What the token says</h3>
+      <p>Ada is a member of <code>acme</code>. If that room does not exist yet, the token creates it. Nobody registers in Roomtree, and there are no accounts to synchronise.</p>
+      <p><a href="https://github.com/dwozniak8/roomtree/blob/main/docs/integration.md">Read the integration guide</a></p>
+    </div>
+<pre><code>{
+  "iss": "https://app.example.com",
+  "aud": "roomtree",
+  "sub": <b>"ada"</b>,
+  "name": "Ada",
+  "roomId": <b>"acme"</b>,
+  "role": <b>"member"</b>,
+  "iat": 1798059600,
+  "exp": 1798060500
+}</code></pre>
+  </div>
+</section>
+
+<section class="band now">
+  <h2>Run only the services you need</h2>
+  <dl>
+    <div><dt>Rooms</dt><dd>Works</dd><dd>Spaces, rooms and threads in one tree, with roles that are inherited. Every service shares them.</dd></div>
+    <div><dt>Dashboard</dt><dd>Works</dd><dd>A directory of the services in your installation, with their addresses and state.</dd></div>
+    <div><dt>Chat</dt><dd>Works over HTTP</dd><dd>Messages, threads, mentions and unread counts. Live delivery comes next. <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/chat.md">Chat guide</a></dd></div>
+    <div><dt>Drive</dt><dd>In progress</dd><dd>Files in rooms, stored in your own S3-compatible storage.</dd></div>
+  </dl>
+</section>
+
+<section class="band" id="try">
+  <div class="pair">
+    <div>
+      <h2>Try it on your computer</h2>
+      <p>You need Git and Docker with Compose v2. The example starts PostgreSQL, the services and a small backend that signs tokens in place of yours.</p>
+      <p>Then <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/getting-started.md#2-get-a-token">get a token</a>, or let two people <a href="https://github.com/dwozniak8/roomtree/blob/main/docs/chat.md">talk to each other</a>.</p>
+    </div>
+<pre><code>git clone https://github.com/dwozniak8/roomtree.git
+cd roomtree
+docker compose -f examples/compose.yaml up --build --wait</code></pre>
+  </div>
+</section>
+
+<section class="band">
+  <h2>What to know before you choose it</h2>
+  <div class="facts">
+    <div><h3>No interface included</h3><p>Roomtree is headless. You build the screens, so they look like the rest of your application.</p></div>
+    <div><h3>Your data stays with you</h3><p>Everything is in your own PostgreSQL. Roomtree sends no telemetry.</p></div>
+    <div><h3>Few moving parts</h3><p>Each service is one container. You can run several copies of it without extra infrastructure.</p></div>
+    <div><h3>Open source</h3><p>The code is available under the Apache License 2.0, including for commercial use.</p></div>
+  </div>
+</section>
+</main>
+
+<footer class="band">
+  <div>
+    <a href="https://github.com/dwozniak8/roomtree">GitHub</a>
+    <a href="https://github.com/dwozniak8/roomtree/blob/main/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/dwozniak8/roomtree/blob/main/SECURITY.md">Report a security problem</a>
+    <a href="https://github.com/dwozniak8/roomtree/blob/main/LICENSE">License</a>
+  </div>
+</footer>
+
+<script>
+{
+  const rooms = [
+    { id: 'acme', name: 'Acme', x: 28, y: 36 },
+    { id: 'general', name: 'General', x: 82, y: 96 },
+    { id: 'launch', name: 'Launch date', x: 140, y: 158 },
+    { id: 'design', name: 'Design', x: 82, y: 226 },
+    { id: 'budget', name: 'Budget (private)', x: 140, y: 300 },
+  ];
+  const people = {
+    ada: {
+      why: 'Ada is a member of Acme. Her role reaches every room below it, but stops at the private one.',
+      roles: { acme: 'member', general: 'member', launch: 'member', design: 'member' },
+    },
+    ben: {
+      why: 'Ben is a member of Acme too, and an admin of Budget. A private room has its own list of people.',
+      roles: { acme: 'member', general: 'member', launch: 'member', design: 'member', budget: 'admin' },
+    },
+    cleo: {
+      why: 'Cleo is a guest with one role, in Design. The other rooms look as if they did not exist.',
+      roles: { design: 'viewer' },
+    },
+  };
+  const group = document.getElementById('rooms');
+  const show = (id) => {
+    const { why, roles } = people[id];
+    document.getElementById('why').textContent = why;
+    group.innerHTML = rooms
+      .map(({ id, name, x, y }) => `<g class="${roles[id] ? 'on' : ''}"><circle cx="${x}" cy="${y}" r="13"/><text x="${x + 28}" y="${y + 1}">${name}<tspan class="role" x="${x + 28}" dy="22">${roles[id] ?? 'not visible'}</tspan></text></g>`)
+      .join('');
+  };
+  document.querySelector('.who').addEventListener('change', (event) => show(event.target.value));
+  show(document.querySelector('.who input:checked').value);
+}
+</script>
+</body>
+</html>
