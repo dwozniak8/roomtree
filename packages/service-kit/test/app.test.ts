@@ -311,6 +311,7 @@ test('a startup that fails closes the app, and reports why it failed', async () 
     });
     app.get('/forgotten', async () => 'open');
   };
-  await expect(testApp({ db: kit.db, routes })).rejects.toThrow(/access is required/);
+  const app = testApp({ db: kit.db, routes, config: { logLevel: 'silent' } });
+  await expect(app).rejects.toThrow(/access is required/);
   expect(closed).toBe(true);
 });
