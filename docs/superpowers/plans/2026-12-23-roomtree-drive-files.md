@@ -43,7 +43,7 @@ The example uses Versity Gateway: it has a health check and needs no configurati
 - **After a failed transfer the object stays for up to two hours,** because the storage may still be writing it. It is deleted at once only when the storage has confirmed it.
 - **An upload that stalls is closed without an answer.** If the storage is the slow side, the answer is `503`.
 - **An object that the storage does not delete is tried again after a minute.** The same pass goes on with the others, and the failure is logged at its end. The row is moved only while it is locked, and only if no file uses it, so this does not weaken the protection of objects in use.
-- **A connection on which nothing moves for two minutes is closed,** in every service. This covers clients that go silent after an early answer, a storage that stalls during a download, and a client that stops reading. It is longer than the 60 seconds of an upload, whose error can therefore still be answered.
+- **A connection on which nothing moves for two minutes is closed,** in every service. This covers clients that go silent after an early answer, a storage that stalls during a download, and a client that stops reading. A client that stops reading may take up to four minutes, because filling the buffers counts as movement. The limit is longer than the 60 seconds of an upload, whose error can therefore still be answered.
 - **The type of a raw body is ignored,** even when it is malformed.
 - **The cleanup never selects an object that a file uses,** in addition to the time limit of the spec.
 - **Content types, ranges and download names use a little code of our own,** because the spec allows the AWS SDK as the only new dependency of the service.

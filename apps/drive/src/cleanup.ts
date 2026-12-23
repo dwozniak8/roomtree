@@ -49,7 +49,8 @@ async function removeWaitingFile(db: Database): Promise<boolean> {
 
 /**
  * Deletes every object that is due now. One that the storage does not delete is put off, so that it
- * cannot hold up the others. The first such failure is thrown at the end.
+ * cannot hold up the others. The first such failure is thrown at the end. A batch in which every
+ * deletion fails ends the pass, because the storage is probably down.
  */
 async function deleteObjects(db: Database, storage: Storage, signal: AbortSignal): Promise<void> {
   // As text, because a Date would lose the microseconds. Without this limit, a pass that takes long
@@ -58,9 +59,9 @@ async function deleteObjects(db: Database, storage: Storage, signal: AbortSignal
   const due = sql`${rows[0]?.start}::timestamptz`;
   let failure: { reason: unknown } | undefined;
   while (!signal.aborted) {
-    const { count, failed } = await deleteBatch(db, storage, due);
+    const { count, kept, failed } = await deleteBatch(db, storage, due);
     failure ??= failed;
-    if (count < BATCH) break;
+    if (count < BATCH || kept === count) break;
   }
   if (failure) throw failure.reason;
 }
@@ -92,6 +93,7 @@ async function deleteBatch(db: Database, storage: Storage, due: SQL) {
     }
     return {
       count: batch.length,
+      kept: kept.length,
       failed: results.find((result) => result.status === 'rejected'),
     };
   });

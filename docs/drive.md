@@ -160,7 +160,7 @@ Every uploaded file in a response has `links`:
 - After an hour a link gives [`invalid_link`](errors.md#invalid_link). Load the file again, for example
   with `GET /v1/files?ids=…`, and use the new links. This also happens to a video that is paused for
   long.
-- Drive ends a download when nothing moves for two minutes, also because the client has stopped reading.
+- Drive ends a download when nothing moves for a few minutes, also because the client has stopped reading.
   The rest can be loaded with a `Range` request, as browsers do for a video.
 - A link that the server key gets names no person. It works until it expires or the file is deleted, so
   be careful whom you give it to.

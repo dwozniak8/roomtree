@@ -12,12 +12,15 @@ let down = false;
 /** Objects that the storage never deletes. */
 const stuck = new Set<string>();
 const deleted: string[] = [];
+/** How many deletions the storage was asked for. */
+let tried = 0;
 let drive: TestDrive;
 beforeAll(async () => {
   drive = await testDrive({
     wrap: (storage) => ({
       ...recording(keys)(storage),
       delete: async (key) => {
+        tried += 1;
         if (down || stuck.has(key)) throw new HttpError('service_unavailable');
         deleted.push(key);
         await storage.delete(key);
@@ -105,9 +108,19 @@ test('objects that cannot be deleted do not hold up the others, and are tried ag
   };
   for (const id of bad) stuck.add(id);
   deleted.length = 0;
-  await expect(cleanUp(drive.db, drive.storage, signal)).rejects.toMatchObject({
-    code: 'service_unavailable',
-  });
+  tried = 0;
+  const pass = () =>
+    expect(cleanUp(drive.db, drive.storage, signal)).rejects.toMatchObject({
+      code: 'service_unavailable',
+    });
+  // When a whole batch fails, the storage is probably down. The pass ends instead of waiting for
+  // every other object too, and the next one goes on from there.
+  await pass();
+  expect(tried).toBe(20);
+  await pass();
+  expect(tried).toBe(40);
+  await pass();
+  expect(tried).toBe(145);
   expect(deleted.sort()).toEqual(good.sort());
   expect(await left()).toEqual(bad.sort());
   // They are due again within minutes.
