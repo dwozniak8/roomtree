@@ -61,7 +61,7 @@ const server = createServer((request, response) => {
     send(response, 500, 'Internal error\n');
   });
 });
-// Only this container's network reaches the server. Outside Docker it listens on localhost.
+// Listens on localhost unless HOST says otherwise; Compose sets it to 0.0.0.0.
 server.listen(4000, process.env.HOST ?? '127.0.0.1');
 
 process.on('SIGTERM', () => process.exit(0));
