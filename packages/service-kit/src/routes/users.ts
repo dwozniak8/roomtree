@@ -10,13 +10,14 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Database }> = async (app, {
       config: { access: 'server' },
       schema: {
         operationId: 'putUser',
-        summary: 'Create, replace, disable or restore a user; omitted fields are cleared',
+        summary:
+          'Create, replace, disable or restore a user; an omitted `email` or `avatarUrl` is cleared, an omitted `disabled` keeps its value',
         params: userParams,
         body: z.strictObject({
           name,
           email: email.nullish(),
           avatarUrl: avatarUrl.nullish(),
-          disabled: z.boolean().default(false),
+          disabled: z.boolean().optional(),
         }),
         response: { 200: userSchema },
       },

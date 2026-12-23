@@ -137,7 +137,7 @@ export interface paths {
     };
     /** Profile and state of a user */
     get: operations['getUser'];
-    /** Create, replace, disable or restore a user; omitted fields are cleared */
+    /** Create, replace, disable or restore a user; an omitted `email` or `avatarUrl` is cleared, an omitted `disabled` keeps its value */
     put: operations['putUser'];
     post?: never;
     /** Erase the profile and memberships of a user */
@@ -739,7 +739,6 @@ export interface operations {
           name: string;
           email?: string | null;
           avatarUrl?: string | null;
-          /** @default false */
           disabled?: boolean;
         };
       };

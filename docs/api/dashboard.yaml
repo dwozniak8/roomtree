@@ -695,7 +695,8 @@ paths:
   /v1/users/{userId}:
     put:
       operationId: putUser
-      summary: Create, replace, disable or restore a user; omitted fields are cleared
+      summary: Create, replace, disable or restore a user; an omitted `email` or
+        `avatarUrl` is cleared, an omitted `disabled` keeps its value
       requestBody:
         required: true
         content:
@@ -720,7 +721,6 @@ paths:
                       maxLength: 2048
                     - type: "null"
                 disabled:
-                  default: false
                   type: boolean
               required:
                 - name

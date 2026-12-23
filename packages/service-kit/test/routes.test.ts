@@ -166,6 +166,8 @@ test('the server manages users', async () => {
   const claims = { sub: 'dan', name: 'Dan', roomId: 'users', role: 'member' };
   await kit.as(claims, 'GET', '/v1/me');
   await kit.asServer('PUT', '/v1/users/dan', { name: 'Dan', disabled: true });
+  // A profile update without `disabled` must not unblock him.
+  await kit.asServer('PUT', '/v1/users/dan', { name: 'Dan' });
   expect(await kit.asServer('GET', '/v1/users/dan')).toMatchObject({ body: { disabled: true } });
   expect(await kit.as(claims, 'GET', '/v1/me')).toMatchObject({
     status: 403,

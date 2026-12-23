@@ -253,13 +253,13 @@ out, block them instead.
 After you remove a role, stop sending `role` for that room in their new tokens. A later token with
 `role` adds them again.
 
-A blocked or erased person stays out whatever their token says, until your backend sends
-`PUT /v1/users/{userId}`.
+A blocked or erased person stays out whatever their token says. To let a blocked person in again,
+send `PUT /v1/users/{userId}` with their profile and `"disabled": false`. For an erased person, send
+their profile.
 
-> **Warning:** every `PUT /v1/users/{userId}` replaces the whole record. `disabled` is `false` by
-> default, so a `PUT` without it unblocks a blocked person, and any `PUT` restores an erased one. If
-> your backend syncs profiles with this route, repeat `"disabled": true` for blocked people and skip
-> erased ones. An `email` or `avatarUrl` that you leave out is cleared.
+> **Warning:** every `PUT /v1/users/{userId}` restores an erased person. If your backend syncs
+> profiles with this route, skip erased people. An `email` or `avatarUrl` that you leave out is
+> cleared. A block stays until you send `"disabled": false`.
 
 A restored person who was erased has no roles. They need a new token with `role`, or to be added
 again.

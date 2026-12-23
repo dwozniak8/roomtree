@@ -21,6 +21,18 @@ test('creates and replaces a user', async () => {
   });
 });
 
+test('only an explicit `disabled` blocks or unblocks a user', async () => {
+  await putUser(db, 'eve', { name: 'Eve', disabled: true });
+  expect(await putUser(db, 'eve', { name: 'Eve K' })).toMatchObject({
+    name: 'Eve K',
+    disabled: true,
+  });
+  expect(await putUser(db, 'eve', { name: 'Eve K', disabled: false })).toMatchObject({
+    disabled: false,
+  });
+  expect(await putUser(db, 'eve', { name: 'Eve' })).toMatchObject({ disabled: false });
+});
+
 test('deleting erases personal data, keeps the ID and can be undone', async () => {
   await putUser(db, 'ben', { name: 'Ben', email: 'ben@example.com' });
   await deleteUser(db, 'ben');
