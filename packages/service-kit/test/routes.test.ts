@@ -238,14 +238,23 @@ test('OpenAPI describes every route, its credentials and errors', () => {
       string,
       Record<string, { operationId: string; security: unknown; responses: object }>
     >;
-    components: { schemas: object };
+    components: { schemas: Record<string, object> };
   };
   expect(Object.keys(document.paths)).not.toContain('/health/live');
   expect(document.paths['/v1/spaces']?.post?.security).toEqual([{ serverKey: [] }]);
   expect(document.paths['/v1/me']?.get?.security).toEqual([{ userToken: [] }]);
   expect(document.paths['/v1/rooms/{id}']?.delete?.responses).toHaveProperty('default');
-  expect(Object.keys(document.components.schemas)).toEqual(
-    expect.arrayContaining(['Room', 'Member', 'User', 'Problem']),
-  );
+  // No unused `…Input` copies.
+  expect(Object.keys(document.components.schemas).sort()).toEqual([
+    'Member',
+    'Problem',
+    'Room',
+    'User',
+  ]);
   expect(JSON.stringify(document)).toContain('#/components/schemas/Room');
+  // Requests refuse unknown fields; clients must accept new ones in responses.
+  expect(document.components.schemas.Room).not.toHaveProperty('additionalProperties');
+  expect(document.paths['/v1/rooms/{id}']?.patch).toMatchObject({
+    requestBody: { content: { 'application/json': { schema: { additionalProperties: false } } } },
+  });
 });
