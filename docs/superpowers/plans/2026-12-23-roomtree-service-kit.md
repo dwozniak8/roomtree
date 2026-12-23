@@ -15,10 +15,17 @@
 | Plan | Delivers | State |
 |---|---|---|
 | [1A](2026-12-23-roomtree-core.md) | `@roomtree/core` | done |
-| **1B (this one)** | `@roomtree/service-kit` and the `dashboard` container | |
+| **1B (this one)** | `@roomtree/service-kit` and the `dashboard` container | done |
 | 1C | SDK, integration guide, Docker Compose, CI, open source files | not started |
 
 Left to 1C on purpose: committing the generated OpenAPI file, `docs/` with a page per error code, publishing amd64 and arm64 images, and the end-to-end scenario on Docker Compose. `DATABASE_URL` comes with the first service that has its own database.
+
+The delivered code differs from the code in this plan where reviews found defects; the commits explain why. The reviews also left this work for later:
+
+- **1C:** tell adopters to set `kid` in their tokens and keys; remove the unused `*Input` schemas and `additionalProperties: false` on responses from the OpenAPI document before committing it; cache dependencies in the Dockerfile; make `roomtree-core-migrate` available in the image; document that a `DELETE` with a JSON content type needs a body.
+- **First domain service:** export `pageQuery` and mention strict query schemas in the README; show which route or plugin failed at startup; limit the wait for an `onClose` hook that hangs after a failed startup; log a warning for PostgreSQL error `22P02`, which can also hide our own bad casts.
+- **Before the first release:** a query timeout that destroys the connection, because every request hangs when the network drops packets without an error; move `@types/pg` to the dependencies of `core`; decide on peer dependencies for Fastify and Zod.
+- **Drive (stage 3):** do not log an interrupted upload as `service_unavailable`.
 
 ## Global Constraints
 
