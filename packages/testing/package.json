@@ -2,12 +2,13 @@
   "name": "@roomtree/testing",
   "version": "0.0.0",
   "private": true,
-  "description": "Test database and tokens shared by the tests in this repository",
+  "description": "Test databases, storage and tokens shared by the tests in this repository",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./global-setup": "./src/global-setup.ts"
+    "./global-setup": "./src/global-setup.ts",
+    "./storage-setup": "./src/storage-setup.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
@@ -15,7 +16,8 @@
   "dependencies": {
     "@testcontainers/postgresql": "12.2.3",
     "jose": "6.3.1",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "testcontainers": "12.2.3"
   },
   "devDependencies": {
     "@types/pg": "8.23.1"
