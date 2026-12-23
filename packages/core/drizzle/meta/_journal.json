@@ -15,6 +15,13 @@
       "when": 1798039907278,
       "tag": "0001_effective-role",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798057374885,
+      "tag": "0002_membership-added-at",
+      "breakpoints": true
     }
   ]
 }

@@ -23,6 +23,8 @@ export interface AppOptions {
   version: string;
   config: Config;
   db: Database;
+  /** The service's own database, if it has one. Readiness then covers both. */
+  ownDb?: Database | undefined;
   /** The routes that only this service has. */
   routes?: FastifyPluginAsyncZod | undefined;
   /** Where logs go. Standard output by default. */
@@ -59,7 +61,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
 }
 
 async function setUp(app: FastifyInstance, options: AppOptions): Promise<void> {
-  const { name, version, config, db, routes } = options;
+  const { name, version, config, db, ownDb, routes } = options;
   // Set when shutdown starts. A response then asks the client to close its connection; otherwise
   // shutdown waits for the keep-alive timeout of connections that were busy.
   let closing = false;
@@ -89,7 +91,7 @@ async function setUp(app: FastifyInstance, options: AppOptions): Promise<void> {
   await addOpenApi(app, { title: `Roomtree ${name}`, version });
   addAuthentication(app, db, config);
 
-  await app.register(healthRoutes, { db });
+  await app.register(healthRoutes, { databases: ownDb ? [db, ownDb] : [db] });
   await app.register(roomRoutes, { db });
   await app.register(memberRoutes, { db });
   await app.register(spaceRoutes, { db });

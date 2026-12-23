@@ -26,6 +26,12 @@ Status 400. The request has both a user token and a server key.
 
 **What to do:** Send only one of them.
 
+## author_not_allowed
+
+Status 403. The body contains `authorId`, which only the server key can use.
+
+**What to do:** Leave `authorId` out. With a user token, the author is always the user of the token.
+
 ## bad_request
 
 Status 400. The request is malformed: the body is not valid JSON, or a text contains characters that cannot be stored, such as a null character. The URL can also be at fault, when it is badly percent-encoded. A `DELETE` with `Content-Type: application/json` and no body also gives this error.
@@ -43,6 +49,12 @@ Status 409. The room you are deleting has private rooms below it that you cannot
 Status 401. The route needs credentials that the request does not have. Some routes accept only a user token, and some only a server key.
 
 **What to do:** Check in the [OpenAPI document](api/dashboard.yaml) what the route accepts, and send it. A user token is sent as `Authorization: Bearer <token>`; without `Bearer` it counts as missing.
+
+## empty_message
+
+Status 422. After this edit, the message would have neither text nor metadata.
+
+**What to do:** Keep one of them, or delete the message.
 
 ## external_id_conflict
 
@@ -86,11 +98,35 @@ Status 404. The person has no role of their own in this room. They may have an i
 
 **What to do:** Remove their role in the room above where it was given, or make this room private. Making it private takes away the inherited access of everyone, so first add the members who should stay to this room. If you do it with the server key, nobody is made its admin.
 
+## mention_without_access
+
+Status 422. `mentions` contains someone who cannot read the room, is blocked or does not exist.
+
+**What to do:** Offer people from `GET /v1/rooms/{id}/members`, or add the person to the room first. That list also contains blocked people, so if the error remains, send the message without the mention.
+
+## message_deleted
+
+Status 409. The message has been deleted, so it cannot be edited or get a thread.
+
+**What to do:** Load the message again and show it as deleted.
+
+## message_not_found
+
+Status 404. The message does not exist, or the caller has no access to its room. Both look the same on purpose.
+
+**What to do:** Check the ID, and that the token is for the space of the room.
+
 ## metadata_too_large
 
 Status 422. `metadata` is larger than 16 KB, or nested too deeply.
 
 **What to do:** Keep large data in your own system and store only its ID here.
+
+## not_message_author
+
+Status 403. Only the author can edit a message. Only the author or an admin of the room can delete it.
+
+**What to do:** Hide these actions for other people. Your backend can edit and delete any message with the server key.
 
 ## payload_too_large
 

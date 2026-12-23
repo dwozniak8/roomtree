@@ -234,7 +234,7 @@ test.concurrent('an unreachable database is reported without the password', asyn
   };
   const child = runFixture(env, await freePort(), context);
   expect(await exitWithin(child, 10_000)).toBe(1);
-  expect(child.output()).toContain('Cannot reach the core database');
+  expect(child.output()).toContain('Cannot reach a database');
   expect(child.output()).not.toContain('hunter2-secret');
 });
 

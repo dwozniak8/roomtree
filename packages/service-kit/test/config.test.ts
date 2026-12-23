@@ -93,3 +93,11 @@ test('numeric variables report their limits', () => {
 test('a whitespace-only variable counts as unset', () => {
   expect(loadConfig({ ...env, PORT: '  ' }).port).toBe(3000);
 });
+
+test('a service with its own database needs a second address', () => {
+  const load = (databaseUrl?: string) =>
+    loadConfig({ ...env, DATABASE_URL: databaseUrl }, { ownDatabase: true });
+  expect(load('postgres://localhost/chat').databaseUrl).toBe('postgres://localhost/chat');
+  expect(() => load()).toThrow('DATABASE_URL: is required');
+  expect(() => load(env.CORE_DATABASE_URL)).toThrow('DATABASE_URL: must be a different database');
+});

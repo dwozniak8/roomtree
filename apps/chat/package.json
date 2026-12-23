@@ -1,0 +1,31 @@
+{
+  "name": "@roomtree/chat",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Messages in Roomtree rooms",
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "drizzle"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "db:generate": "drizzle-kit generate",
+    "start": "node dist/main.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@roomtree/core": "workspace:*",
+    "@roomtree/service-kit": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "fastify-type-provider-zod": "7.0.0",
+    "uuid": "14.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@roomtree/testing": "workspace:*",
+    "drizzle-kit": "0.31.11"
+  }
+}

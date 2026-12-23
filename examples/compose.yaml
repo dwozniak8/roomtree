@@ -9,20 +9,39 @@ services:
       POSTGRES_DB: roomtree
       # The port is not published. Use a password in your own installation.
       POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      # Creates the database of chat.
+      - ./databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro
     healthcheck:
       test: pg_isready -h 127.0.0.1 -U postgres
       interval: 1s
       retries: 60
 
-  # Runs once per deployment and must succeed before any service starts.
+  # Both migrations run once per deployment and must succeed before the services start.
   migrate:
     image: roomtree-dashboard
     build: &dashboard
       context: ..
-      dockerfile: apps/dashboard/Dockerfile
+      dockerfile: apps/Dockerfile
+      args:
+        APP: dashboard
     command: roomtree-core-migrate
     environment:
       CORE_DATABASE_URL: &database postgres://postgres@postgres/roomtree
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  chat-migrate:
+    image: roomtree-chat
+    build: &chat
+      context: ..
+      dockerfile: apps/Dockerfile
+      args:
+        APP: chat
+    command: roomtree-chat-migrate
+    environment:
+      DATABASE_URL: &chat-database postgres://postgres@postgres/roomtree_chat
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,16 +50,18 @@ services:
     image: roomtree-dashboard
     build: *dashboard
     environment:
-      CORE_DATABASE_URL: *database
-      PUBLIC_URL: http://localhost:3000
-      JWT_ISSUER: http://localhost:4000
-      JWT_JWKS_URL: http://backend:4000/.well-known/jwks.json
-      # The origin of your frontend.
-      CORS_ORIGINS: http://localhost:5173
-      # Optional: a hash of your server key, see docs/integration.md.
-      SERVER_KEY_HASHES: ${SERVER_KEY_HASHES:-}
+      PUBLIC_URL: http://localhost:3700
+      # The same for every service.
+      <<: &shared
+        CORE_DATABASE_URL: *database
+        JWT_ISSUER: http://localhost:3710
+        JWT_JWKS_URL: http://backend:3710/.well-known/jwks.json
+        # The origin of your frontend.
+        CORS_ORIGINS: http://localhost:5173
+        # Optional: a hash of your server key, see docs/integration.md.
+        SERVER_KEY_HASHES: ${SERVER_KEY_HASHES:-}
     ports:
-      - 127.0.0.1:3000:3000
+      - 127.0.0.1:3700:3000
     healthcheck:
       interval: 1s
       retries: 60
@@ -50,16 +71,36 @@ services:
       backend:
         condition: service_healthy
 
+  chat:
+    image: roomtree-chat
+    build: *chat
+    environment:
+      PUBLIC_URL: http://localhost:3701
+      DATABASE_URL: *chat-database
+      <<: *shared
+    ports:
+      - 127.0.0.1:3701:3000
+    healthcheck:
+      interval: 1s
+      retries: 60
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      chat-migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+
   # Stands in for your own backend, which signs in users and issues their tokens.
   backend:
     build: backend
     environment:
-      ISSUER: http://localhost:4000
+      ISSUER: http://localhost:3710
       # Listens on all interfaces inside the container; the port is published only on 127.0.0.1.
       HOST: 0.0.0.0
     ports:
-      - 127.0.0.1:4000:4000
+      - 127.0.0.1:3710:3710
     healthcheck:
-      test: wget -qO- http://127.0.0.1:4000/.well-known/jwks.json
+      test: wget -qO- http://127.0.0.1:3710/.well-known/jwks.json
       interval: 1s
       retries: 60

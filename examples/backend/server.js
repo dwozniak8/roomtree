@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT } from 'jose';
 
-const issuer = process.env.ISSUER ?? 'http://localhost:4000';
+const issuer = process.env.ISSUER ?? 'http://localhost:3710';
 
 // Generated at every start, which signs everyone out. Keep your real key in a secret store.
 const { publicKey, privateKey } = await generateKeyPair('ES256');
@@ -62,6 +62,6 @@ const server = createServer((request, response) => {
   });
 });
 // Listens on localhost unless HOST says otherwise; Compose sets it to 0.0.0.0.
-server.listen(4000, process.env.HOST ?? '127.0.0.1');
+server.listen(3710, process.env.HOST ?? '127.0.0.1');
 
 process.on('SIGTERM', () => process.exit(0));

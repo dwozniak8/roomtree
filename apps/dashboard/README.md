@@ -15,7 +15,7 @@ configuration do not need it.
 Build it from the repository root:
 
 ```sh
-docker build -t roomtree-dashboard -f apps/dashboard/Dockerfile .
+docker build -t roomtree-dashboard -f apps/Dockerfile --build-arg APP=dashboard .
 ```
 
 The image also contains the migration command. Run it once per deployment, before any service:
@@ -27,7 +27,7 @@ docker run --rm -e CORE_DATABASE_URL roomtree-dashboard roomtree-core-migrate
 Then start the dashboard. Replace the example values with your own:
 
 ```sh
-docker run -p 3000:3000 \
+docker run -p 3700:3000 \
   -e CORE_DATABASE_URL=postgres://USER:PASSWORD@db.example.com:5432/roomtree \
   -e PUBLIC_URL=https://dashboard.example.com \
   -e JWT_ISSUER=https://app.example.com \

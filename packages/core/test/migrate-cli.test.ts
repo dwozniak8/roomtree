@@ -68,6 +68,22 @@ test('a database that does not exist is named as the reason', async () => {
   );
 });
 
+test('a value that is not a PostgreSQL address is refused without repeating it', async () => {
+  const result = await run(`ada:${password}@localhost:5432/roomtree`);
+  expectShortFailure(result);
+  expect(result.stderr).toBe('CORE_DATABASE_URL must be a postgres:// URL\n');
+});
+
+test('a server that never answers is reported as a timeout', async () => {
+  const silent = createServer(() => {}).listen(0, '127.0.0.1');
+  await once(silent, 'listening');
+  const { port } = silent.address() as AddressInfo;
+  const result = await run(`postgres://ada:${password}@127.0.0.1:${port}/roomtree`);
+  silent.close();
+  expectShortFailure(result);
+  expect(result.stderr).toContain('timeout');
+});
+
 test('a refused connection is named as the reason', async () => {
   // `localhost` can stand for two addresses, and Node.js then reports an error without a message.
   const result = await run(`postgres://ada:${password}@localhost:${await unusedPort()}/roomtree`);

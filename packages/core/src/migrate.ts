@@ -4,10 +4,13 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { migrate as runMigrations } from 'drizzle-orm/node-postgres/migrator';
 import type { Database, Db } from './db.js';
 
-const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url));
+const coreMigrations = fileURLToPath(new URL('../drizzle', import.meta.url));
 
-/** Run it as one deliberate deployment step. Services must not call it when they start. */
-export async function migrate(db: Database): Promise<void> {
+/**
+ * Run it as one deliberate deployment step. Services must not call it when they start.
+ * A service with its own database passes the folder of its own migrations.
+ */
+export async function migrate(db: Database, migrationsFolder = coreMigrations): Promise<void> {
   await runMigrations(db, { migrationsFolder });
 }
 
@@ -19,7 +22,10 @@ export async function migrate(db: Database): Promise<void> {
 export type SchemaState = 'outdated' | 'current' | 'newer';
 
 /** Lets a service check the schema when it starts, without changing it. */
-export async function getSchemaState(db: Db): Promise<SchemaState> {
+export async function getSchemaState(
+  db: Db,
+  migrationsFolder = coreMigrations,
+): Promise<SchemaState> {
   const table = await db.execute<{ found: boolean }>(
     sql`select to_regclass('drizzle.__drizzle_migrations') is not null as found`,
   );

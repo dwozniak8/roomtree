@@ -3,6 +3,7 @@ import { validate as isUuid } from 'uuid';
 import type { Actor, Role } from './access.js';
 import type { Database, Db } from './db.js';
 import { CoreError, FOREIGN_KEY_VIOLATION, hasPgCode } from './errors.js';
+import { keepAddedAt } from './members.js';
 import { insertSpace } from './rooms.js';
 import { deletedRooms, memberships, rooms, users } from './schema.js';
 
@@ -149,7 +150,7 @@ async function applyRole(tx: Db, roomId: string, claims: TokenClaims, role: Role
     .values({ roomId, userId: claims.sub, role, updatedAt })
     .onConflictDoUpdate({
       target: [memberships.roomId, memberships.userId],
-      set: { role, updatedAt },
+      set: { role, updatedAt, addedAt: keepAddedAt },
       setWhere: lt(memberships.updatedAt, updatedAt),
     });
 }

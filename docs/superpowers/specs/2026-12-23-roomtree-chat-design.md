@@ -18,12 +18,13 @@ Chat is the first domain service. It adds messages to the rooms of the foundatio
 - unread counts and mentions
 - reactions, typing indicators, presence and search
 
-It is delivered in two plans:
+It is delivered in three plans:
 
 | Plan | Delivers |
 |---|---|
-| 2A | messages, threads, history, WebSocket, unread counts, mentions, SDK, Compose, documentation |
-| 2B | reactions, typing, presence, search |
+| 2A | messages, threads, history, unread counts and mentions over HTTP; image, Compose, documentation |
+| 2B | WebSocket, live client in the SDK, example page |
+| 2C | reactions, typing, presence, search |
 
 ### Out of scope
 
@@ -110,7 +111,7 @@ The server key can use all of these. The access of the caller is that to the mes
 
 ### 5.3 Sending
 
-- A client can set `clientId`, up to 100 characters. Sending the same `clientId` again in the same room as the same author returns the first message with `200` instead of creating another with `201`.
+- A client can set `clientId`, up to 100 characters. Sending the same `clientId` again in the same room as the same author returns the first message with `200` instead of creating another with `201`. This also holds when a person mentioned in it has lost access since.
 - With a user token, the author is the user. With the server key, `authorId` is optional: it names an existing user, or is left out for a system message without an author.
 - Sending a message moves the author's read position to it.
 
@@ -148,7 +149,7 @@ A thread is a room of the type `thread` below the message's room. `POST /v1/mess
 
 **Who follows a room.** The person's own choice comes first. Without one, they follow the room if they have a direct role in it, which includes its creator. Sending a message sets the choice to following, unless the person has chosen to stop. A mention always sets it to following.
 
-**What is unread.** Messages with a `number` above the read position, except the person's own and deleted ones. Without a read position, counting starts at `added_at`, so a new member does not begin with the whole history. When a mention or `PUT .../follow` makes someone follow a room they have never read, their position is set: just before the mentioning message, or at the latest one.
+**What is unread.** Messages with a `number` above the read position, except the person's own and deleted ones. Without a read position, counting starts at `added_at`, so a new member does not begin with the whole history. When a mention or `PUT .../follow` makes someone follow a room they have never read, their position is set: just before the mentioning message, or at the latest one. With a direct role, it is set to where the room was at `added_at`.
 
 - `GET /v1/unread` returns `roomId`, `unreadCount`, `mentionCount` and `lastNumber`. Counting stops at 100, so 100 means "100 or more".
 - It covers only rooms in the token's space that the person can still access.
@@ -171,7 +172,7 @@ A thread is a room of the type `thread` below the message's room. `POST /v1/mess
 | `authenticate` | the token, first and before each expiry |
 | `open` | start receiving the changes of a room, up to 50 rooms at once |
 | `close` | stop receiving them |
-| `typing` | the user is typing in an open room (2B) |
+| `typing` | the user is typing in an open room (2C) |
 
 | From the server | Meaning |
 |---|---|
@@ -182,7 +183,7 @@ A thread is a room of the type `thread` below the message's room. `POST /v1/mess
 | `unread` | `roomId`, `unreadCount` and `mentionCount` of a followed room, whether open or not |
 | `closed` | the user has lost access to an open room, or it was deleted |
 | `resync` | changes may be missing, for one room or for all |
-| `typing`, `presence` | see section 8 (2B) |
+| `typing`, `presence` | see section 8 (2C) |
 
 | Close code | Meaning |
 |---|---|
@@ -218,7 +219,7 @@ If `core` or the chat database is unavailable, nothing is delivered. The replica
 
 `LISTEN` needs a direct connection to PostgreSQL. `DATABASE_URL` cannot point to PgBouncer in transaction mode. PostgreSQL also commits transactions that contain `NOTIFY` one at a time, which limits the number of writes per second in one installation. The documentation says both.
 
-## 8. Reactions, typing, presence and search (plan 2B)
+## 8. Reactions, typing, presence and search (plan 2C)
 
 ### 8.1 Reactions
 
@@ -273,6 +274,8 @@ New codes, each with a description in the error reference:
 
 | Code | Status |
 |---|---|
+| `author_not_allowed` | `403` |
+| `empty_message` | `422` |
 | `message_not_found` | `404` |
 | `not_message_author` | `403` |
 | `message_deleted` | `409` |
