@@ -53,15 +53,24 @@ const variables = z.object({
   CORS_ORIGINS: list.pipe(
     z.array(z.string().refine(isOrigin, 'must contain origins such as https://app.example.com')),
   ),
-  JWKS_MAX_STALE_SECONDS: z.coerce.number('must be a number').int().min(60).default(3600),
-  PORT: z.coerce.number('must be a number').int().min(0).max(65535).default(3000),
+  JWKS_MAX_STALE_SECONDS: z.coerce
+    .number('must be a whole number, at least 60')
+    .int('must be a whole number, at least 60')
+    .min(60, 'must be a whole number, at least 60')
+    .default(3600),
+  PORT: z.coerce
+    .number('must be a whole number from 0 to 65535')
+    .int('must be a whole number from 0 to 65535')
+    .min(0, 'must be a whole number from 0 to 65535')
+    .max(65535, 'must be a whole number from 0 to 65535')
+    .default(3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
 /** Reads the configuration, or throws a `StartupError` that lists every problem. */
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   // Docker Compose passes unset variables as empty strings.
-  const given = Object.fromEntries(Object.entries(env).filter(([, value]) => value));
+  const given = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   const result = variables.safeParse(given);
   const problems = (result.error?.issues ?? []).map(
     (issue) => `${String(issue.path[0])}: ${issue.message}`,

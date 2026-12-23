@@ -52,7 +52,7 @@ test('every problem is reported at once, without secret values', () => {
   expect(load).toThrow(/PUBLIC_URL: is required/);
   expect(load).toThrow(/SERVER_KEY_HASHES: must contain SHA-256/);
   expect(load).toThrow(/CORS_ORIGINS: must contain origins/);
-  expect(load).toThrow(/PORT: must be a number/);
+  expect(load).toThrow(/PORT: must be a whole number from 0 to 65535/);
   expect(load).toThrow(/JWT_JWKS_URL, JWT_PUBLIC_KEY: set exactly one/);
   expect(load).not.toThrow(/hunter2|plain-key/);
 });
@@ -78,4 +78,18 @@ test('a public key determines the algorithm', () => {
   const secret = ed25519.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   expect(() => load(secret)).toThrow(/must be a PEM public key/);
   expect(() => load('nonsense')).toThrow(/must be a PEM public key/);
+});
+
+test('numeric variables report their limits', () => {
+  const withEnv = (extra: NodeJS.ProcessEnv) => () => loadConfig({ ...env, ...extra });
+  expect(withEnv({ PORT: '70000' })).toThrow(/PORT: must be a whole number from 0 to 65535/);
+  expect(withEnv({ PORT: '1.5' })).toThrow(/PORT: must be a whole number from 0 to 65535/);
+  expect(withEnv({ PORT: 'abc' })).toThrow(/PORT: must be a whole number from 0 to 65535/);
+  expect(withEnv({ JWKS_MAX_STALE_SECONDS: '30' })).toThrow(
+    /JWKS_MAX_STALE_SECONDS: must be a whole number, at least 60/,
+  );
+});
+
+test('a whitespace-only variable counts as unset', () => {
+  expect(loadConfig({ ...env, PORT: '  ' }).port).toBe(3000);
 });
