@@ -86,8 +86,8 @@ export async function testChat() {
   }
 
   return {
-    app,
-    core,
+    /** The OpenAPI document as YAML. */
+    document: () => app.swagger({ yaml: true }),
     db,
     server,
     space,

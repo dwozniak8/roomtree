@@ -12,8 +12,7 @@ afterAll(() => chat.close());
 
 test('the committed OpenAPI document is up to date', async () => {
   // After a deliberate change of the API, run `pnpm generate`.
-  const document = chat.app.swagger({ yaml: true });
-  await expect(document).toMatchFileSnapshot('../../../docs/api/chat.yaml');
+  await expect(chat.document()).toMatchFileSnapshot('../../../docs/api/chat.yaml');
 });
 
 test('every schema change has a migration', async () => {

@@ -29,7 +29,8 @@ test('people with an inherited role follow a room once they write in it', async 
   await ben('POST', url, { text: '2' });
   await ada('POST', url, { text: '3' });
   expect(await unread(ben)).toEqual({ [room]: [1, 0] });
-  expect(await unread(ada)).toEqual({ [room]: [1, 0] });
+  // Sending also marks what came before as read.
+  expect(await unread(ada)).toEqual({});
 });
 
 test('someone added directly follows from that moment, whatever their token does later', async () => {
