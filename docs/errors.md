@@ -13,9 +13,9 @@ The only exception is a request that is not valid HTTP.
 }
 ```
 
-Use `code` in your program: it does not change between minor versions, while `title` can. The logs
-of the service contain the same `requestId`. The error `validation_failed` also has `errors`, a list
-of `field` and `message`.
+Use `code` in your program: it is stable between minor versions, also before 1.0, while `title` can
+change. The logs of the service contain the same `requestId`. The error `validation_failed` also has
+`errors`, a list of `field` and `message`.
 
 The [SDK](../packages/sdk/README.md) has one code of its own, `unexpected_response`, for a redirect
 or a response that did not come from Roomtree.
@@ -76,7 +76,7 @@ Status 401. The hash of the server key is not in `SERVER_KEY_HASHES`, or no hash
 
 ## invalid_token
 
-Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`, a missing or invalid claim, an `iat` in the future, an algorithm we do not accept, a signing key that is not in your JWKS, or a `kid` that does not match the key's.
+Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`, a missing or invalid claim, an `iat` in the future, or an algorithm we do not accept. With `JWT_JWKS_URL`, the cause can also be a signing key that is not in your JWKS, or a `kid` that does not match the key's.
 
 **What to do:** Read the `reason` in the log entry with the same `requestId`, and compare the token with [the claims](integration.md#sign-user-tokens). For key problems, see [Publish your public key](integration.md#publish-your-public-key).
 

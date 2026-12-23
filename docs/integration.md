@@ -168,7 +168,8 @@ curl https://chat.example.com/v1/me -H "Authorization: Bearer $TOKEN"
 
 Set `CORS_ORIGINS` to your frontend's origin, so that the browser allows these requests. Then use
 the [SDK](../packages/sdk/README.md) or any HTTP client. The [OpenAPI document](api/dashboard.yaml)
-describes every `/v1` route.
+describes every `/v1` route. The SDK is not on npm yet: its
+[README](../packages/sdk/README.md#install) says how to build it from this repository.
 
 ### Find room IDs
 
@@ -201,8 +202,9 @@ echo "Server key, for your backend: $KEY"
 echo "Hash, for SERVER_KEY_HASHES: $HASH"
 ```
 
-Set `SERVER_KEY_HASHES` to the hash and restart the services. Keep the key in your backend and send
-it in the `X-Roomtree-Key` header:
+Set `SERVER_KEY_HASHES` to the hash and restart the services. With Compose, run `up -d` again
+instead, now and after every later change: `restart` does not apply a changed variable. Keep the key
+in your backend and send it in the `X-Roomtree-Key` header:
 
 ```console
 curl https://chat.example.com/v1/spaces -H "X-Roomtree-Key: $KEY" \
@@ -266,8 +268,9 @@ again.
 
 [The Compose example](../examples/compose.yaml) shows the whole setup. In your own installation:
 
-- Run `roomtree-core-migrate` once per deployment, before the services start. A service refuses to
-  start when migrations are missing.
+- Run `roomtree-core-migrate` once per deployment, before the services start. It is in the service
+  image and needs `CORE_DATABASE_URL`: see [how to run it](../apps/dashboard/README.md#container).
+  A service refuses to start when migrations are missing.
 - Put a reverse proxy in front of the services for TLS and rate limits.
 - Check `/health/live` to restart a service and `/health/ready` to send it traffic.
 - You can run several replicas of a service. They keep no state in memory that matters.
