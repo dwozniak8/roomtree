@@ -38,8 +38,10 @@ These commands are step 1 of Getting started. Continue with
 - [API reference](https://roomtree-dev.github.io/api/) on the [website](https://roomtree-dev.github.io/)
 - OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml) and [`chat`](docs/api/chat.yaml), and
   the [SDK](packages/sdk/README.md)
-- Designs of the [foundation](docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md) and of
-  [chat](docs/superpowers/specs/2026-12-23-roomtree-chat-design.md)
+- Designs of the [foundation](docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md),
+  [chat](docs/superpowers/specs/2026-12-23-roomtree-chat-design.md),
+  [drive](docs/superpowers/specs/2026-12-23-roomtree-drive-design.md) and
+  [mail](docs/superpowers/specs/2026-12-23-roomtree-mail-design.md)
 
 ## What is in this repository
 

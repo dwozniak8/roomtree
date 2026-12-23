@@ -62,7 +62,7 @@ docs/                  integration guide, API and error code reference
 - **`service-kit`** depends on `core`. It creates a Fastify server with all common routes, and each service adds its own.
 - **`dashboard`** depends on `service-kit` and adds only the service directory. It has no domain database.
 
-A service may depend on the `core` database, but never directly on another service. A dashboard outage disables only service discovery.
+A service may depend on the `core` database, but never needs another service to work. It may use another one for an optional function, only through its public API and with the token of the person who made the request. The rules are in section 3 of the [mail design](2026-12-23-roomtree-mail-design.md). A dashboard outage disables only service discovery.
 
 ## 4. Authentication
 
