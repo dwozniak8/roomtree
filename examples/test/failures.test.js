@@ -166,15 +166,19 @@ test('a late answer does not appear in another room', async () => {
   const { items } = await asAda('GET', '/rooms');
   const rooms = await asAda('GET', `/rooms/${items[0].id}/children?limit=200`);
   const general = rooms.items.find(({ metadata }) => metadata.example === 'General');
-  await page.route(`**/rooms/${general.id}/messages`, (route) =>
-    isAnswered.then(() => route.continue()),
-  );
+  const messages = new RegExp(`/rooms/${general.id}/messages\\?`);
+  await page.route(messages, (route) => isAnswered.then(() => route.continue()));
+  const asked = page.waitForRequest(messages);
   await openRoom(page, 'General');
+  await asked;
   await openRoom(page, 'Management');
-  const answered = page.waitForResponse(`**/rooms/${general.id}/messages`);
+  const answered = page.waitForResponse(messages);
   answer();
-  await answered;
-  await page.waitForTimeout(300);
+  const late = await answered;
+  expect(await late.text()).toContain(text);
+  await late.finished();
+  // This is asked, answered and shown after the late answer.
+  await write(page, unique('Later'));
   expect(await message(page, text).count()).toBe(0);
 });
 
