@@ -1,0 +1,168 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { afterAll, expect, test } from 'vitest';
+import { createReader } from '../src/reader.js';
+
+const reader = createReader();
+afterAll(() => reader.close());
+
+const read = (type: string, body: string | Buffer, ...headers: string[]) =>
+  reader.content(
+    Buffer.concat([
+      Buffer.from([`Content-Type: ${type}`, ...headers, '', ''].join('\r\n')),
+      Buffer.from(body),
+    ]),
+    false,
+  );
+const header = async (...lines: string[]) =>
+  (await reader.headers([Buffer.from([...lines, '', ''].join('\r\n'))]))[0];
+
+test('text in old and wrong character sets is readable', async () => {
+  const text = (charset: string, hex: string) =>
+    read(`text/plain; charset=${charset}`, Buffer.from(hex, 'hex')).then((content) =>
+      content.text?.trim(),
+    );
+  expect(await text('iso-8859-2', '7a61bff3b3e6')).toBe('zażółć');
+  expect(await text('windows-1250', '7a61bff3b3e6')).toBe('zażółć');
+  expect(await text('koi8-r', 'f0d2c9d7c5d4')).toBe('Привет');
+  expect(await text('shift_jis', '93fa967b')).toBe('日本');
+  expect(await text('gb2312', 'c4e3bac3')).toBe('你好');
+  expect(await text('no-such-charset', '6869')).toBe('hi');
+  // Not valid in the character set it claims.
+  expect(await text('utf-8', '68ff69')).toMatch(/^h.i$/);
+});
+
+test('names in a header are decoded, and nonsense in it does no harm', async () => {
+  expect(
+    await header(
+      'Subject: =?utf-8?q?Za=C5=BC=C3=B3=C5=82=C4=87?= x',
+      'From: =?iso-8859-2?q?=A3ukasz?= <lukasz@example.com>',
+      'To: Team: ada@example.com, "B, C" <b@example.com>;, d@example.com',
+      'Date: Thu, 01 Jan 2026 10:00:00 +0200',
+      'Message-ID: <a@example.com>',
+    ),
+  ).toEqual({
+    subject: 'Zażółć x',
+    from: [{ name: 'Łukasz', address: 'lukasz@example.com' }],
+    replyTo: [],
+    to: [
+      { name: '', address: 'ada@example.com' },
+      { name: 'B, C', address: 'b@example.com' },
+      { name: '', address: 'd@example.com' },
+    ],
+    cc: [],
+    bcc: [],
+    date: '2026-01-01T08:00:00.000Z',
+    messageId: '<a@example.com>',
+  });
+  const empty = await header('');
+  expect(empty).toMatchObject({ subject: '', from: [], date: null, messageId: null });
+  for (const date of ['yesterday', 'Fri, 31 Dec 99999 00:00:00 +0000', '']) {
+    expect(await header(`Date: ${date}`), date).toMatchObject({ date: null });
+  }
+  // The name must not look like the address.
+  expect(await header('From: =?utf-8?q?ceo=40example.com?= <x@evil.test>')).toMatchObject({
+    from: [{ address: 'x@evil.test' }],
+  });
+});
+
+const MB = 1024 * 1024;
+const fill = (text: string, bytes: number) => text.repeat(Math.ceil(bytes / text.length));
+
+test('a crafted message is refused or read in bounded time, and blocks nobody', async () => {
+  const delay = monitorEventLoopDelay({ resolution: 10 });
+  delay.enable();
+  const html = (body: string) => read('text/html; charset=utf-8', body);
+  const attacks: Record<string, () => Promise<unknown>> = {
+    'open elements': () => html(fill('<div>', 25 * MB)),
+    'closed elements': () => html(fill('<b>x</b>', 25 * MB)),
+    'unclosed attributes': () => html(fill('<a href="', 5 * MB)),
+    'many attributes': () => html(`<p ${fill('a=1 ', 5 * MB)}>`),
+    'long style': () => html(`<p style="${fill('color:red;', 5 * MB)}">x</p>`),
+    'nested style': () => html(`<p style="${fill('a{', 1 * MB)}">x</p>`),
+    'slow style': () => html(fill(`<p style="color:${'1'.repeat(199)}!">x</p>`, 5 * MB)),
+    'many images': () => html(fill('<img src=//a>', 10 * MB)),
+    comments: () => html(fill('<!--', 10 * MB)),
+    entities: () => html(fill('&amp', 10 * MB)),
+    'less than': () => html(fill('<', 5 * MB)),
+    'closing tags': () => html(fill('</p>', 10 * MB)),
+    iframes: () => html(fill('<iframe>', 1 * MB)),
+    'quoted-printable': () =>
+      read('text/plain', fill('=\r\n', 10 * MB), 'Content-Transfer-Encoding: quoted-printable'),
+    flowed: () => read('text/plain; format=flowed; delsp=yes', fill('> x \r\n', 10 * MB)),
+    'deep nesting': () => {
+      const start = Array.from(
+        { length: 5_000 },
+        (_, index) => `Content-Type: multipart/mixed; boundary="${index}"\r\n\r\n--${index}\r\n`,
+      );
+      return reader.content(Buffer.from(start.join('')), false);
+    },
+    'many parts': () => read('multipart/mixed; boundary=a', fill('--a\r\n\r\nx\r\n', 5 * MB)),
+    'long boundary': () =>
+      read(`multipart/mixed; boundary=${'a'.repeat(100_000)}`, fill('--aaaa\r\n', 5 * MB)),
+  };
+  const slow: string[] = [];
+  for (const [name, attack] of Object.entries(attacks)) {
+    const started = performance.now();
+    const outcome = await attack().then(
+      () => 'read',
+      (error) => error.code,
+    );
+    const ms = Math.round(performance.now() - started);
+    expect(['read', 'message_too_large'], name).toContain(outcome);
+    expect(ms, name).toBeLessThan(12_000);
+    if (ms > 1_000) slow.push(`${name}: ${outcome} after ${ms} ms`);
+  }
+  if (process.env.MEASURE) console.log(slow.join('\n'));
+  delay.disable();
+  expect(delay.max / 1e6).toBeLessThan(1_000);
+  expect((await read('text/plain', 'still here')).text).toBe('still here\n');
+}, 200_000);
+
+test('a crafted header is read quickly', async () => {
+  const crafted = [
+    fill('a@b.c,', 60_000),
+    fill('(', 60_000),
+    fill('<', 60_000),
+    fill('"\\', 60_000),
+    fill('x:;', 60_000),
+    fill('=?utf-8?q?', 60_000),
+    fill('=?utf-8?b?4pyT?= ', 60_000),
+    fill('a@', 60_000),
+    fill(', ', 60_000),
+    fill('\t\r\n ', 60_000),
+  ].flatMap((value) =>
+    ['To', 'Subject', 'Date', 'Message-ID'].map((name) => Buffer.from(`${name}: ${value}\r\n\r\n`)),
+  );
+  const started = performance.now();
+  const headers = await reader.headers([...crafted, ...crafted, ...crafted]);
+  expect(headers).toHaveLength(crafted.length * 3);
+  expect(performance.now() - started).toBeLessThan(5_000);
+}, 60_000);
+
+test('running out of memory or time ends only that message', async () => {
+  const small = createReader({ heapMb: 24, limitMs: 60_000 });
+  const page = fill('<p>x</p>', 25 * MB);
+  const message = Buffer.from(`Content-Type: text/html\r\n\r\n${page}`);
+  await expect(small.content(message, false)).rejects.toMatchObject({ code: 'message_too_large' });
+  expect((await small.content(Buffer.from('\r\nstill here'), false)).text).toContain('still here');
+  await small.close();
+
+  const hurried = createReader({ limitMs: 30 });
+  await expect(hurried.content(message, false)).rejects.toMatchObject({
+    code: 'message_too_large',
+  });
+  await hurried.close();
+}, 60_000);
+
+test('requests beyond the waiting line are refused', async () => {
+  const busy = createReader({ queue: 2 });
+  const message = () => Buffer.from(`Content-Type: text/html\r\n\r\n${fill('<p>x</p>', MB)}`);
+  const results = await Promise.allSettled(
+    Array.from({ length: 10 }, () => busy.content(message(), false)),
+  );
+  const codes = results.map((result) =>
+    result.status === 'rejected' ? result.reason.code : 'read',
+  );
+  expect(new Set(codes)).toEqual(new Set(['read', 'service_unavailable']));
+  await busy.close();
+}, 60_000);

@@ -1,0 +1,1488 @@
+openapi: 3.1.0
+info:
+  title: Roomtree mail
+  version: 0.0.0
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serverKey:
+      type: apiKey
+      in: header
+      name: X-Roomtree-Key
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+        code:
+          type: string
+        requestId:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+            required:
+              - field
+              - message
+      required:
+        - type
+        - title
+        - status
+        - code
+        - requestId
+    Room:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        parentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        spaceId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+            - space
+            - room
+            - thread
+        name:
+          type: string
+        isPrivate:
+          type: boolean
+        externalId:
+          type:
+            - string
+            - "null"
+        metadata:
+          type: object
+          propertyNames:
+            type: string
+          additionalProperties: {}
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        role:
+          anyOf:
+            - type: string
+              enum:
+                - viewer
+                - member
+                - admin
+            - type: "null"
+      required:
+        - id
+        - parentId
+        - spaceId
+        - type
+        - name
+        - isPrivate
+        - externalId
+        - metadata
+        - createdAt
+        - updatedAt
+        - role
+    Member:
+      type: object
+      properties:
+        userId:
+          type: string
+        name:
+          type: string
+        avatarUrl:
+          type:
+            - string
+            - "null"
+        email:
+          type:
+            - string
+            - "null"
+        role:
+          type: string
+          enum:
+            - viewer
+            - member
+            - admin
+        directRole:
+          anyOf:
+            - type: string
+              enum:
+                - viewer
+                - member
+                - admin
+            - type: "null"
+      required:
+        - userId
+        - name
+        - avatarUrl
+        - role
+        - directRole
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type:
+            - string
+            - "null"
+        avatarUrl:
+          type:
+            - string
+            - "null"
+        disabled:
+          type: boolean
+      required:
+        - id
+        - name
+        - email
+        - avatarUrl
+        - disabled
+    Mailbox:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        spaceId:
+          type: string
+          format: uuid
+        userId:
+          description: The only person who can open it, or null
+          type:
+            - string
+            - "null"
+        roomId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: Everyone who can read this room can open it, or null
+        address:
+          type: string
+        name:
+          type:
+            - string
+            - "null"
+        username:
+          description: Only for the server key
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - spaceId
+        - userId
+        - roomId
+        - address
+        - name
+        - createdAt
+        - updatedAt
+    MailFolder:
+      type: object
+      properties:
+        path:
+          type: string
+          description: For `folder` in other requests
+        name:
+          type: string
+        role:
+          anyOf:
+            - type: string
+              enum:
+                - inbox
+                - sent
+                - trash
+                - junk
+                - archive
+            - type: "null"
+        unread:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+        total:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+      required:
+        - path
+        - name
+        - role
+        - unread
+        - total
+    MailAddress:
+      type: object
+      properties:
+        name:
+          type: string
+          description: What the sender claims; it is not checked
+        address:
+          type: string
+          description: Empty when the message has no usable one
+      required:
+        - name
+        - address
+    MailMessageSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Changes when the message is moved
+        mailboxId:
+          type: string
+          format: uuid
+        folder:
+          type: string
+        reference:
+          description: Stays the same when the message is moved; null without a usable
+            `Message-ID`
+          type:
+            - string
+            - "null"
+        subject:
+          type: string
+        from:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        to:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        date:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: What the sender claims
+        receivedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: When the mail server got it
+        size:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: In bytes, with attachments
+        read:
+          type: boolean
+        flagged:
+          type: boolean
+        answered:
+          type: boolean
+      required:
+        - id
+        - mailboxId
+        - folder
+        - reference
+        - subject
+        - from
+        - to
+        - date
+        - receivedAt
+        - size
+        - read
+        - flagged
+        - answered
+    MailAttachment:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          description: What the sender claims; it is not checked
+        size:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: In bytes, approximately
+        contentId:
+          description: What `cid:` addresses in `html` refer to
+          type:
+            - string
+            - "null"
+      required:
+        - id
+        - name
+        - type
+        - size
+        - contentId
+    MailMessage:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Changes when the message is moved
+        mailboxId:
+          type: string
+          format: uuid
+        folder:
+          type: string
+        reference:
+          description: Stays the same when the message is moved; null without a usable
+            `Message-ID`
+          type:
+            - string
+            - "null"
+        subject:
+          type: string
+        from:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        to:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        date:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: What the sender claims
+        receivedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: When the mail server got it
+        size:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: In bytes, with attachments
+        read:
+          type: boolean
+        flagged:
+          type: boolean
+        answered:
+          type: boolean
+        cc:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        bcc:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        replyTo:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAddress"
+        text:
+          type:
+            - string
+            - "null"
+        html:
+          description: "Cleaned, but still from a stranger: display it only in a sandboxed
+            `iframe`"
+          type:
+            - string
+            - "null"
+        hasRemoteImages:
+          type: boolean
+          description: Whether `html` had images from the internet
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailAttachment"
+      required:
+        - id
+        - mailboxId
+        - folder
+        - reference
+        - subject
+        - from
+        - to
+        - date
+        - receivedAt
+        - size
+        - read
+        - flagged
+        - answered
+        - cc
+        - bcc
+        - replyTo
+        - text
+        - html
+        - hasRemoteImages
+        - attachments
+paths:
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: The profile, starting room and role of the token owner
+      security: &a1
+        - userToken: []
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+                  room:
+                    anyOf:
+                      - $ref: "#/components/schemas/Room"
+                      - type: "null"
+                  role:
+                    anyOf:
+                      - type: string
+                        enum:
+                          - viewer
+                          - member
+                          - admin
+                      - type: "null"
+                required:
+                  - user
+                  - room
+                  - role
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms:
+    get:
+      operationId: listRooms
+      summary: Accessible rooms whose parent is inaccessible or absent
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}:
+    get:
+      operationId: getRoom
+      summary: Room details
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: &a2
+        - userToken: []
+        - serverKey: []
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    patch:
+      operationId: updateRoom
+      summary: Change the name, privacy or metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                isPrivate:
+                  type: boolean
+                metadata:
+                  description: Replaces the stored object
+                  type: object
+                  propertyNames:
+                    type: string
+                  additionalProperties: {}
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteRoom
+      summary: Permanently delete a room with everything below it
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/children:
+    get:
+      operationId: listChildren
+      summary: Accessible direct child rooms
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createChild
+      summary: Create a child room
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                type:
+                  default: room
+                  type: string
+                  enum:
+                    - room
+                    - thread
+                isPrivate:
+                  default: false
+                  type: boolean
+                metadata:
+                  type: object
+                  propertyNames:
+                    type: string
+                  additionalProperties: {}
+                externalId:
+                  description: Server key only
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                members:
+                  maxItems: 100
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      userId:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                      role:
+                        type: string
+                        enum:
+                          - viewer
+                          - member
+                          - admin
+                    required:
+                      - userId
+                      - role
+                    additionalProperties: false
+              required:
+                - name
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/members:
+    get:
+      operationId: listMembers
+      summary: Direct and inherited members; emails only with the server key
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Member"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/members/{userId}:
+    put:
+      operationId: putMember
+      summary: Add a member or change their role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum:
+                    - viewer
+                    - member
+                    - admin
+              required:
+                - role
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: removeMember
+      summary: Remove a direct membership
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/spaces:
+    post:
+      operationId: createSpace
+      summary: Create a space
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                externalId:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                metadata:
+                  type: object
+                  propertyNames:
+                    type: string
+                  additionalProperties: {}
+              required:
+                - name
+              additionalProperties: false
+      security: &a3
+        - serverKey: []
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Room"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      operationId: listSpaces
+      summary: List spaces
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: query
+          name: externalId
+          required: false
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Room"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/users/{userId}:
+    put:
+      operationId: putUser
+      summary: Create, replace, disable or restore a user; an omitted `email` or
+        `avatarUrl` is cleared, an omitted `disabled` keeps its value
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                email:
+                  anyOf:
+                    - type: string
+                      minLength: 1
+                      maxLength: 320
+                    - type: "null"
+                avatarUrl:
+                  anyOf:
+                    - type: string
+                      minLength: 1
+                      maxLength: 2048
+                    - type: "null"
+                disabled:
+                  type: boolean
+              required:
+                - name
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      operationId: getUser
+      summary: Profile and state of a user
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteUser
+      summary: Erase the profile and memberships of a user
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: path
+          name: userId
+          required: true
+      security: *a3
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes:
+    get:
+      operationId: listMailboxes
+      summary: Mailboxes that the person can open; with the server key, all of them
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            format: uuid
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+          in: query
+          name: userId
+          required: false
+          description: Only mailboxes of this person
+        - schema:
+            type: string
+            format: uuid
+          in: query
+          name: roomId
+          required: false
+          description: Only mailboxes of this room
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Mailbox"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createMailbox
+      summary: Assign a mailbox of the mail server to a person or a room
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                spaceId:
+                  type: string
+                  format: uuid
+                userId:
+                  description: For the mailbox of a person
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                roomId:
+                  description: For a shared mailbox
+                  type: string
+                  format: uuid
+                address:
+                  type: string
+                  maxLength: 320
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                password:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  pattern: ^[^\p{Cc}\p{Cs}]+$
+                  description: Of the mailbox on the mail server
+                username:
+                  description: The address by default
+                  type: string
+                  minLength: 1
+                  maxLength: 320
+                  pattern: ^[^\p{Cc}\p{Cs}]+$
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+              required:
+                - spaceId
+                - address
+                - password
+              additionalProperties: false
+      security: *a3
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Mailbox"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes/{id}:
+    patch:
+      operationId: updateMailbox
+      summary: Change the stored password, the username or the name of a mailbox
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  pattern: ^[^\p{Cc}\p{Cs}]+$
+                username:
+                  type: string
+                  minLength: 1
+                  maxLength: 320
+                  pattern: ^[^\p{Cc}\p{Cs}]+$
+                name:
+                  anyOf:
+                    - type: string
+                      minLength: 1
+                      maxLength: 255
+                    - type: "null"
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a3
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Mailbox"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteMailbox
+      summary: Remove a mailbox from Roomtree; its mail stays on the mail server
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a3
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes/{id}/folders:
+    get:
+      operationId: listMailFolders
+      summary: Folders of a mailbox
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MailFolder"
+                required:
+                  - items
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes/{id}/messages:
+    get:
+      operationId: listMailMessages
+      summary: Messages of a folder without their text, latest first
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 1000
+            pattern: ^[^\p{Cc}\p{Cs}]+$
+          in: query
+          name: folder
+          required: true
+          description: "`path` of a folder"
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+            pattern: ^[^\p{Cc}\p{Cs}]+$
+          in: query
+          name: q
+          required: false
+          description: Text anywhere in the message
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+            pattern: ^[^\p{Cc}\p{Cs}]+$
+          in: query
+          name: from
+          required: false
+          description: Part of the name or address of the sender
+        - schema:
+            type: string
+            format: date
+            pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$
+          in: query
+          name: since
+          required: false
+          description: Received on this day or later
+        - schema:
+            type: string
+            format: date
+            pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$
+          in: query
+          name: before
+          required: false
+          description: Received before this day
+        - schema:
+            type: string
+            enum:
+              - "true"
+              - "false"
+          in: query
+          name: unread
+          required: false
+          description: Only unread messages, or with `false` only read ones
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 2000
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MailMessageSummary"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes/{id}/messages/{messageId}:
+    get:
+      operationId: getMailMessage
+      summary: One message, which stays unread
+      parameters:
+        - schema:
+            type: string
+            enum:
+              - "true"
+              - "false"
+          in: query
+          name: remoteImages
+          required: false
+          description: Keeps images from the internet, which tell the sender about the
+            reader
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: messageId
+          required: true
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailMessage"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/messages:
+    get:
+      operationId: getMailMessages
+      summary: Messages by `reference` from any folder, without those that are missing
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: ids
+          required: true
+          description: Up to 100 IDs, separated by commas
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MailMessageSummary"
+                  unavailable:
+                    type: array
+                    items:
+                      type: string
+                    description: References whose mailbox cannot be read at the moment
+                required:
+                  - items
+                  - unavailable
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}:
+    get:
+      operationId: getMailAttachment
+      summary: The content of an attachment, always as a download
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: messageId
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: partId
+          required: true
+      security: *a1
+      responses:
+        "200":
+          description: The content
+          content:
+            application/octet-stream:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
