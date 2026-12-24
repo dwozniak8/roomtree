@@ -1,6 +1,6 @@
 // The Tasks tab of the example page: from a message, a file or an email to a task, and back.
 import { expect, test } from 'vitest';
-import { become, isShown, message, open, openRoom, tab, unique, write } from './browser.js';
+import { become, isShown, message, open, openRoom, PAGE, tab, unique, write } from './browser.js';
 
 const list = (page) => page.getByRole('list', { name: 'Tasks' });
 const task = (page, title) => list(page).locator('> li').filter({ hasText: title });
@@ -111,6 +111,42 @@ test('a file and an email are attached, and others see only what they may', asyn
   await task(page, title).getByRole('button', { name: 'Detach office-plan.png' }).click();
   await status(page).getByText('Detached from').waitFor();
   await expect.poll(() => task(page, title).locator('img').count()).toBe(0);
+});
+
+test('an ID of the wrong format hides nothing else', async () => {
+  const page = await open('Ada');
+  await openRoom(page, 'General');
+  await tab(page, 'Drive').click();
+  await page.getByRole('button', { name: 'Save our example files' }).click();
+  await page.getByText('Saved in General').waitFor();
+
+  const token = await (await fetch(`${PAGE}token?user=Ada&room=acme&role=admin`)).text();
+  const api = async (port, path, body) => {
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const url = `http://localhost:${port}/v1${path}`;
+    const options = body && { method: 'POST', body: JSON.stringify(body) };
+    return (await fetch(url, { headers, ...options })).json();
+  };
+  const { items: rooms } = await api(3701, '/rooms');
+  const { items } = await api(3701, `/rooms/${rooms[0].id}/children`);
+  const { id: roomId } = items.find((one) => one.name === 'General');
+  const files = (await api(3702, `/rooms/${roomId}/files`)).items;
+  const image = files.find((file) => file.name === 'office-plan.png');
+  const title = unique('Strange things');
+  // Everyone in the room can attach these. Each would be more IDs than a request can have.
+  const attachments = ['chat.message', 'drive.file', 'mail.message'].map((type) => ({
+    type,
+    id: '1,'.repeat(120),
+  }));
+  attachments.push({ type: 'drive.file', id: image.id });
+  await api(3704, `/rooms/${roomId}/tasks`, { title, attachments });
+  await api(3701, `/rooms/${roomId}/messages`, { text: title, attachments });
+
+  await show(page, 'room');
+  await isShown(task(page, title));
+  await expect.poll(() => task(page, title).getByText('Unavailable').count()).toBe(3);
+  await tab(page, 'Chat').click();
+  await isShown(message(page, title));
 });
 
 test('an email opens from a task after it was moved', async () => {

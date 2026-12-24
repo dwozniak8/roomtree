@@ -1,6 +1,6 @@
 // Things that are attached to tasks. Tasks has only their IDs, and their own services know the rest.
 import { el } from './dom.js';
-import { hasFreshLinks, preview } from './files.js';
+import { hasFreshLinks, isUuid, preview } from './files.js';
 import { dataOf } from './session.js';
 
 /**
@@ -26,6 +26,13 @@ const loaders = {
 /** One request for up to so many things. The IDs of emails are long, and an address has a limit. */
 const AT_ONCE = { 'chat.message': 100, 'drive.file': 100, 'mail.message': 40 };
 
+/** What an ID of each type looks like. Only these are asked for: see `isUuid`. */
+const isValid = {
+  'chat.message': isUuid,
+  'drive.file': isUuid,
+  'mail.message': (id) => /^[\w-]+$/.test(id),
+};
+
 const keyOf = ({ type, id }) => `${type} ${id}`;
 const isStale = (thing) => thing?.links && !hasFreshLinks(thing);
 
@@ -40,8 +47,13 @@ export async function loadThings(view, tasks, clients) {
         return thing === undefined || isStale(thing);
       })
       .map(({ id }) => id);
+    for (const id of ids) if (!isValid[type](id)) view.things.set(keyOf({ type, id }), null);
     const groups = [];
-    for (let rest = [...new Set(ids)]; rest.length; rest = rest.slice(AT_ONCE[type])) {
+    for (
+      let rest = [...new Set(ids.filter(isValid[type]))];
+      rest.length;
+      rest = rest.slice(AT_ONCE[type])
+    ) {
       groups.push(rest.slice(0, AT_ONCE[type]));
     }
     return groups.map(async (group) => {

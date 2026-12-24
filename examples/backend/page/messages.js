@@ -1,6 +1,6 @@
 // Messages of chat: loading, asking for news, showing and sending them.
 import { byId, el } from './dom.js';
-import { hasFreshLinks, preview } from './files.js';
+import { hasFreshLinks, isUuid, preview } from './files.js';
 import { dataOf } from './session.js';
 import { addToTask } from './task-form.js';
 
@@ -125,7 +125,8 @@ async function loadFiles(view, drive) {
     const file = view.files.get(id);
     return file === undefined || (file && !hasFreshLinks(file));
   });
-  for (let rest = [...new Set(wanted)]; rest.length; rest = rest.slice(100)) {
+  for (const id of wanted) if (!isUuid(id)) view.files.set(id, null);
+  for (let rest = [...new Set(wanted.filter(isUuid))]; rest.length; rest = rest.slice(100)) {
     const ids = rest.slice(0, 100);
     const { items } = await dataOf(
       drive.GET('/v1/files', { params: { query: { ids: ids.join(',') } } }),

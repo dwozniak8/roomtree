@@ -9,6 +9,12 @@ const EXAMPLES = [
   { name: 'budget.csv', type: 'text/csv' },
 ];
 
+/**
+ * Whether an ID can belong to a message or a file. Anyone who attaches things can write what they
+ * want, and one ID with a comma would make a request for many IDs fail for all of them.
+ */
+export const isUuid = (id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+
 /** Links work for an hour. */
 export const hasFreshLinks = (file) => Date.parse(file.links.expiresAt) - Date.now() > 60_000;
 

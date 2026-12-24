@@ -154,6 +154,7 @@ Both lists have the same parameters, and you can combine them:
   own list.
 - `attachment`, see [below](#show-that-something-has-a-task).
 - `limit` and `cursor`. Pass `nextCursor` as `cursor` to get the next page, with the same other parameters.
+  A page of long tasks has [fewer than `limit`](integration.md#conventions).
   A task that is created or finished while you read the pages is above them: ask for the first page again.
 
 ## Attach messages, emails and files
@@ -166,12 +167,16 @@ An attachment is a reference with a `type` and an `id`:
 | an email       | `mail.message` | its `reference`, [not its `id`](mail.md#read-messages) | `GET /v1/messages?ids=…` of `mail` |
 | a file         | `drive.file`   | its `id`                                               | `GET /v1/files?ids=…` of `drive`   |
 | another task   | `tasks.task`   | its `id`                                               | `GET /v1/tasks?ids=…`              |
-| your own thing | `acme.order`   | up to 255 characters                                   | your own backend                   |
+| your own thing | `acme.order`   | 1 to 255 characters                                    | your own backend                   |
 
 - **To show a task,** group its attachments by `type`, and load each group with one request to its service,
   with the token of the reader.
 - **Show what the service leaves out as unavailable.** The thing was deleted, or this person has no access to
   it. The service does not say which. An unknown `type` is an unsupported attachment.
+- **Ask only for IDs that can be right.** Every member can attach any text as an ID. In a list for `ids=`,
+  one with a comma counts as several, and too many make the request fail for all others. So show a thing as
+  unavailable without asking when its ID has the wrong format: a UUID for messages, files and tasks, and only
+  letters, digits, `-` and `_` for emails.
 - **Tasks checks only the format.** It does not know whether the thing exists, and an attachment gives nobody
   access. Everyone who can read the task can see the ID, which for an email contains its `Message-ID`.
 - **A private email stays private.** When someone attaches an email from their own mailbox, the others see that
@@ -180,6 +185,7 @@ An attachment is a reference with a `type` and an `id`:
 - A task has [at most 100 attachments](errors.md#too_many_attachments). Add and remove them one at a time, so
   that two people who do it at once lose nothing. Doing it twice changes nothing.
 - In the path that detaches a thing, encode its ID, for example with `encodeURIComponent`. The SDK does this.
+  An address cannot contain the IDs `.` and `..`, so they are refused.
 - Deleting a message or a file leaves its reference in the task.
 
 ### Show that something has a task
