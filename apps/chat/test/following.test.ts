@@ -107,11 +107,15 @@ test('counting stops at 100, and the list has pages', async () => {
   const ben = as('ben');
   const other = (await as('ada')('POST', `/v1/rooms/${id}/children`, { name: 'x' })).body.id;
   for (const roomId of [room, other]) await ben('PUT', `/v1/rooms/${roomId}/follow`);
-  await Promise.all(
-    Array.from({ length: 101 }, () =>
-      chat.server('POST', `/v1/rooms/${room}/messages`, { text: 'x' }),
-    ),
-  );
+  // In groups: a slow computer refuses some of so many at once.
+  for (let sent = 0; sent < 101; sent += 10) {
+    const answers = await Promise.all(
+      Array.from({ length: Math.min(10, 101 - sent) }, () =>
+        chat.server('POST', `/v1/rooms/${room}/messages`, { text: 'x' }),
+      ),
+    );
+    expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([201]));
+  }
   await as('ada')('POST', `/v1/rooms/${other}/messages`, { text: 'x' });
   expect(await unread(ben)).toEqual({ [room]: [100, 0], [other]: [1, 0] });
   const first = (await ben('GET', '/v1/unread?limit=1')).body;

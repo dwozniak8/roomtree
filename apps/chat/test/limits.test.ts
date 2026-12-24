@@ -384,17 +384,18 @@ test('with too many changes at once, the clients ask for them instead', async ()
 });
 
 test('changes that are too large for one turn arrive in the next one', async () => {
+  const one = await replica({});
   const { room, as, token } = await chat.space({ ada: 'member' });
-  const ada = await connect(chat, await token('ada'));
+  const ada = await connect(one, await token('ada'));
   await ada.open(room);
-  await Promise.all(
-    Array.from({ length: 40 }, () =>
-      as('ada')('POST', `/v1/rooms/${room}/messages`, {
-        text: LONG,
-        metadata: { a: 'x'.repeat(16_000) },
-      }),
-    ),
-  );
+  // All of them wait together, however slowly they are sent.
+  const held = hold(one);
+  for (let i = 0; i < 40; i++) {
+    const body = { text: LONG, metadata: { a: 'x'.repeat(16_000) } };
+    const { status } = await as('ada')('POST', `/v1/rooms/${room}/messages`, body);
+    expect(status).toBe(201);
+  }
+  held.release();
   await ada.until('change', 40);
   expect(ada.all('change').map(({ number }) => number)).toEqual(
     Array.from({ length: 40 }, (_, i) => i + 1),

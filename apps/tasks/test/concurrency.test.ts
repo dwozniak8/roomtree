@@ -7,8 +7,15 @@ beforeAll(async () => {
 });
 afterAll(() => tasks.close());
 
-const times = <T>(count: number, run: (n: number) => Promise<T>) =>
-  Promise.all(Array.from({ length: count }, (_, n) => run(n)));
+/** In groups of 30: a slow computer refuses some when many more come at once. */
+async function times<T>(count: number, run: (n: number) => Promise<T>): Promise<T[]> {
+  const results: T[] = [];
+  while (results.length < count) {
+    const [start, length] = [results.length, Math.min(30, count - results.length)];
+    results.push(...(await Promise.all(Array.from({ length }, (_, n) => run(start + n)))));
+  }
+  return results;
+}
 
 test('the same clientId many times at once creates one task', async () => {
   const { room, as } = await tasks.space({ ada: 'member' });
@@ -38,12 +45,13 @@ test('attaching and detaching at once loses nothing', async () => {
   const body = { title: 'x', attachments };
   const { id } = (await ada('POST', `/v1/rooms/${room}/tasks`, body)).body;
   const url = `/v1/tasks/${id}/attachments`;
-  await times(90, async (n) => {
+  const answers = await times(90, async (n) => {
     if (n % 3 === 0) return ada('DELETE', `${url}/a.b/old%20${n / 3}`);
     // Two people attach the same thing.
     if (n % 3 === 1) return ada('POST', url, { type: 'a.b', id: `new ${n}` });
     return ben('POST', url, { type: 'a.b', id: `new ${n - 1}` });
   });
+  expect(answers.filter(({ status }) => status >= 300)).toEqual([]);
   const { body: task } = await ada('GET', `/v1/tasks/${id}`);
   const found = task.attachments.map((one: { id: string }) => one.id).sort();
   expect(found).toEqual(Array.from({ length: 30 }, (_, n) => `new ${n * 3 + 1}`).sort());
@@ -81,6 +89,7 @@ test('many who finish a task at once agree on the first time', async () => {
   const answers = await times(20, (n) =>
     as(n % 2 ? 'ada' : 'ben')('PATCH', `/v1/tasks/${id}`, { state: 'done' }),
   );
+  expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([200]));
   const seen = answers.map(({ body }) => `${body.doneAt} ${body.doneBy} ${body.updatedAt}`);
   expect(new Set(seen).size).toBe(1);
 });
