@@ -161,6 +161,9 @@ const html = message && (await mail.loadImages(message));
   images of up to 5 MB each, adds at most 25 MB in total, leaves out unusual types, and does not throw.
 - **Display the result only in a sandboxed iframe.** The
   [mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#show-a-message) shows how.
+- To send a message, use `mail.POST('/v1/mailboxes/{id}/messages', …)`. Repeating a request with the same
+  `clientId` never sends a second email, see
+  [the mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#never-send-twice).
 - To download an attachment, add `parseAs: 'blob'` to the options of `GET`.
 
 ## In your backend

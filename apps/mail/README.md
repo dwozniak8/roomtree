@@ -1,6 +1,6 @@
 # Roomtree mail
 
-Reads the mailboxes of your own mail server for the people and rooms in Roomtree. The
+Reads and sends email with the mailboxes of your own mail server, for the people and rooms in Roomtree. The
 [mail guide](../../docs/mail.md) shows how to use it, and the [OpenAPI document](../../docs/api/mail.yaml) lists its
 routes.
 
@@ -16,7 +16,7 @@ docker build -t roomtree-mail -f apps/Dockerfile --build-arg APP=mail .
 ```
 
 Mail uses two PostgreSQL databases: the shared `core` database, and one of its own for the assigned
-mailboxes. Create the second one yourself, for example with `CREATE DATABASE roomtree_mail;`. Both can be on
+mailboxes and the IDs of sent messages. Create the second one yourself, for example with `CREATE DATABASE roomtree_mail;`. Both can be on
 the same server, which needs PostgreSQL 15 or newer. Our tests use 17.
 
 The image contains a migration command for each. Run both once per deployment, before the service
@@ -37,6 +37,7 @@ docker run -p 3703:3000 \
   -e JWT_ISSUER=https://app.example.com \
   -e JWT_JWKS_URL=https://app.example.com/.well-known/jwks.json \
   -e IMAP_HOST=imap.example.com \
+  -e SMTP_HOST=smtp.example.com \
   -e MAIL_ENCRYPTION_KEYS \
   -e SERVER_KEY_HASHES \
   roomtree-mail
@@ -51,6 +52,8 @@ optional elsewhere, but without a server key nobody can assign a mailbox.
 - Back up the mail database. It is small, and has the passwords of the mailboxes in encrypted form.
 - Keep `MAIL_ENCRYPTION_KEYS` somewhere else. Whoever has both can read every mailbox.
 - Your messages are only on your mail server. Back them up there.
+- After restoring an older mail database, it does not know the messages that were sent in the meantime. A frontend
+  that repeats such a request would send the email again.
 
 If a restored mail database is older than `core`, mailboxes of people and rooms that were deleted in the
 meantime are back, but nobody can open them. Delete them with the server key.

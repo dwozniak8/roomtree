@@ -1,8 +1,9 @@
 # Mail
 
-The `mail` service lets people read the mailboxes of your own mail server in your application. They sign
-in only to your application and never see a mailbox password. Sending and organising messages come next.
-This page has someone read a message on your computer, then explains what your application has to know.
+The `mail` service lets people read and send email in your application, with the mailboxes of your own mail
+server. They sign in only to your application and never see a mailbox password. Files from `drive` in emails
+come next. This page has someone read and answer a message on your computer, then explains what your
+application has to know.
 
 You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700 to
 3703 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
@@ -20,7 +21,7 @@ docker compose -f examples/compose.yaml up --build --wait
 ```
 
 Mail listens on `http://localhost:3703`. The example also starts a mail server with a few messages. Only
-mail can reach it, and it cannot send anything. Like every Roomtree service, mail also has the common
+mail can reach it, and it delivers only to its own mailboxes, never to the internet. Like every Roomtree service, mail also has the common
 routes for rooms and members.
 
 ### 2. Assign a mailbox
@@ -73,7 +74,37 @@ curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE/attachments/2" \
   -H "Authorization: Bearer $ADA" | grep "Signed by Nora"
 ```
 
-### 5. Nobody else can read it
+### 5. Answer it
+
+`clientId` makes sure that the email is sent only once, even if the request is repeated:
+
+```sh
+ANSWER=$(jq -n --arg answers "$MESSAGE" '{
+  clientId: "ada-1", answers: $answers, subject: "Re: The contract", text: "Thank you, I agree.",
+  to: [{address: "general@example.test"}, {address: "nora@example.org"}]
+}')
+for attempt in first second; do
+  curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages" -H "Authorization: Bearer $ADA" \
+    -H "Content-Type: application/json" -d "$ANSWER" | jq -e 'select(.state == "sent" and .savedToSent)'
+done
+```
+
+`rejected` has the second recipient, because this mail server does not send to the internet. The first one got
+the message. The original is now marked as answered:
+
+```sh
+curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE" -H "Authorization: Bearer $ADA" | jq -e .answered
+```
+
+### 6. Move it to the trash
+
+```sh
+curl -fsS -X DELETE "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE" -H "Authorization: Bearer $ADA"
+curl -fsS -G "$MAIL/v1/mailboxes/$MAILBOX/messages" -d folder=Trash -H "Authorization: Bearer $ADA" |
+  jq -e '.items[0].subject'
+```
+
+### 7. Nobody else can read it
 
 Ben works in the same space, but the mailbox belongs to Ada:
 
@@ -85,7 +116,7 @@ curl -sS "$MAIL/v1/mailboxes/$MAILBOX/folders" -H "Authorization: Bearer $BEN" |
   jq -e '.code == "mailbox_not_found"'
 ```
 
-### 6. Clean up
+### 8. Clean up
 
 ```sh
 docker compose -f examples/compose.yaml down --volumes
@@ -93,21 +124,27 @@ docker compose -f examples/compose.yaml down --volumes
 
 ## Connect your mail server
 
-Every server with IMAP works. All mailboxes are on the one server that you configure:
+Every server with IMAP and SMTP works. All mailboxes are on the one server that you configure:
 
-| Variable               | Required | Meaning                                                                                    |
-| ---------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `IMAP_HOST`            | yes      | its host name, as in its certificate                                                       |
-| `IMAP_PORT`            | no       | 993 by default, with TLS from the start; every other port must offer `STARTTLS`            |
-| `MAIL_ENCRYPTION_KEYS` | yes      | [the key for the stored passwords](#replace-the-encryption-key): `openssl rand -base64 32` |
-| `MAIL_TLS`             | no       | `off` sends passwords unprotected; only for a private network, as in the example           |
-| `MAX_MESSAGE_BYTES`    | no       | the largest text of a message that is displayed; 26214400 (25 MB) by default               |
+| Variable               | Required | Meaning                                                                                               |
+| ---------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `IMAP_HOST`            | yes      | its host name for reading, as in its certificate                                                      |
+| `IMAP_PORT`            | no       | 993 by default, with TLS from the start; every other port must offer `STARTTLS`                       |
+| `SMTP_HOST`            | yes      | its host name for sending, often the same                                                             |
+| `SMTP_PORT`            | no       | 465 by default, with TLS from the start; every other port, such as 587, must offer `STARTTLS`         |
+| `MAIL_ENCRYPTION_KEYS` | yes      | [the key for the stored passwords](#replace-the-encryption-key): `openssl rand -base64 32`            |
+| `MAIL_TLS`             | no       | `off` sends passwords unprotected; only for a private network, as in the example                      |
+| `MAX_MESSAGE_BYTES`    | no       | the largest message that is sent, and the largest text that is displayed; 26214400 (25 MB) by default |
 
-- **The certificate must be valid** for `IMAP_HOST`. If it is from an authority of your own, mount the
+- **The certificate must be valid** for `IMAP_HOST` and `SMTP_HOST`. If it is from an authority of your own, mount the
   certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
 - Mail opens at most two connections for each mailbox and replica, and closes them after a minute without
   use. All of them come from the same addresses, so exempt those from the limits of your mail server
   for connections per address.
+- Mail signs in for sending with the username and password of the mailbox. Use the port on which your mail server
+  expects its own users, not port 25.
+- **Let your mail server check the sender.** Roomtree always sends from the address of the mailbox, and your server
+  can enforce that each account does. It also signs the messages (DKIM) and limits how many are sent.
 - **The server must be able to search the `Message-ID` header.** Otherwise `GET /v1/messages` does not find
   messages again. Dovecot always can. In Stalwart, add `headers` to the indexed email fields.
 - Servers that accept only OAuth, such as Gmail and Microsoft 365, do not work yet.
@@ -135,7 +172,9 @@ the server key:
 - The person must exist in Roomtree and have a role in at least one room of the space. See
   [how to add someone before their first visit](integration.md#add-someone-before-their-first-visit).
 - An address can be assigned once in the whole installation.
-- The server key assigns mailboxes, but it cannot read them.
+- In the mailbox of a room, a `viewer` only reads. Sending, marking, moving and deleting need the role `member`.
+  Everyone shares one state: what one person has read is read for all.
+- The server key assigns mailboxes, but it cannot read them or send from them.
 - When a person or a room is deleted, their mailboxes are removed from Roomtree. **Mail on your mail server
   is never deleted.**
 - To take a mailbox away from someone who leaves, block the person or delete the mailbox. Their password
@@ -157,7 +196,9 @@ the server key:
   sender claims, and `receivedAt` is what the mail server says.
 - `q` searches the whole message, and can be combined with `from`, `since`, `before` and `unread`. The mail
   server searches, so it depends on that server whether parts of words are found.
-- Reading a message does not mark it as read.
+- Reading a message does not mark it as read. [Mark it](#organise-messages) when the person has seen it.
+- Messages that another program has marked for deletion are left out. A page can therefore have fewer
+  messages than `limit` and still have a `nextCursor`, and `total` of a folder can be higher.
 - **`id` changes when a message is moved.** An old one gives
   [`message_not_found`](errors.md#message_not_found). To keep a message, for example in a task, store its
   `reference`: `GET /v1/messages` finds it in any folder, also in the trash. It is `null` for the rare
@@ -213,6 +254,81 @@ frame.srcdoc = `<!doctype html><meta charset="utf-8">${await mail.loadImages(mes
 An attachment is always sent as a download, and its `name` and `type` are what the sender claims. The
 request needs the token, so load it with `fetch` or the SDK and save the result. Never open it in your page.
 
+## Send a message
+
+```js
+const { data: sent, error } = await mail.POST('/v1/mailboxes/{id}/messages', {
+  params: { path: { id } },
+  body: {
+    clientId,
+    to: [{ name: 'Nora', address: 'nora@example.com' }],
+    subject: 'Re: The contract',
+    text: 'Thank you, I agree.',
+    answers: messageId,
+  },
+});
+```
+
+- The sender is always the address of the mailbox, with its `name`. `to`, `cc` and `bcc` have at most 100
+  recipients together. Nobody sees those in `bcc`, but the copy in the folder with the role `sent` has them.
+- `answers` or `forwards` is the ID of a message in the same mailbox. An answer keeps the conversation together,
+  and the original is marked as answered. You write the subject, the recipients and the text, with any
+  quotation. A forwarded message brings its attachments along.
+- To quote a message, use `html` as the API returns it, not the result of `loadImages`. Images that came with the
+  original are then sent along, if your text shows them.
+- `html` is cleaned with the same list as received messages, so a quoted stranger cannot hide anything in it. Images
+  as `data:` addresses are removed. Send `text` too, for programs that show no HTML.
+- Other attachments cannot be sent yet. They come with the files from `drive`.
+
+### Never send twice
+
+Nobody can take an email back, so `clientId` is required. **Create it when the person starts to write, and keep it
+until you know the result.** Repeating the same request with it never sends a second email.
+
+| You get                                          | What happened                                                                       |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `state: "sent"`                                  | the mail server has accepted the message, except for the recipients in `rejected`   |
+| `state: "sending"`                               | an earlier request is still sending it; repeat the request after some seconds       |
+| `state: "unknown"`                               | the connection was lost while the server was confirming: it was sent, or it was not |
+| [`message_rejected`](errors.md#message_rejected) | the mail server refused it, and nothing was sent                                    |
+| any other error                                  | this request sent nothing                                                           |
+| no answer                                        | repeat the request                                                                  |
+
+- After an error, the `clientId` can be used again, also for a corrected message. Only if an earlier request with it
+  got no answer, an error of a later one, such as [`service_unavailable`](errors.md#service_unavailable), does not say
+  what happened to the first: repeat the same request until you get a `state`.
+- **`unknown` stays `unknown`.** Tell the person to look for an answer or to ask the recipient. If they decide to send
+  it again, use a new `clientId`. The same happens when a replica is stopped while it is sending; until about
+  six minutes have passed, the state is then `sending`.
+- `savedToSent` is `false` when the message was sent, but its copy could not be saved, for example because no
+  folder has the role `sent`.
+- The same `clientId` with a different content gives [`client_id_conflict`](errors.md#client_id_conflict). It counts
+  for one person in one mailbox, and is forgotten after 30 days.
+- Accepted does not mean delivered. If the server of a recipient refuses the message later, the usual email about it
+  arrives in the mailbox.
+- A slow mail server can take more than a minute to accept a message. Give your proxy a longer limit, or repeat the
+  request.
+- `MAX_MESSAGE_BYTES`, or a lower limit of the mail server, counts after encoding, which makes attachments a third
+  larger: 25 MB have room for about 18 MB of files.
+
+## Organise messages
+
+| You want to             | Do this                                                                  |
+| ----------------------- | ------------------------------------------------------------------------ |
+| mark as read or flagged | `PATCH /v1/mailboxes/{id}/messages/{messageId}` with `read` or `flagged` |
+| move to another folder  | the same with `folder`, the `path` of a folder                           |
+| move to the trash       | `DELETE /v1/mailboxes/{id}/messages/{messageId}`                         |
+| delete for good         | the same for a message that is in the trash                              |
+
+- The answer to `PATCH` has the message with its new `id`. It is `null` in the rare case that the mail server moved the
+  message, but does not say where it is; then load the list.
+- Deleting with an old ID never deletes for good, because the ID of a message in the trash is a different one. Ask
+  before you delete something from the trash.
+- A mailbox without a folder with the role `trash` gives [`folder_not_found`](errors.md#folder_not_found), and nothing
+  is deleted.
+- Some old mail servers can neither move nor delete a single message. Mail then only marks the original for deletion
+  and hides it. The server removes it when another program cleans up the folder.
+
 ## Replace the encryption key
 
 Mail has to sign in to your mail server, so it stores the passwords in a form that it can decrypt.
@@ -240,6 +356,7 @@ Whoever controls the running service can read every mailbox. Protect it like you
   feel. In a folder with 100,000 messages on docker-mailserver, a page of 50 took about 0.1 seconds and a search in
   the text 1.5 seconds, on an Apple M3.
 - Messages are prepared in separate threads with limits for time and memory, because a crafted one must not
-  stop the service. Give a replica 2 GB of memory: with eight
-  messages of 25 MB opened at once, it used 1.6 GB, with 30 lists of 200 crafted messages at once 0.7 GB, and
-  otherwise about 130 MB.
+  stop the service. Give a replica 2 GB of memory: with eight messages of 25 MB opened at once, it used up to
+  1.6 GB, also while 24 messages with 18 MB of files each were forwarded, with 30 lists of 200 crafted
+  messages at once 0.7 GB, and otherwise about 150 MB. Of large messages, a replica sends four at once, and
+  others wait up to 30 seconds.
