@@ -14,7 +14,7 @@ interface Options {
   atOnce: number;
   /** One mailbox cannot have all of them. */
   perMailbox: number;
-  /** How many can wait. */
+  /** How many can wait. One mailbox can use a quarter of it, so there is room for others. */
   queue: number;
   waitMs: number;
 }
@@ -23,13 +23,15 @@ interface Options {
 export function createPlaces({ atOnce, perMailbox, queue, waitMs }: Options): Places {
   const all = pLimit(atOnce);
   const mailboxes = new Map<string, LimitFunction>();
+  const mostOfMailbox = perMailbox + Math.ceil(queue / 4);
   /** Work that waits or has a place. */
   let taken = 0;
   return {
     async take(mailboxId) {
-      if (taken >= atOnce + queue) throw busy();
-      taken += 1;
       const mailbox = mailboxes.get(mailboxId) ?? pLimit(perMailbox);
+      const ofMailbox = mailbox.activeCount + mailbox.pendingCount;
+      if (taken >= atOnce + queue || ofMailbox >= mostOfMailbox) throw busy();
+      taken += 1;
       mailboxes.set(mailboxId, mailbox);
       const turn = Promise.withResolvers<void>();
       const end = Promise.withResolvers<void>();

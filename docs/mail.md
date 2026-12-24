@@ -191,7 +191,8 @@ the server key:
 | download an attachment                    | `GET /v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}` |
 | find messages again by `reference`        | `GET /v1/messages?ids=a,b,c`                                       |
 
-- `folder` is the `path` of a folder. Names differ between servers, so find the usual ones by `role`.
+- `folder` is the `path` of a folder. Names differ between servers, so find the usual ones by `role`. If your mail
+  server marks no folders, mail recognises usual names, but only at the top or directly below the inbox.
 - Messages are in the order in which they arrived in the folder, the latest first. `date` is what the
   sender claims, and `receivedAt` is what the mail server says.
 - `q` searches the whole message, and can be combined with `from`, `since`, `before` and `unread`. The mail
@@ -318,7 +319,7 @@ until you know the result.** Repeating the same request with it never sends a se
 | mark as read or flagged | `PATCH /v1/mailboxes/{id}/messages/{messageId}` with `read` or `flagged` |
 | move to another folder  | the same with `folder`, the `path` of a folder                           |
 | move to the trash       | `DELETE /v1/mailboxes/{id}/messages/{messageId}`                         |
-| delete for good         | the same for a message that is in the trash                              |
+| delete for good         | the same for a message in the folder with the role `trash`               |
 
 - The answer to `PATCH` has the message with its new `id`. It is `null` in the rare case that the mail server moved the
   message, but does not say where it is; then load the list.

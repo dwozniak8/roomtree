@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@roomtree/core';
 import { HttpError } from '@roomtree/service-kit';
-import { and, eq, getTableColumns, lt, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, lt, not, sql } from 'drizzle-orm';
 import { type Composed, compose, type OutgoingAttachment } from './compose.js';
 import { decodePosition, encodeReference, isMessageId, type Position } from './ids.js';
 import { type Mail, type Mailbox, openToChange, reopenToChange, type User } from './mailboxes.js';
-import { canOpen, locate, openAt, readAttachment } from './messages.js';
+import { locate, openAt, openFolders, readAttachment } from './messages.js';
 import type { Header, Person } from './parse.js';
 import { sends } from './schema.js';
 import { MAX_SEND_MS, type Outcome, tooLarge } from './smtp.js';
@@ -13,8 +13,10 @@ import type { Attachment, Structure } from './structure.js';
 
 /** Above this size, only a few messages are in memory at once. */
 const LARGE_BYTES = 1024 * 1024;
+/** How long after saving the `clientId` a message can still be handed over. */
+const HANDOVER_MS = 60_000;
 /** After this time, a message that is still being sent has lost its replica. */
-const LOST_MS = MAX_SEND_MS + 60_000;
+const LOST_MS = HANDOVER_MS + MAX_SEND_MS;
 const KEPT_DAYS = 30;
 /** Saving a large copy takes longer than other commands. */
 const SAVE_MS = 60_000;
@@ -164,14 +166,24 @@ async function deliver(
       .where(isRow)
       .catch(() => log.warn(details, 'mail_state_not_saved'));
 
+  /** This process may have been stopped for a while, and somebody else has said `unknown`. */
+  const confirm = async () => {
+    const [current] = await db
+      .select({ isLate: isOlder(HANDOVER_MS) })
+      .from(sends)
+      .where(isRow);
+    if (current?.isLate !== false) throw new Error('The message was saved too long ago');
+  };
+
   let outcome: Outcome;
   try {
-    outcome = await smtp.send(mailbox, { from: mailbox.address, to: recipients, message });
+    const envelope = { from: mailbox.address, to: recipients };
+    outcome = await smtp.send(mailbox, { ...envelope, message, confirm });
   } catch (error) {
-    // Nothing was sent, so the `clientId` can be used again.
+    // Nothing was sent, so the `clientId` can be used again, unless somebody has heard `unknown`.
     await db
       .delete(sends)
-      .where(isRow)
+      .where(and(isRow, not(isOlder(LOST_MS))))
       .catch(() => log.warn(details, 'mail_state_not_saved'));
     const code = error instanceof HttpError ? error.code : 'internal_error';
     log.info({ ...details, ...duration(), code }, 'mail_not_sent');
@@ -242,12 +254,10 @@ async function prepare(
   const position = id === undefined ? undefined : decodePosition(id);
   if (position === null) throw new HttpError('message_not_found');
   const { folders, located } = await imap.use(mailbox, async (client) => ({
-    folders: await client.list(),
+    folders: await openFolders(client),
     located: position && (await locate(client, position)),
   }));
-  const sentFolder = folders
-    .filter(canOpen)
-    .find(({ specialUse }) => specialUse === '\\Sent')?.path;
+  const sentFolder = folders.find(({ role }) => role === 'sent')?.path;
   if (!position || !located) return { sentFolder, original: undefined };
   const { found, structure } = located;
   const [header] = (await reader.headers([found.headers])) as [Header];
@@ -301,11 +311,13 @@ const isKey = ({ mailboxId, authorId, clientId }: Key) =>
 
 const before = (ms: number) => sql`clock_timestamp() - ${`${ms} milliseconds`}::interval`;
 
+const isOlder = (ms: number) => sql<boolean>`${sends.createdAt} < ${before(ms)}`;
+
 async function findSend(db: Database, key: Key): Promise<Row | undefined> {
   const [row] = await db
     .select({
       ...getTableColumns(sends),
-      isLost: sql<boolean>`${sends.createdAt} < ${before(LOST_MS)}`,
+      isLost: isOlder(LOST_MS),
     })
     .from(sends)
     .where(isKey(key));

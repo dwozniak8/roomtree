@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import PostalMime from 'postal-mime';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { readAttachment } from '../src/messages.js';
 import { mailboxes, sends } from '../src/schema.js';
 import { fakeSmtp, type SmtpBehaviour, type SmtpCommand } from './fake-smtp.js';
 import {
@@ -689,6 +690,50 @@ test('a replica that is lost while it sends leaves nothing that is sent again', 
   expect(service.state.received).toHaveLength(1);
 });
 
+test.each([
+  // Another replica has said `unknown` by now.
+  ['7 minutes', 'unknown'],
+  // Nobody has been told anything.
+  ['2 minutes', 'sent'],
+])('a replica that was frozen for %s sends nothing when it continues', async (time, later) => {
+  const service = await broken();
+  const { smtp } = service.connected;
+  const send = smtp.send.bind(smtp);
+  const frozen = Promise.withResolvers<void>();
+  vi.spyOn(smtp, 'send').mockImplementationOnce(async (...request) => {
+    await service.db.update(sends).set({ createdAt: sql`clock_timestamp() - ${time}::interval` });
+    await frozen.promise;
+    return send(...request);
+  });
+  const body = email();
+  const first = service.send(body);
+  await expect
+    .poll(async () => (await service.send(body)).body.state)
+    .toBe(later === 'unknown' ? 'unknown' : 'sending');
+  frozen.resolve();
+  expect(await first).toMatchObject({ status: 503, body: { code: 'service_unavailable' } });
+  expect(service.state.lines.filter((line) => /MAIL|RCPT|DATA/.test(line))).toEqual([]);
+  expect((await service.send(body)).body.state).toBe(later);
+  expect(service.state.received).toHaveLength(later === 'sent' ? 1 : 0);
+});
+
+test('without the database right before sending, nothing is sent', async () => {
+  const service = await broken();
+  const { smtp } = service.connected;
+  const send = smtp.send.bind(smtp);
+  vi.spyOn(smtp, 'send').mockImplementationOnce((...request) => {
+    vi.spyOn(service.db, 'select').mockImplementation(() => {
+      throw new Error('Lost');
+    });
+    return send(...request);
+  });
+  expect(await service.send()).toMatchObject({
+    status: 503,
+    body: { code: 'service_unavailable' },
+  });
+  expect(service.state.received).toEqual([]);
+});
+
 test('a clientId belongs to one message of one person in one mailbox', async () => {
   const service = await broken();
   const body = email();
@@ -805,6 +850,110 @@ test('an original that is gone is not found, and nothing is sent', async () => {
     });
   }
   expect(service.state.connections).toBe(0);
+});
+
+test('attachments are loaded one after another, and none outlasts its place', async () => {
+  const service = await broken(undefined, { env: { MAX_MESSAGE_BYTES: '3000000' } });
+  const parts = Array.from({ length: 5 }, (_, index) =>
+    [
+      '--x',
+      `Content-Type: application/zip; name=${index}.zip`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      randomBytes(420_000).toString('base64').replace(/.{76}/g, '$&\n'),
+    ].join('\n'),
+  );
+  const start = 'Subject: Files\nContent-Type: multipart/mixed; boundary=x\n\n';
+  await deliver(service.address, `${start}${parts.join('\n')}\n--x--`);
+  const { id } = await messageIn(service.url, service.ada);
+  const events: string[] = [];
+  const { imap, places } = service.connected;
+  const [use, take] = [imap.use.bind(imap), places.large.take.bind(places.large)];
+  let running = 0;
+  let most = 0;
+  vi.spyOn(places.large, 'take').mockImplementation(async (mailboxId) => {
+    const place = await take(mailboxId);
+    return {
+      release: () => {
+        events.push(`released with ${running} running`);
+        place.release();
+      },
+    };
+  });
+  vi.spyOn(imap, 'use').mockImplementation(async (...request) => {
+    running += 1;
+    most = Math.max(most, running);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return use(...request).finally(() => {
+      running -= 1;
+    });
+  });
+  // It is only too large after encoding, so this is found in the middle.
+  expect((await service.send({ forwards: id, text: 'ż'.repeat(100_000) })).body.code).toBe(
+    'message_too_large',
+  );
+  expect(events).toEqual(['released with 0 running']);
+  expect(most).toBe(1);
+});
+
+test.each(['base64', ''])(
+  'closing an attachment waits for what is loading (%s)',
+  async (encoding) => {
+    const content = Buffer.alloc(256 * 1024, 'AAAA');
+    const second = Promise.withResolvers<Buffer>();
+    let loads = 0;
+    const imap = {
+      use: () => {
+        loads += 1;
+        return loads === 1 ? Promise.resolve(content) : second.promise;
+      },
+    };
+    const position = { folder: 'INBOX', uidValidity: '1', uid: 1 };
+    const structure = { texts: [], attachments: [], encodings: new Map([['2', encoding]]) };
+    const attachment = { id: '2', name: 'a', type: 'a/b', size: 1_000_000, contentId: null };
+    const stream = readAttachment(
+      { imap } as never,
+      {} as never,
+      position,
+      structure as never,
+      attachment as never,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(loads).toBe(0);
+    stream.on('data', () => {});
+    await expect.poll(() => loads).toBe(2);
+    let isClosed = false;
+    stream.once('close', () => {
+      isClosed = true;
+    });
+    stream.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(isClosed).toBe(false);
+    second.resolve(content);
+    await expect.poll(() => isClosed).toBe(true);
+    expect(loads).toBe(2);
+  },
+);
+
+test('a copy is saved only in a folder that is certainly the one for sent messages', async () => {
+  const service = await broken();
+  await outside(service.address, async (client) => {
+    await client.mailboxCreate(['Clients', 'Sent']);
+  });
+  // As on a server that marks no folder and has none for sent messages at the top.
+  changeClients(service.connected.imap, (client) => {
+    const list = client.list.bind(client);
+    vi.spyOn(client, 'list').mockImplementation(async (...request) =>
+      (await list(...request)).flatMap((folder) => {
+        if (folder.path === 'Sent') return [];
+        const isGuessed = folder.path.endsWith('Sent');
+        return isGuessed
+          ? [{ ...folder, specialUse: '\\Sent', specialUseSource: 'name' as const }]
+          : [folder];
+      }),
+    );
+  });
+  expect(await service.send()).toMatchObject({ body: { state: 'sent', savedToSent: false } });
 });
 
 test('an original that disappears while it is forwarded stops the message', async () => {

@@ -36,6 +36,8 @@ export interface Outgoing {
   from: string;
   to: string[];
   message: Buffer;
+  /** Runs right before the message is handed over. When it throws, nothing is sent. */
+  confirm?: (() => Promise<void>) | undefined;
 }
 
 export interface Rejection {
@@ -82,7 +84,7 @@ export function createSmtp(settings: SmtpSettings, secrets: Secrets): Smtp {
   }
 
   return {
-    async send(account, { from, to, message }) {
+    async send(account, { from, to, message, confirm }) {
       const refused = refusals.get(account.id);
       const isSame = refused?.password === account.password;
       if (isSame && performance.now() < refused.until) {
@@ -123,12 +125,19 @@ export function createSmtp(settings: SmtpSettings, secrets: Secrets): Smtp {
         await step((done) => connection.connect(done));
         await step((done) => connection.login({ user, pass }, done));
         refusals.delete(account.id);
+        if (confirm) {
+          const confirmed = confirm().catch((cause) => {
+            throw new HttpError('service_unavailable', { cause });
+          });
+          await Promise.race([failed.promise, confirmed]);
+        }
         const envelope = { from, to, size: message.length, use8BitMime: true };
         const { rejectedErrors = [] } = await step<{ rejectedErrors?: SMTPError[] | undefined }>(
           (done) => connection.send(envelope, Readable.from(chunks(), { objectMode: false }), done),
         );
         return { state: 'sent', rejected: rejectedErrors.map(toRejection) };
       } catch (error) {
+        if (error instanceof HttpError) throw error;
         const { code, responseCode = 0, command, message: text } = error as SMTPError;
         const isRefusal = responseCode >= 400 && responseCode < 600;
         if (isComplete && !isRefusal) return { state: 'unknown' };

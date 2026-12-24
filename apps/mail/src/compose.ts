@@ -59,14 +59,27 @@ export async function compose(
   const hidden = bcc.length ? bccHeader(bcc) : Buffer.alloc(0);
   const chunks = [hidden];
   let size = 0;
-  for await (const chunk of node.createReadStream() as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > maxBytes) throw tooLarge(maxBytes);
-    chunks.push(chunk);
+  try {
+    for await (const chunk of node.createReadStream() as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > maxBytes) throw tooLarge(maxBytes);
+      chunks.push(chunk);
+    }
+  } finally {
+    // Nothing is loading any more when this returns, also after an error.
+    await Promise.all(attachments.map(({ content }) => close(content)));
   }
   const copy = Buffer.concat(chunks);
   return { message: copy.subarray(hidden.length), copy };
 }
+
+const close = (content: Readable) =>
+  content.closed !== false ||
+  new Promise((resolve) => {
+    // The package has stopped listening.
+    content.on('error', () => {});
+    content.once('close', resolve).destroy();
+  });
 
 function bccHeader(bcc: Person[]): Buffer {
   const node = new MimeNode('text/plain', { ...NO_ACCESS, keepBcc: true });

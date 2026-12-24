@@ -1,6 +1,12 @@
 import { pipeline, type Readable, Readable as Stream } from 'node:stream';
 import { HttpError } from '@roomtree/service-kit';
-import type { FetchMessageObject, ImapFlow, ListResponse, SearchObject } from 'imapflow';
+import type {
+  FetchMessageObject,
+  ImapFlow,
+  ListOptions,
+  ListResponse,
+  SearchObject,
+} from 'imapflow';
 import libbase64 from 'libbase64';
 import libqp from 'libqp';
 import {
@@ -28,7 +34,6 @@ const MAX_ATTACHMENTS = 1_000;
 const MAX_COPIES = 200;
 
 const ROLES: Record<string, Role> = {
-  '\\Inbox': 'inbox',
   '\\Sent': 'sent',
   '\\Trash': 'trash',
   '\\Junk': 'junk',
@@ -74,20 +79,52 @@ export interface Message extends Summary {
 
 export async function listFolders({ imap }: Mail, mailbox: Mailbox): Promise<Folder[]> {
   const found = await imap.use(mailbox, (client) =>
-    client.list({ statusQuery: { messages: true, unseen: true } }),
+    openFolders(client, { statusQuery: { messages: true, unseen: true } }),
   );
-  return found.filter(canOpen).map(({ path, name, specialUse = '', status }) => ({
+  return found.map(({ path, name, role, status }) => ({
     path,
     name,
-    role: ROLES[specialUse] ?? null,
+    role,
     unread: status?.unseen ?? 0,
     total: status?.messages ?? 0,
   }));
 }
 
-/** Some folders exist only to contain others. */
-export const canOpen = ({ flags }: ListResponse) =>
-  !flags.has('\\Noselect') && !flags.has('\\NonExistent');
+type OpenFolder = ListResponse & { role: Role | null };
+
+/** The folders that have messages. Everything that depends on a role asks here. */
+export async function openFolders(client: ImapFlow, options?: ListOptions): Promise<OpenFolder[]> {
+  const folders = await client.list(options);
+  const byPath = new Map<string, Role>();
+  for (const [flag, role] of Object.entries(ROLES)) {
+    const folder = withRole(folders, flag);
+    if (folder && !byPath.has(folder.path)) byPath.set(folder.path, role);
+  }
+  return folders
+    .filter(({ flags }) => !flags.has('\\Noselect') && !flags.has('\\NonExistent'))
+    .map((folder) => ({
+      ...folder,
+      role: folder.path.toUpperCase() === 'INBOX' ? 'inbox' : (byPath.get(folder.path) ?? null),
+    }));
+}
+
+/**
+ * The folder that the server marks, or else the one that the package guesses from its name. It
+ * also guesses `Clients/Bin`, where deleting for good would lose the messages of a client, so a
+ * guess counts only at the top or directly below the inbox.
+ */
+function withRole(folders: ListResponse[], flag: string): ListResponse | undefined {
+  // Also when the server has not said that it marks folders. Then the package only guesses.
+  const isMarked = ({ flags }: ListResponse) =>
+    [...flags].some((one) => one.toLowerCase() === flag.toLowerCase());
+  const marked = folders.filter(isMarked);
+  if (marked.length) return marked.find(({ specialUse }) => specialUse === flag) ?? marked[0];
+  return folders.find(
+    ({ specialUse, parent }) =>
+      specialUse === flag &&
+      (!parent.length || (parent.length === 1 && parent[0]?.toUpperCase() === 'INBOX')),
+  );
+}
 
 export interface MessageFilter {
   folder: string;
@@ -408,18 +445,29 @@ function stream(load: LoadPart, encoding: string | undefined, first?: Buffer): R
     for (let chunk = first ?? (await load(0)), start = 0; chunk.length; chunk = await load(start)) {
       yield chunk;
       start += chunk.length;
-      if (chunk.length < CHUNK_BYTES) return;
+      if (chunk.length < CHUNK_BYTES || result.destroyed) return;
     }
   }
-  return decode(chunks(), encoding);
+  const result = decode(chunks(), encoding);
+  return result;
 }
 
 function decode(chunks: AsyncIterable<Buffer>, encoding = ''): Readable {
-  const source = Stream.from(chunks);
   const decoders = { base64: libbase64.Decoder, 'quoted-printable': libqp.Decoder };
   const Decoder = decoders[encoding as keyof typeof decoders];
-  // An error reaches whoever reads the result.
-  return Decoder ? pipeline(source, new Decoder(), () => {}) : source;
+  if (!Decoder) return Stream.from(chunks);
+  // `pipeline` alone would load the first parts before anybody reads.
+  async function* decoded() {
+    const source = Stream.from(chunks);
+    try {
+      // An error reaches whoever reads the result.
+      yield* pipeline(source, new (Decoder as typeof libqp.Decoder)(), () => {});
+    } finally {
+      // Whoever closes the result can rely on it that nothing is loading any more.
+      if (!source.closed) await new Promise((resolve) => source.destroy().once('close', resolve));
+    }
+  }
+  return Stream.from(decoded());
 }
 
 /**
@@ -474,7 +522,7 @@ async function findIn(
   };
   const places = await mail.imap.use(mailbox, async (client) => {
     const places: { folder: string; uidValidity: string; uids: number[] }[] = [];
-    for (const { path: folder } of (await client.list()).filter(canOpen)) {
+    for (const { path: folder } of await openFolders(client)) {
       try {
         const { exists, uidValidity } = await examine(client, folder);
         const uids = exists ? await searchIds(client, messageIds) : [];

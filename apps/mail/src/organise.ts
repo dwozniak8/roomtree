@@ -4,11 +4,11 @@ import { decodePosition, type Position } from './ids.js';
 import { isUsable } from './imap.js';
 import type { Mail, Mailbox } from './mailboxes.js';
 import {
-  canOpen,
   examine,
   fetchHeaders,
   loadSummaries,
   openAt,
+  openFolders,
   type Summary,
   search,
 } from './messages.js';
@@ -35,7 +35,7 @@ export async function updateMessage(
 ): Promise<Summary | null> {
   const now = await change(mail, mailbox, id, async (client, position) => {
     // Before anything is changed.
-    const folders = folder === undefined ? [] : (await client.list()).filter(canOpen);
+    const folders = folder === undefined ? [] : await openFolders(client);
     if (folder !== undefined && !folders.some(({ path }) => path === folder)) {
       throw new HttpError('folder_not_found');
     }
@@ -58,24 +58,24 @@ export async function updateMessage(
   const [message] = await loadSummaries(mail, mailbox, place, [uid], (error) => {
     throw error;
   });
+  // After a move, nobody knows whether it is gone or only somewhere else.
+  if (!message && place.folder === decodePosition(id)?.folder) {
+    throw new HttpError('message_not_found');
+  }
   return message ?? null;
 }
 
-/** Moves a message to the trash. One that is there already is deleted for good. */
+/** Moves a message to the trash. One that is in that folder already is deleted for good. */
 export async function removeMessage(mail: Mail, mailbox: Mailbox, id: string): Promise<void> {
   await change(mail, mailbox, id, async (client, position) => {
-    const folders = (await client.list()).filter(canOpen);
-    const trash = folders.find(({ specialUse }) => specialUse === '\\Trash');
+    const trash = (await openFolders(client)).find(({ role }) => role === 'trash');
     if (!trash) {
       const message = 'The mailbox has no folder with the role trash';
       throw new HttpError('folder_not_found', { errors: [{ field: 'folder', message }] });
     }
-    const { path, delimiter } = trash;
-    const isTrashed =
-      position.folder === path ||
-      (Boolean(delimiter) && position.folder.startsWith(`${path}${delimiter}`));
-    if (isTrashed) await expunge(client, position);
-    else await move(client, position, path);
+    // Not from a folder below it: a frontend compares the folder with the role to ask first.
+    if (position.folder === trash.path) await expunge(client, position);
+    else await move(client, position, trash.path);
   });
 }
 
@@ -89,6 +89,9 @@ async function change<T>(
   if (!position) throw new HttpError('message_not_found');
   return imap.use(mailbox, async (client) => {
     await openAt(client, position, { readOnly: false });
+    // Servers do not complain about changes to a message that is not there.
+    const [message] = await fetchHeaders(client, [position.uid]);
+    if (!message) throw new HttpError('message_not_found');
     return work(client, position);
   });
 }

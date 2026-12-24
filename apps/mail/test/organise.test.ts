@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { encodePosition } from '../src/ids.js';
+import { decodePosition, encodePosition } from '../src/ids.js';
 import { fakeServer } from './fake-server.js';
 import {
   type Call,
@@ -180,24 +180,69 @@ test('a moved message is not mistaken for another one', async () => {
   expect(await uids()).toEqual(before.slice(0, 1));
 });
 
-test('a folder below the trash belongs to it, and one with a similar name does not', async () => {
+test('only the trash itself deletes for good, not a folder below it or with a similar name', async () => {
   const { url, address } = await mailbox();
-  const [below, similar] = await outside(address, async (client) => {
-    const paths = [];
+  const others = await outside(address, async (client) => {
+    const paths: string[] = [];
     for (const name of [['Trash', 'Old'], ['Trashed']]) {
       const { path } = await client.mailboxCreate(name);
       await client.append(path, plain('One').replace(/\n/g, '\r\n'));
       paths.push(path);
     }
-    return paths as [string, string];
+    return paths;
   });
-  for (const folder of [below, similar]) {
+  for (const folder of others) {
     const [{ id }] = await list(url, folder);
     expect((await ada('DELETE', `${url}/messages/${id}`)).status).toBe(204);
     expect(await list(url, folder)).toEqual([]);
   }
-  // Only the one from `Trashed`.
-  expect(await list(url, 'Trash')).toHaveLength(1);
+  expect(await list(url, 'Trash')).toHaveLength(2);
+});
+
+test('changing a message that is gone is never reported as done', async () => {
+  const { url, address } = await mailbox();
+  await deliver(address, plain('One'));
+  await deliver(address, plain('Marked'), { flags: ['\\Deleted'] });
+  await deliver(address, plain('In the trash'), { folder: 'Trash' });
+  const [{ id }] = await list(url);
+  const { uidValidity } = decodePosition(id) as { uidValidity: string };
+  // One that never existed, and one that another program has marked for deletion.
+  for (const uid of [777, 2]) {
+    const path = `${url}/messages/${encodePosition({ folder: 'INBOX', uidValidity, uid })}`;
+    for (const body of [
+      { read: true },
+      { flagged: false },
+      { folder: 'INBOX' },
+      { read: true, folder: 'INBOX' },
+      { folder: 'Trash' },
+    ]) {
+      expect(await ada('PATCH', path, body), JSON.stringify(body)).toMatchObject(NOT_FOUND);
+    }
+    expect(await ada('DELETE', path)).toMatchObject(NOT_FOUND);
+  }
+  const marked = (await sources(address)).find(({ text }) => text.includes('Subject: Marked'));
+  expect(marked?.flags).toEqual(['\\Deleted']);
+  const [trashed] = await list(url, 'Trash');
+  expect((await ada('DELETE', `${url}/messages/${trashed.id}`)).status).toBe(204);
+  expect(await ada('DELETE', `${url}/messages/${trashed.id}`)).toMatchObject(NOT_FOUND);
+});
+
+test('a message that disappears while it is marked is not found', async () => {
+  const { url, address } = await mailbox();
+  await deliver(address, plain('One'));
+  const [{ id }] = await list(url);
+  changeClients(mail.connected.imap, (client) => {
+    const add = client.messageFlagsAdd.bind(client);
+    vi.spyOn(client, 'messageFlagsAdd').mockImplementation(async (...request) => {
+      const result = await add(...request);
+      await outside(address, async (other) => {
+        await other.mailboxOpen('INBOX');
+        await other.messageDelete('1:*');
+      });
+      return result;
+    });
+  });
+  expect(await ada('PATCH', `${url}/messages/${id}`, { read: true })).toMatchObject(NOT_FOUND);
 });
 
 test.each<[string, string[]]>([
@@ -270,7 +315,10 @@ async function onFake(
       if (name === 'LIST') {
         // The question for the root, which is not a folder.
         const isRoot = command.line.endsWith('"" ""');
-        for (const folder of isRoot ? ['""'] : folders) send(`* LIST () "/" ${folder}`);
+        for (const folder of isRoot ? ['""'] : folders) {
+          const [, flag = '', path] = /^(?:(\\\w+) )?(.+)$/.exec(folder) ?? [];
+          send(`* LIST (${flag}) "/" ${path}`);
+        }
         send(`${tag} OK Done`);
         return true;
       }
@@ -294,6 +342,7 @@ async function onFake(
     call: own.as('ada'),
     path: pathOf('INBOX'),
     pathOf,
+    url,
     imap: service.connected.imap,
     changes: () => commands().filter((line) => /STORE|COPY|MOVE|EXPUNGE|CLOSE/.test(line)),
     commands,
@@ -349,6 +398,46 @@ test('a message that could not be deleted for good does not disappear', async ()
     'UID EXPUNGE 7',
     'UID STORE 7 -FLAGS (\\Deleted)',
   ]);
+  await fake.close();
+});
+
+const expunging = { capabilities: ['UIDPLUS', 'MOVE'] };
+const TRASH_MISSING = { status: 404, body: { code: 'folder_not_found' } };
+
+test.each<[string, string[], string, string | null]>([
+  ['a guess deep inside', ['INBOX', 'Clients/Bin'], 'Clients/Bin', null],
+  ['another one', ['INBOX', 'Film/Deleted'], 'Film/Deleted', null],
+  ['one below a folder in the inbox', ['INBOX', 'INBOX/Film/Deleted'], 'INBOX/Film/Deleted', null],
+  ['a guess at the top', ['INBOX', 'Bin'], 'Bin', 'Bin'],
+  ['a guess below the inbox', ['INBOX', 'INBOX/Trash'], 'INBOX/Trash', 'INBOX/Trash'],
+  ['one that is marked', ['INBOX', '\\Trash Clients/Old'], 'Clients/Old', 'Clients/Old'],
+  ['one that is marked in capitals', ['INBOX', '\\TRASH Old'], 'Old', 'Old'],
+  ['a marked one and a guess', ['INBOX', 'Bin', '\\Trash Clients/Old'], 'Bin', 'Clients/Old'],
+])('%s is the trash only if that is certain', async (_name, folders, folder, trash) => {
+  const fake = await onFake(folders);
+  const { capabilities } = expunging;
+  changeClients(fake.imap, (client) => {
+    for (const name of capabilities) client.capabilities.set(name, true);
+  });
+  const listed = await fake.call('GET', `${fake.url}/folders`);
+  const roles = Object.fromEntries(
+    listed.body.items.map(({ path, role }: { path: string; role: string }) => [path, role]),
+  );
+  expect(Object.keys(roles).filter((path) => roles[path] === 'trash')).toEqual(
+    trash ? [trash] : [],
+  );
+  const response = await fake.call('DELETE', fake.pathOf(folder));
+  const expunged = fake.changes().filter((line) => line.includes('EXPUNGE'));
+  if (!trash) {
+    expect(response).toMatchObject(TRASH_MISSING);
+    expect(fake.changes()).toEqual([]);
+  } else if (trash === folder) {
+    expect(response.status).toBe(204);
+    expect(expunged).toEqual(['UID EXPUNGE 7']);
+  } else {
+    // This server does not say where the message is, so the answer is an error.
+    expect(fake.changes()).toEqual([`UID MOVE 7 ${trash}`]);
+  }
   await fake.close();
 });
 

@@ -13,7 +13,11 @@ A record of what was built and decided. [The mail guide](../../mail.md) says how
 5. Save the copy and mark the original as answered. A failure here is only logged.
 
 Until step 3 a failure leaves nothing behind. A replica that is lost after it leaves the state `sending`, which
-becomes `unknown` after 6 minutes. No message takes longer than 5 minutes, so nothing is on its way by then.
+becomes `unknown` after 6 minutes. Right before the message is handed over, the clock of the database must say that
+the `clientId` was saved less than a minute ago. The rest takes at most 5 minutes, so nothing is on its way by then.
+
+One window stays. A process that is stopped for minutes exactly while it hands over a message, and continues before
+the mail server gives up on it, can still send after another replica has said `unknown`. It is one email, never two.
 
 | What happens                                                         | Result                                          | The same `clientId` again |
 | -------------------------------------------------------------------- | ----------------------------------------------- | ------------------------- |
@@ -64,8 +68,13 @@ arrived each time.
 - **A server without `UIDPLUS` cannot delete one message alone,** and `EXPUNGE` would also delete what other
   programs have marked. There, the message is only marked as deleted. Mail hides marked messages everywhere, so
   a page can be shorter than its limit, and the totals of a folder can be higher.
-- **`DELETE` without a folder for the trash gives `folder_not_found`** and deletes nothing. Only a message in the
-  trash, or in a folder below it, is deleted for good.
+- **`DELETE` without a folder for the trash gives `folder_not_found`** and deletes nothing.
+- **Only a message in the trash itself is deleted for good.** From a folder below the trash, it moves to the trash.
+  A frontend can then compare the folder of a message with the role, and ask first.
+- **A role needs a mark of the server, or a name at the top or directly below the inbox.** ImapFlow also guesses
+  roles from names at any depth. `Clients/Bin` was then the trash, and `DELETE` there deleted for good. One
+  function now decides for the list of folders, `DELETE` and the copy of a sent message.
+- **A change to a message that is gone gives `message_not_found`,** also when only a flag would change.
 - **A change that the server refuses gives `change_refused`.**
 
 ## Memory
@@ -88,6 +97,15 @@ Meanwhile, the slowest list of another person took 0.46 seconds, and none failed
 
 A message is in memory once while it is sent, because its size has to be known before, and the copy has to be the
 same message.
+
+One mailbox can use a quarter of each waiting line: 5 large messages, 50 small ones and 25 pages, besides those that
+have a place. Before, the requests of one person could fill the line for everyone.
+
+In the example, while Ada forwarded a message of 9 MB 40 times at once, Ben's forward took 0.7 seconds. While she
+loaded 150 lists, all 10 of his worked. Ada got 7 of her 40 and 29 of her 150, and `service_unavailable` for the rest.
+
+The attachments of a forwarded message are loaded one after another. When it fails, its place is free only after
+nothing is loading any more.
 
 ## Limits that stay
 
