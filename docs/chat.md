@@ -386,6 +386,10 @@ map $http_upgrade $connection_upgrade {
 }
 ```
 
+**Is chat open to the internet?** Then also limit the new connections of one address in the proxy, for example with
+`limit_conn` and `limit_req` in nginx. Chat keeps places for connections without a token apart from those of your users,
+but somebody who fills them on purpose keeps new users out.
+
 Browsers must come from one of the `CORS_ORIGINS`, or they get [`origin_not_allowed`](errors.md#origin_not_allowed).
 
 ## Unread messages
