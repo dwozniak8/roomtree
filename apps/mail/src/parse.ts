@@ -1,6 +1,6 @@
 // Runs in a worker, see `reader.ts`, so it cannot import other files of the service: Node would not
 // find them while the tests run the TypeScript files.
-import PostalMime, { type Address, type Email } from 'postal-mime';
+import PostalMime, { type Address, addressParser, type Email } from 'postal-mime';
 import sanitize, { type IOptions } from 'sanitize-html';
 
 export interface Person {
@@ -130,6 +130,9 @@ function toHeader({ headers, date, messageId, ...email }: Email, isCut: boolean)
     return people;
   };
   const fields = Object.keys(FIELDS) as Field[];
+  // The parser returns only the first author.
+  const authors = headers.filter(({ key }) => key === 'from');
+  if (authors.flatMap(({ value }) => addressParser(value)).length > 1) incomplete.add('from');
   if (isCut) {
     // The last one was cut, and those that are missing may come after it.
     const complete = new Set(headers.map(({ key }) => key));
