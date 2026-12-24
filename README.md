@@ -40,8 +40,10 @@ These commands are step 1 of Getting started. Continue with
 - OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml), [`chat`](docs/api/chat.yaml) and
   [`drive`](docs/api/drive.yaml), and the [SDK](packages/sdk/README.md)
 - Designs of the [foundation](docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md),
-  [chat](docs/superpowers/specs/2026-12-23-roomtree-chat-design.md) and
-  [drive](docs/superpowers/specs/2026-12-23-roomtree-drive-design.md)
+  [chat](docs/superpowers/specs/2026-12-23-roomtree-chat-design.md),
+  [drive](docs/superpowers/specs/2026-12-23-roomtree-drive-design.md),
+  [mail](docs/superpowers/specs/2026-12-23-roomtree-mail-design.md) and
+  [tasks](docs/superpowers/specs/2026-12-23-roomtree-tasks-design.md)
 
 ## What is in this repository
 
