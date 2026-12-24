@@ -76,7 +76,7 @@ Tasks adds a list of things to do to every room. A chat message, an email or a f
 - Both lists can be limited with `state`, `assigneeId` and `attachment`. `assigneeId=me` means the owner of the token, so `GET /v1/tasks?assigneeId=me&state=todo` is a person's own list.
 - `state=done` lists the task that was finished last first.
 - A page ends at about 1 MB, so it can have fewer tasks than `limit`. Only `nextCursor` says whether something follows.
-- Each person, and the server key, loads at most three lists at once. The same holds for the messages of chat. Section 10 says why.
+- Each person loads at most three lists at once, and the server key 20 of the 60 that a replica allows. The same holds for the messages of chat. Section 10 says why.
 - Without access to the room, the answer is `404 task_not_found`, the same as for a task that does not exist.
 - Everyone who is a `member` can change every task of the room. A shared list is of little use if only its author can tick things off.
 - `PATCH` changes only the fields it contains, so two people who change different fields do not undo each other's work. Repeating a request changes nothing: `done_at` stays as it was.

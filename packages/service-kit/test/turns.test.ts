@@ -2,7 +2,7 @@ import { connect, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { afterEach, expect, test } from 'vitest';
-import { createTurns, type TurnOptions } from '../src/turns.js';
+import { createTurns, LARGE_LISTS, LISTS, type TurnOptions } from '../src/turns.js';
 import { SERVER_KEY, testApp } from './helpers.js';
 
 const closing: (() => unknown)[] = [];
@@ -17,6 +17,7 @@ const LARGE = 'x'.repeat(20 * 1024 * 1024);
 async function lists(options: Partial<TurnOptions> = {}) {
   const turn = createTurns({
     ...{ atOnce: 3, perKey: 2, queue: 8, waitMs: 10_000, sendMs: 10_000 },
+    server: { perKey: 2, queue: 4 },
     ...options,
   });
   let running = 0;
@@ -31,7 +32,12 @@ async function lists(options: Partial<TurnOptions> = {}) {
       return { text: request.headers['x-large'] ? LARGE : '' };
     });
   };
-  const { app, db, issuer } = await testApp({ routes });
+  const logs: string[] = [];
+  const { app, db, issuer } = await testApp({
+    routes,
+    config: { logLevel: 'warn' },
+    logStream: { write: (line) => logs.push(line) },
+  });
   closing.push(async () => {
     await app.close();
     await db.$client.end();
@@ -47,6 +53,7 @@ async function lists(options: Partial<TurnOptions> = {}) {
   };
   return {
     seen,
+    logs,
     connections,
     running: () => running,
     /** Lets no list end until the returned function is called. */
@@ -93,16 +100,63 @@ test('one person has a few places, and waits while others go on', async () => {
   for (let round = 0; round < 5; round += 1) expect(await inject('ada')).toBe(200);
 });
 
-test('the server key has places of its own, like one person', async () => {
+test('the server key has a line of its own, and leaves places for people', async () => {
   const { get, pause, running, seen } = await lists();
   const goOn = pause();
-  const all = Array.from({ length: 3 }, () => get(SERVER));
+  // Two have places, four wait, and the rest is refused.
+  const all = Array.from({ length: 8 }, () => get(SERVER));
   await expect.poll(running).toBe(2);
-  all.push(get('ada'));
+  expect(await Promise.race(all)).toBe(503);
+  const ada = get('ada');
   await expect.poll(running).toBe(3);
   expect(seen).toEqual(['server', 'server', 'ada']);
+  // As many people wait as without the server.
+  const people = Array.from({ length: 8 }, (_, n) => get(`person${n}`));
+  await sleep(100);
   goOn();
-  expect(await Promise.all(all)).toEqual([200, 200, 200, 200]);
+  expect(await ada).toBe(200);
+  expect(await Promise.all(people)).toEqual(Array(8).fill(200));
+  expect((await Promise.all(all)).toSorted()).toEqual([...Array(6).fill(200), 503, 503]);
+});
+
+test('a backend can load two hundred lists at once, and a person is not kept waiting', async () => {
+  const { get, pause, running } = await lists(LISTS);
+  const goOn = pause();
+  const all = Array.from({ length: 200 }, () => get(SERVER));
+  await expect.poll(running).toBe(20);
+  const ada = get('ada');
+  await expect.poll(running).toBe(21);
+  goOn();
+  expect(await ada).toBe(200);
+  expect(new Set(await Promise.all(all))).toEqual(new Set([200]));
+});
+
+test('people who do not read large answers only delay the next person', async () => {
+  // Ten times faster than in a service.
+  const { sendMs, waitMs, ...sizes } = LARGE_LISTS;
+  const times = { sendMs: sendMs / 10, waitMs: waitMs / 10 };
+  const { connectOnly, get, seen } = await lists({ ...sizes, ...times });
+  const unread = Array.from({ length: LARGE_LISTS.atOnce }, (_, n) => `idle${n}`);
+  for (const sub of unread) await connectOnly(sub);
+  await expect.poll(() => seen.length).toBe(LARGE_LISTS.atOnce);
+  // They ask again and again: these get their turn only after the others.
+  for (const sub of unread) await connectOnly(sub);
+  expect(await get('ada')).toBe(200);
+  expect(await get('ben')).toBe(200);
+});
+
+test('refused lists are warnings, and many of them are few lines in the log', async () => {
+  const { get, logs, pause, running } = await lists();
+  const goOn = pause();
+  const all = Array.from({ length: 54 }, () => get('ada'));
+  await expect.poll(running).toBe(2);
+  await sleep(200);
+  goOn();
+  const answers = await Promise.all(all);
+  expect(answers.filter((status) => status === 503)).toHaveLength(50);
+  expect(logs.map((line) => JSON.parse(line))).toEqual([
+    expect.objectContaining({ level: 40, msg: 'service_unavailable' }),
+  ]);
 });
 
 test('an answer keeps its place until it is read, but not forever', async () => {
@@ -141,7 +195,8 @@ test('who leaves gives the place back, also with several requests on one connect
 });
 
 test('who waits for a second place gives the first one back', async () => {
-  const sizes = { queue: 8, waitMs: 10_000, sendMs: 10_000 };
+  const server = { perKey: 1, queue: 1 };
+  const sizes = { queue: 8, waitMs: 10_000, sendMs: 10_000, server };
   const small = createTurns({ ...sizes, atOnce: 2, perKey: 1 });
   const large = createTurns({ ...sizes, atOnce: 1, perKey: 1 });
   const { promise: hold, resolve: goOn } = Promise.withResolvers<void>();

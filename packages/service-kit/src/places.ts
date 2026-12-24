@@ -1,5 +1,5 @@
 import pLimit, { type LimitFunction } from 'p-limit';
-import { HttpError } from './errors.js';
+import { BusyError } from './errors.js';
 
 export interface Places {
   /**
@@ -17,21 +17,32 @@ export interface PlaceOptions {
   /** How many can wait. One key can use a quarter of it, so there is room for others. */
   queue: number;
   waitMs: number;
+  /** Keys with other numbers. What waits for them has a line of its own and is not in `queue`. */
+  special?: Record<string, KeyOptions> | undefined;
+}
+
+export interface KeyOptions {
+  perKey: number;
+  queue: number;
 }
 
 /** Limits how much work is in memory at once. */
-export function createPlaces({ atOnce, perKey, queue, waitMs }: PlaceOptions): Places {
+export function createPlaces(options: PlaceOptions): Places {
+  const { atOnce, queue, waitMs } = options;
   const all = pLimit(atOnce);
   const keys = new Map<string, LimitFunction>();
-  const mostOfKey = perKey + Math.ceil(queue / 4);
-  /** Work that waits or has a place. */
+  const special = new Map(Object.entries(options.special ?? {}));
+  const ordinary = { perKey: options.perKey, queue: Math.ceil(queue / 4) };
+  /** Work that waits or has a place, without that of the special keys. */
   let taken = 0;
   return {
     async take(key) {
+      const numbers = special.get(key);
+      const { perKey, queue: line } = numbers ?? ordinary;
       const own = keys.get(key) ?? pLimit(perKey);
       const ofKey = own.activeCount + own.pendingCount;
-      if (taken >= atOnce + queue || ofKey >= mostOfKey) throw busy();
-      taken += 1;
+      if (ofKey >= perKey + line || (!numbers && taken >= atOnce + queue)) throw busy();
+      if (!numbers) taken += 1;
       keys.set(key, own);
       const turn = Promise.withResolvers<void>();
       const end = Promise.withResolvers<void>();
@@ -45,7 +56,7 @@ export function createPlaces({ atOnce, perKey, queue, waitMs }: PlaceOptions): P
         if (!own.activeCount && !own.pendingCount) keys.delete(key);
       });
       void end.promise.then(() => {
-        taken -= 1;
+        if (!numbers) taken -= 1;
       });
       const timer = setTimeout(() => {
         turn.reject(busy());
@@ -58,5 +69,4 @@ export function createPlaces({ atOnce, perKey, queue, waitMs }: PlaceOptions): P
   };
 }
 
-export const busy = () =>
-  new HttpError('service_unavailable', { cause: new Error('Too much is waiting') });
+export const busy = () => new BusyError();

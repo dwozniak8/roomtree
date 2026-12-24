@@ -36,3 +36,27 @@ test.each([
   (await take('greedy'))?.release();
   expect(count('greedy')).toBe(allowed + 1);
 });
+
+test('a key with its own numbers has a line of its own, and takes nothing from the other', async () => {
+  const special = { backend: { perKey: 2, queue: 2 } };
+  const places = createPlaces({ atOnce: 3, perKey: 1, queue: 4, waitMs: 60_000, special });
+  const outcomes: string[] = [];
+  const take = async (key: string) => {
+    const place = await places.take(key).catch(({ code }) => void outcomes.push(`${key} ${code}`));
+    if (place) outcomes.push(key);
+    return place;
+  };
+  const refused = (name: string) =>
+    outcomes.filter((one) => one.startsWith(name) && one.endsWith('service_unavailable')).length;
+  // Twice, because nothing of the first round may stay.
+  for (const round of ['first', 'second']) {
+    outcomes.length = 0;
+    // Three have places and four wait. The next one is refused, but the backend still can wait.
+    const people = Array.from({ length: 8 }, (_, n) => take(`${round}${n}`));
+    const backend = Array.from({ length: 5 }, () => take('backend'));
+    await sleep(20);
+    expect([refused(round), refused('backend')]).toEqual([1, 1]);
+    for (const place of [...people, ...backend]) (await place)?.release();
+    await sleep(20);
+  }
+});

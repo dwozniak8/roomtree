@@ -305,7 +305,7 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room. In `chat` and `tasks`, too many lists were requested at once, by this person or by all. In `mail`, too many messages or attachments are waiting to be prepared, sent or saved.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room. In `chat` and `tasks`, too many lists were requested at once, by this person, by the server key or by all. The log has a warning about that, and counts repeated ones. In `mail`, too many messages or attachments are waiting to be prepared, sent or saved.
 
 **What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
 

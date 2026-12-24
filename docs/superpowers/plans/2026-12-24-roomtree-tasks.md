@@ -25,9 +25,12 @@ No new dependency was needed. `p-limit`, which mail and drive use already, is no
   because a room that does not exist would be answered sooner.
 - **Large pages.** PostgreSQL measures one row after another and stops when the page has 1 MB, so the rest is neither read
   nor sent (`fitting` in core). Things by ID cannot be cut: when they do not fit, the request gives back its place and
-  waits for one of two places for large answers.
+  waits for one of four places for large answers. Such an answer has to be read within 10 seconds, and others wait for up
+  to 15, so a few people who do not read delay the others but do not lock them out.
 - **Lists at once.** 60 places, 3 for each person, 200 can wait for up to 5 seconds, and one person has a quarter of the
-  line. An answer keeps its place until the operating system has all of it. After 30 seconds the client is disconnected.
+  line. The server key has at most 20 of the places and a line of its own for 200, so a busy backend always leaves 40
+  places and the whole other line to people. Refused lists are warnings in the log: the first one, and then a number every
+  10 seconds. An answer keeps its place until the operating system has all of it. After 30 seconds the client is disconnected.
 - **Paging.** Lists continue after an ID or, for `state=done`, after the time and the ID. Neither moves while a task stays
   in its list. A task that is created or finished meanwhile is above the reader. A finished task that is opened
   and finished again before its page is read also moves there, so it is missing from the remaining pages.
@@ -57,7 +60,9 @@ requests including the token, 41 of each, page of 50. Before and after the revie
 | everything, for a person who reads all 1,000 rooms   | not measured          | 15 / 18 ms              |
 | the same with a page of 200                          | not measured          | 26 / 28 ms             |
 
-A list grows with the number of rooms that the person can read, and no longer with the tasks of the space.
+A list grows with the number of rooms that the person can read, and no longer with the tasks of the space. For a person who
+reads 10,000 rooms, the second review measured 270 to 290 ms for the list without filters, 100 ms with `state` and 21 ms for
+the own list. That many rooms are rare, so this stays as it is.
 
 ### Time and hidden tasks
 
@@ -73,8 +78,9 @@ requests on the same computer. "Right" is how often the slower one was the hidde
 | one task               | 1.295 / 1.015 ms         | 97 %          | 1.128 / 1.123 ms        | 57 %          | 76 %            |
 | nothing twice, control | 0.893 / 0.892 ms         | 50 %          | 2.295 / 2.292 ms        | 52 %          | 64 %            |
 
-Messages of chat and files and folders of drive by ID had the same difference in their queries, and got the same change. Their
-time was not measured.
+Messages of chat and files and folders of drive by ID had the same difference in their queries, and got the same change. After
+the second review, they also read the content only when core has allowed it: a long message or long metadata took longer than
+nothing. Their time was not measured. Mail needs no change: one query looks only among the mailboxes that the person can open.
 
 ### Memory
 
@@ -95,6 +101,18 @@ the time of a small request by somebody else meanwhile.
 
 - 200 connections of 12 people who never read their answers: 183 MB, and a small request of somebody else takes 6 to 38 ms.
   With 40 such people all places are taken. Others then get `503` until the 30 seconds are over.
+- After the second review, with 20 places for the server key and four for large answers, none of these stopped a service:
+
+  | 200 requests at once                   | Tasks                                       | Chat                                        |
+  | -------------------------------------- | ------------------------------------------- | ------------------------------------------- |
+  | largest pages, by the server key       | all answered, 424 MB, other up to 0.4 s     | all answered, 332 MB, other up to 0.2 s     |
+  | 100 by ID, by the server key           | 28 answered, 172 get `503`, 251 MB          | 65 answered, 135 get `503`, 227 MB          |
+  | 100 by ID, by 40 people                | 29 to 56 answered, 327 MB, other up to 0.8 s | 41 to 100 answered, 275 MB, other up to 0.5 s |
+
+- People who ask for 23 MB of tasks by ID, never read them, and ask again and again: two of them delay nobody. Four delay the
+  next large answer by up to 10 seconds. With eight, half of the other large requests got `503` after 15 seconds. Small
+  requests took at most 40 ms in the rounds that were looked at, and none was refused. Peak 319 MB. Sixteen who also held
+  three lists each: 373 MB.
 - The common lists of rooms have at most 3.2 MB. 400 at once by one person: all answered, peak 338 MB. They have no places.
 
 ## Safeguards broken on purpose
@@ -130,12 +148,13 @@ PostgreSQL goes through all tasks. The speed measurement showed it, and no test 
 12. **In which room does the page create a task?** In the open one.
 13. **Can a page have fewer items than `limit`?** Yes, for tasks and messages. It ends at about 1 MB and `nextCursor` says
     that something follows. The alternative, a smaller `limit`, would make ordinary lists slower for the sake of rare ones.
-14. **How many lists can a person load at once?** Three, and 50 more wait. The server key counts as one person, so a backend
-    that loads lists for many users shares three places. An ordinary list takes a few milliseconds.
+14. **How many lists can be loaded at once?** A person three, and 50 more wait. The server key 20, and 200 more wait, because
+    a backend loads lists for many users. With three, 47 of 100 small lists at once got `503`.
 15. **What happens to a client that reads slowly?** It is disconnected 30 seconds after its list began. For 1 MB this needs
     about 300 kbit/s; an ordinary page is much smaller.
-16. **What if the tasks for `ids` are too large together?** They are all sent, but only two such answers are in memory at once,
-    one for each person. Leaving some out would look as if they did not exist.
+16. **What if the tasks for `ids` are too large together?** They are all sent, but only four such answers are in memory at
+    once, one for each person and two for the server key. They have to be read within 10 seconds: for 25 MB, which is the
+    most, this needs 20 Mbit/s, and for 1 MB less than 1 Mbit/s. Leaving some out would look as if they did not exist.
 17. **Does the data model change?** Yes. `tasks.space_id` is gone, because nothing reads it any more, and `attachments` has a
     `room_id`. The first migration was changed, because no version has been released.
 18. **Can the time still tell something?** The number of rooms that a person can read, including private ones below them, has a

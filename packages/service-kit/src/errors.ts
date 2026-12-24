@@ -155,6 +155,33 @@ export class HttpError extends Error {
   }
 }
 
+/** Too much is waiting. Nothing is broken, so the log has only warnings about it, and few. */
+export class BusyError extends HttpError {
+  constructor() {
+    super('service_unavailable', { cause: new Error('Too much is waiting') });
+  }
+}
+
+const BUSY_LOG_MS = 10_000;
+/** How many refusals of each server are not in the log yet. */
+const unlogged = new WeakMap<object, number>();
+
+/** Logs the first refusal, and then how many more there were in the next ten seconds. */
+function logBusy(error: BusyError, { log, server: app }: FastifyRequest): void {
+  const count = unlogged.get(app.server);
+  if (count !== undefined) {
+    unlogged.set(app.server, count + 1);
+    return;
+  }
+  unlogged.set(app.server, 0);
+  log.warn({ err: error }, error.code);
+  setTimeout(() => {
+    const refused = unlogged.get(app.server);
+    unlogged.delete(app.server);
+    if (refused) app.log.warn({ refused }, error.code);
+  }, BUSY_LOG_MS).unref();
+}
+
 export function handleError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
   // `complete` is false when the connection closed before the whole body arrived. The error then
   // looks like a lost connection to a dependency, but there is nobody to answer.
@@ -165,7 +192,8 @@ export function handleError(error: unknown, request: FastifyRequest, reply: Fast
     return;
   }
   const code = codeOf(error);
-  if (ERRORS[code].status >= 500) request.log.error({ err: error }, code);
+  if (error instanceof BusyError) logBusy(error, request);
+  else if (ERRORS[code].status >= 500) request.log.error({ err: error }, code);
   // Tells the adopter why a token was refused. The client only gets the code.
   if (code === 'invalid_token' && error instanceof Error && error.cause instanceof Error) {
     request.log.info({ reason: error.cause.message }, code);

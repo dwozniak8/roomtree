@@ -192,7 +192,8 @@ An attachment is a reference with a `type` and an `id`:
 
 `GET /v1/tasks?attachment=chat.message:01a2…` returns the tasks to which a message is attached. Repeat the
 parameter for up to 100 things, to ask for all messages on the screen at once. The references of emails can be
-long: ask for fewer if they do not fit into an address of 16 KB.
+long: ask for fewer if they do not fit into an address of 16 KB. Follow `nextCursor` here too, or some
+messages look as if they had no task.
 
 ## Run it
 
