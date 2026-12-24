@@ -12,16 +12,11 @@ export function encodePosition({ folder, uidValidity, uid }: Position): string {
   return Buffer.from(`${uidValidity}.${uid}.${folder}`).toString('base64url');
 }
 
-/** What a server can number (RFC 3501). It would answer anything else with an error. */
-const MAX_UID = 4_294_967_295;
-
-/** Null for anything that `encodePosition` does not return for a message. */
+/** Null for anything that `encodePosition` does not return. */
 export function decodePosition(id: string): Position | null {
   const text = Buffer.from(id, 'base64url').toString();
-  const [, uidValidity, number, folder] =
-    /^(\d{1,20})\.([1-9]\d{0,9})\.(\P{Cc}+)$/u.exec(text) ?? [];
-  const uid = Number(number);
-  return uidValidity && folder && uid <= MAX_UID ? { folder, uidValidity, uid } : null;
+  const [, uidValidity, uid, folder] = /^(\d{1,20})\.(\d{1,10})\.(\P{Cc}+)$/u.exec(text) ?? [];
+  return uidValidity && folder ? { folder, uidValidity, uid: Number(uid) } : null;
 }
 
 /** What a reference can have in the `attachments` of other services. */

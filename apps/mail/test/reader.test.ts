@@ -1,6 +1,6 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { afterAll, expect, test } from 'vitest';
-import { createReader, HEADER_BYTES } from '../src/reader.js';
+import { createReader } from '../src/reader.js';
 
 const reader = createReader();
 afterAll(() => reader.close());
@@ -53,7 +53,6 @@ test('names in a header are decoded, and nonsense in it does no harm', async () 
     bcc: [],
     date: '2026-01-01T08:00:00.000Z',
     messageId: '<a@example.com>',
-    incomplete: [],
   });
   const empty = await header('');
   expect(empty).toMatchObject({ subject: '', from: [], date: null, messageId: null });
@@ -64,80 +63,6 @@ test('names in a header are decoded, and nonsense in it does no harm', async () 
   expect(await header('From: =?utf-8?q?ceo=40example.com?= <x@evil.test>')).toMatchObject({
     from: [{ address: 'x@evil.test' }],
   });
-});
-
-const people = (count: number) =>
-  Array.from({ length: count }, (_, index) => `P${index} <p${index}@example.com>`).join(',\r\n ');
-
-test('an address field has at most 100 people, and says when there are more', async () => {
-  const names = { from: 'From', replyTo: 'Reply-To', to: 'To', cc: 'Cc', bcc: 'Bcc' } as const;
-  for (const [field, name] of Object.entries(names) as [keyof typeof names, string][]) {
-    if (field === 'from') continue;
-    const exact = await header(`${name}: ${people(100)}`);
-    expect([exact?.[field].length, exact?.incomplete], name).toEqual([100, []]);
-    const more = await header(`${name}: ${people(101)}`);
-    expect([more?.[field].length, more?.incomplete], name).toEqual([100, [field]]);
-    expect(more?.[field].at(-1), name).toEqual({ name: 'P99', address: 'p99@example.com' });
-  }
-  // The parser keeps one sender, but that can be a group.
-  for (const name of ['From', 'To']) {
-    const group = await header(`${name}: Team: ${people(101)};`);
-    expect(group?.[name === 'To' ? 'to' : 'from'], name).toHaveLength(100);
-    expect(group?.incomplete, name).toEqual([name.toLowerCase()]);
-  }
-});
-
-test('no other value of a header can be of any length', async () => {
-  const long = 'x'.repeat(15_000);
-  const read = await header(`Subject: ${long}`, `From: ${long} <a@example.com>`, `To: ${long}@b.c`);
-  expect(read?.subject).toBe('x'.repeat(1_000));
-  expect(read?.from).toEqual([{ name: 'x'.repeat(255), address: 'a@example.com' }]);
-  // A part of an address would be the address of someone else.
-  expect(read?.to).toEqual([{ name: '', address: '' }]);
-  expect(read?.incomplete).toEqual(['subject', 'from', 'to']);
-  expect((await header(`Message-ID: <${long}@b.c>`))?.messageId).toBeNull();
-  // Each would take six characters in the answer.
-  expect(
-    await header('Subject: a\x01=?utf-8?q?=00=01?=b', 'To: =?utf-8?q?x=01y?= <a\x01@b.c>'),
-  ).toMatchObject({ subject: 'a b', to: [{ name: 'x y', address: '' }] });
-});
-
-test('a hundred people with long names do not make an answer long', async () => {
-  const name = 'n'.repeat(240);
-  const long = Array.from({ length: 100 }, (_, index) => `${name} <p${index}@example.com>`);
-  const read = await header(`To: ${long.join(',\r\n ')}`);
-  const length = read?.to.reduce((sum, person) => sum + person.name.length, 0) ?? 0;
-  expect(length).toBeGreaterThan(9_000);
-  expect(length).toBeLessThan(10_000);
-  expect(read?.incomplete).toEqual(['to']);
-});
-
-test('fields beyond the part of a header that is loaded are not shown as missing', async () => {
-  const start = `Subject: Hello\r\nTo: ${people(3)},\r\n `;
-  const cut = Buffer.alloc(HEADER_BYTES, start + people(5_000));
-  const [read] = await reader.headers([cut]);
-  expect(read?.subject).toBe('Hello');
-  expect(read?.incomplete).toEqual(['from', 'replyTo', 'to', 'cc', 'bcc']);
-});
-
-test('few headers are loaded at once, and too many requests are refused', async () => {
-  const crowded = createReader({ queue: 20 });
-  let running = 0;
-  let most = 0;
-  const work = async () => {
-    running += 1;
-    most = Math.max(most, running);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    running -= 1;
-  };
-  const results = await Promise.allSettled(
-    Array.from({ length: 50 }, () => crowded.whenRoomForHeaders(work)),
-  );
-  expect(most).toBe(16);
-  const refused = results.filter(({ status }) => status === 'rejected');
-  expect(refused).toHaveLength(50 - 16 - 20);
-  expect(refused[0]).toMatchObject({ reason: { code: 'service_unavailable' } });
-  await crowded.close();
 });
 
 const MB = 1024 * 1024;

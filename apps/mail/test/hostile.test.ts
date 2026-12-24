@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, expect, test, vi } from 'vitest';
-import { encodePosition, encodeReference } from '../src/ids.js';
+import { afterEach, expect, test } from 'vitest';
 import { type Command, fakeServer } from './fake-server.js';
 import { deliver, outside, plain, type TestOptions, testMail } from './helpers.js';
 
@@ -14,12 +13,7 @@ async function mailbox(options?: TestOptions) {
   const mail = await testMail(options);
   cleanups.push(mail.close);
   const space = await mail.space({ ada: 'member' });
-  return {
-    mail,
-    spaceId: space.id,
-    ada: space.as('ada'),
-    ...(await mail.assign(space.id, { userId: 'ada' })),
-  };
+  return { mail, ada: space.as('ada'), ...(await mail.assign(space.id, { userId: 'ada' })) };
 }
 
 const HEADER = 'Subject: Hello\r\n\r\n';
@@ -195,64 +189,6 @@ test('a server that refuses to search does not look like an empty folder', async
   });
 });
 
-test('a folder that cannot be opened does not hide the messages in the others', async () => {
-  let answer = 'NO [NONEXISTENT] secret text';
-  let refused = 'EXAMINE';
-  let isLast = true;
-  let has = true;
-  let isOdd = false;
-  const { mail, ada, id, url } = await onFake(({ name, line, send, tag }) => {
-    if (name === 'LIST') {
-      const folders = isLast ? ['INBOX', 'Odd'] : ['Odd', 'INBOX'];
-      for (const folder of folders) send(`* LIST () "/" ${folder}`);
-    } else if (name === 'EXAMINE') {
-      isOdd = line.includes('Odd');
-      if (!isOdd || refused !== name) return false;
-      send(`${tag} ${answer}`);
-      return true;
-    } else if (name === 'UID SEARCH') {
-      if (isOdd) {
-        send(`${tag} ${answer}`);
-        return true;
-      }
-      send(has ? '* SEARCH 1' : '* SEARCH');
-    } else if (name === 'UID FETCH') {
-      const header = 'Subject: Here\r\nMessage-ID: <here@example.com>\r\n\r\n';
-      send(`* 1 FETCH (${FLAGS} BODY[HEADER]<0> {${header.length}}\r\n${header})`);
-    } else {
-      return false;
-    }
-    send(`${tag} OK Done`);
-    return true;
-  });
-  const reference = encodeReference(id, '<here@example.com>') ?? '';
-  const find = () => ada('GET', `/v1/messages?ids=${reference}`);
-  const found = { status: 200, body: { items: [{ subject: 'Here' }], unavailable: [] } };
-  for (isLast of [true, false]) {
-    for (answer of ['NO [NONEXISTENT] x', 'NO [NOPERM] x', 'NO [INUSE] x', 'NO x', 'BAD x']) {
-      for (refused of ['EXAMINE', 'UID SEARCH']) {
-        expect(await find(), `${refused} ${answer}`).toMatchObject(found);
-      }
-    }
-  }
-  // Not there, or possibly in the folder that is closed for the moment.
-  has = false;
-  refused = 'EXAMINE';
-  for (answer of ['NO [NONEXISTENT] x', 'NO [NOPERM] x']) {
-    expect((await find()).body, answer).toEqual({ items: [], unavailable: [] });
-  }
-  for (answer of ['NO [INUSE] x', 'NO x', 'BAD x']) {
-    expect((await find()).body, answer).toEqual({ items: [], unavailable: [reference] });
-  }
-  refused = 'UID SEARCH';
-  expect((await find()).body).toEqual({ items: [], unavailable: [reference] });
-  // Asked for by its name, it is still an error.
-  answer = 'NO [NOPERM] x';
-  refused = 'EXAMINE';
-  expect((await ada('GET', `${url}/messages?folder=Odd`)).body.code).toBe('folder_not_found');
-  expect(mail.logs.join('')).not.toContain('secret');
-});
-
 test('one mailbox whose server hangs does not hold up the others', async () => {
   const { mail, ada, url, server } = await onFake(({ name }) => name === 'EXAMINE' && isStuck);
   let isStuck = false;
@@ -263,7 +199,7 @@ test('one mailbox whose server hangs does not hold up the others', async () => {
   await sleep(200);
   const started = performance.now();
   expect((await other.as('bob')('GET', `${second.url}/folders`)).status).toBe(200);
-  expect(performance.now() - started).toBeLessThan(1_000);
+  expect(performance.now() - started).toBeLessThan(500);
   expect(server.open()).toBeLessThanOrEqual(3);
   const statuses = (await Promise.all(waiting)).map(({ status }) => status);
   expect(new Set(statuses)).toEqual(new Set([503]));
@@ -334,18 +270,6 @@ test('thousands of parts and deep nesting are read or refused, never an error of
   }
 }, 60_000);
 
-test('a message with more than a thousand attachments is refused', async () => {
-  const { ada, url, address } = await mailbox();
-  for (const count of [1_000, 1_001]) {
-    const parts = '--a\nContent-Type: image/png\n\nx\n'.repeat(count);
-    await deliver(address, `Content-Type: multipart/mixed; boundary=a\n\n${parts}--a--\n`);
-    const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX&limit=1`)).body.items;
-    const { status, body } = await ada('GET', `${url}/messages/${id}`);
-    expect(body.code ?? body.attachments.length).toBe(count > 1_000 ? 'message_too_large' : count);
-    expect(status).toBe(count > 1_000 ? 422 : 200);
-  }
-}, 60_000);
-
 test('a large attachment is streamed, and a slow reader holds no connection', async () => {
   const { mail, ada, url, address } = await mailbox();
   const content = randomBytes(40 * 1024 * 1024);
@@ -386,101 +310,3 @@ test('a download ends broken, not short, when the message disappears', async () 
   });
   await expect(response.arrayBuffer().then((all) => all.byteLength)).rejects.toThrow();
 });
-
-test('a download ends broken soon after access is gone', async () => {
-  const { mail, ada, url, address, spaceId } = await mailbox();
-  const text = `${'x'.repeat(70)}\n`.repeat(300_000);
-  await deliver(address, `Content-Type: text/plain; name=a.txt\n\n${text}`);
-  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
-  const path = `${url}/messages/${id}/attachments/1`;
-  const block = (disabled: boolean) =>
-    mail.server('PUT', '/v1/users/ada', { name: 'ada', disabled });
-  const setRole = (role: string) =>
-    mail.server('PUT', `/v1/rooms/${spaceId}/members/ada`, { role });
-  const ways: Record<string, [() => Promise<unknown>, () => Promise<unknown>]> = {
-    nothing: [async () => {}, async () => {}],
-    blocked: [() => block(true), () => block(false)],
-    removed: [
-      () => mail.server('DELETE', `/v1/rooms/${spaceId}/members/ada`),
-      () => setRole('member'),
-    ],
-    deleted: [() => mail.server('DELETE', url), async () => {}],
-  };
-  // Not for every part, because each check asks the databases.
-  const unnoticed = await ada.raw(path);
-  await block(true);
-  expect((await unnoticed.arrayBuffer()).byteLength).toBe(300_000 * 72);
-  await block(false);
-  for (const [name, [take, giveBack]] of Object.entries(ways)) {
-    const response = await ada.raw(path);
-    expect(response.status, name).toBe(200);
-    await take();
-    const now = performance.now.bind(performance);
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + 10_000);
-    const ending = await response.arrayBuffer().then(
-      (all) => all.byteLength,
-      () => 'broken',
-    );
-    clock.mockRestore();
-    // The mail server counts two characters for the end of a line.
-    expect(ending, name).toBe(name === 'nothing' ? 300_000 * 72 : 'broken');
-    await giveBack();
-  }
-}, 60_000);
-
-test('a number that no message can have is refused before the mail server sees it', async () => {
-  const { ada, url, server } = await onFake(() => false);
-  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
-  expect((await ada('GET', `${url}/messages/${id}`)).status).toBe(200);
-  const before = server.lines.length;
-  for (const uid of [0, 4_294_967_296, 9_999_999_999]) {
-    const wrong = encodePosition({ folder: 'INBOX', uidValidity: '1', uid });
-    expect(await ada('GET', `${url}/messages/${wrong}`), String(uid)).toMatchObject({
-      status: 404,
-      body: { code: 'message_not_found' },
-    });
-    expect(server.lines).toHaveLength(before);
-    const page = await ada('GET', `${url}/messages?folder=INBOX&cursor=${wrong}`);
-    expect([page.status, page.body.code], String(uid)).toEqual([400, 'validation_failed']);
-    server.lines.length = before;
-  }
-  const highest = encodePosition({ folder: 'INBOX', uidValidity: '1', uid: 4_294_967_295 });
-  await ada('GET', `${url}/messages/${highest}`);
-  expect(server.lines.some((line) => line.includes('FETCH 4294967295'))).toBe(true);
-});
-
-test('long lists of recipients stay small in the answer', async () => {
-  const { mail, ada, url, address } = await mailbox();
-  const { reader } = mail.connected;
-  const recipients = `${'a@b.c,'.repeat(12)}\r\n `.repeat(860);
-  await outside(address, async (client) => {
-    for (let index = 0; index < 60; index += 1) {
-      const text = `Message-ID: <${index}@x.y>\r\nSubject: ${index}\r\nTo: ${recipients}\r\n\r\nhi`;
-      await client.append('INBOX', Buffer.from(text));
-    }
-  });
-  const rooms = vi.spyOn(reader, 'whenRoomForHeaders');
-  const parsed = vi.spyOn(reader, 'headers');
-  const response = await ada.raw(`${url}/messages?folder=INBOX&limit=55`);
-  const text = await response.text();
-  // In parts, each of which waits for its turn.
-  expect(parsed.mock.calls.map(([headers]) => headers.length)).toEqual([50, 5]);
-  expect(rooms).toHaveBeenCalledTimes(2);
-  expect(text.length).toBeLessThan(55 * 5_000);
-  const { items, nextCursor } = JSON.parse(text);
-  expect(items.map(({ subject }: { subject: string }) => subject)).toEqual(
-    Array.from({ length: 55 }, (_, index) => String(59 - index)),
-  );
-  expect(items[0]).toMatchObject({ incomplete: ['to'] });
-  expect(items[0].to).toHaveLength(100);
-  const next = await ada('GET', `${url}/messages?folder=INBOX&limit=55&cursor=${nextCursor}`);
-  expect(next.body.items.map(({ subject }: { subject: string }) => subject)).toEqual([
-    '4',
-    '3',
-    '2',
-    '1',
-    '0',
-  ]);
-  const one = (await ada('GET', `${url}/messages/${items[0].id}`)).body;
-  expect([one.to.length, one.incomplete]).toEqual([100, ['to']]);
-}, 60_000);

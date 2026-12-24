@@ -360,9 +360,7 @@ export interface components {
       /** @description Stays the same when the message is moved; null without a usable `Message-ID` */
       reference: string | null;
       subject: string;
-      /** @description At most the first 100; see `incomplete` */
       from: components['schemas']['MailAddress'][];
-      /** @description At most the first 100; see `incomplete` */
       to: components['schemas']['MailAddress'][];
       /** @description What the sender claims */
       date: string | null;
@@ -373,8 +371,6 @@ export interface components {
       read: boolean;
       flagged: boolean;
       answered: boolean;
-      /** @description Fields that are longer than what is returned, or may be. At most 100 people are returned for each, and fewer if their names and addresses have more than 10000 characters; at most 255 characters of a name and 1000 of the subject; and only what is in the first 64 KB of the header */
-      incomplete: ('subject' | 'from' | 'replyTo' | 'to' | 'cc' | 'bcc')[];
     };
     MailAttachment: {
       id: string;
@@ -395,9 +391,7 @@ export interface components {
       /** @description Stays the same when the message is moved; null without a usable `Message-ID` */
       reference: string | null;
       subject: string;
-      /** @description At most the first 100; see `incomplete` */
       from: components['schemas']['MailAddress'][];
-      /** @description At most the first 100; see `incomplete` */
       to: components['schemas']['MailAddress'][];
       /** @description What the sender claims */
       date: string | null;
@@ -408,18 +402,13 @@ export interface components {
       read: boolean;
       flagged: boolean;
       answered: boolean;
-      /** @description Fields that are longer than what is returned, or may be. At most 100 people are returned for each, and fewer if their names and addresses have more than 10000 characters; at most 255 characters of a name and 1000 of the subject; and only what is in the first 64 KB of the header */
-      incomplete: ('subject' | 'from' | 'replyTo' | 'to' | 'cc' | 'bcc')[];
-      /** @description At most the first 100; see `incomplete` */
       cc: components['schemas']['MailAddress'][];
-      /** @description At most the first 100; see `incomplete` */
       bcc: components['schemas']['MailAddress'][];
-      /** @description At most the first 100; see `incomplete` */
       replyTo: components['schemas']['MailAddress'][];
       text: string | null;
       /** @description Cleaned, but still from a stranger: display it only in a sandboxed `iframe` */
       html: string | null;
-      /** @description Whether `html` had an `<img src>` from the internet. Other ways to load an image, such as CSS backgrounds, `srcset` and video posters, are always removed and not counted */
+      /** @description Whether `html` had images from the internet */
       hasRemoteImages: boolean;
       attachments: components['schemas']['MailAttachment'][];
     };
@@ -1276,7 +1265,7 @@ export interface operations {
         content: {
           'application/json': {
             items: components['schemas']['MailMessageSummary'][];
-            /** @description References that were not found while their mailbox, or a folder of it, cannot be read */
+            /** @description References whose mailbox cannot be read at the moment */
             unavailable: string[];
           };
         };

@@ -9,27 +9,6 @@ export interface Person {
   address: string;
 }
 
-/** The fields of a header that a stranger can make as long as they want, as the parser names them. */
-const FIELDS = {
-  subject: 'subject',
-  from: 'from',
-  replyTo: 'reply-to',
-  to: 'to',
-  cc: 'cc',
-  bcc: 'bcc',
-} as const;
-type Field = keyof typeof FIELDS;
-
-// A page has up to 200 messages, so without these limits a few crafted ones fill the memory.
-const MAX_PEOPLE = 100;
-/** For the names and addresses of a field together. */
-const MAX_PEOPLE_TEXT = 10_000;
-const MAX_SUBJECT = 1_000;
-const MAX_NAME = 255;
-const MAX_ADDRESS = 320;
-/** No longer one fits into a reference. */
-const MAX_MESSAGE_ID = 255;
-
 export interface Header {
   subject: string;
   from: Person[];
@@ -41,8 +20,6 @@ export interface Header {
   date: string | null;
   /** As it was sent, with its angle brackets. */
   messageId: string | null;
-  /** Fields that have more than is returned here, or that may have more. */
-  incomplete: Field[];
 }
 
 export interface Content {
@@ -51,21 +28,12 @@ export interface Content {
   hasRemoteImages: boolean;
 }
 
-/**
- * The header of each message, or null for one beyond the limits of the parser. One of `maxBytes`
- * was cut there.
- */
-export async function parseHeaders({
-  headers,
-  maxBytes,
-}: {
-  headers: Uint8Array[];
-  maxBytes: number;
-}): Promise<(Header | null)[]> {
+/** The header of each message, or null for one beyond the limits of the parser. */
+export async function parseHeaders(headers: Uint8Array[]): Promise<(Header | null)[]> {
   return Promise.all(
     headers.map(async (header) => {
       const email = await parse(header);
-      return email && toHeader(email, header.length >= maxBytes);
+      return email && toHeader(email);
     }),
   );
 }
@@ -97,57 +65,26 @@ async function parse(message: Uint8Array): Promise<Email | null> {
   }
 }
 
-function toHeader({ headers, date, messageId, ...email }: Email, isCut: boolean): Header {
-  const incomplete = new Set<Field>();
-  const text = (field: Field, value: string, maximum: number): string => {
-    const clean = value.replace(/\p{Cc}+/gu, ' ');
-    if (clean.length <= maximum) return clean;
-    incomplete.add(field);
-    return clean.slice(0, maximum).toWellFormed();
-  };
-  /** The members of a group are listed like everyone else. */
-  const people = (field: Field, addresses: Address[] = []): Person[] => {
-    const all = addresses.flatMap(
-      (entry): { name: string; address?: string }[] => entry.group ?? [entry],
-    );
-    const people: Person[] = [];
-    let length = 0;
-    for (const { name, address = '' } of all) {
-      const isLong = address.length > MAX_ADDRESS;
-      if (isLong) incomplete.add(field);
-      const person = {
-        name: text(field, name, MAX_NAME),
-        // Shortened, it would be the address of someone else.
-        address: isLong ? '' : address,
-      };
-      length += person.name.length + person.address.length;
-      if (people.length === MAX_PEOPLE || length > MAX_PEOPLE_TEXT) {
-        incomplete.add(field);
-        break;
-      }
-      people.push(person);
-    }
-    return people;
-  };
-  const fields = Object.keys(FIELDS) as Field[];
-  if (isCut) {
-    // The last one was cut, and those that are missing may come after it.
-    const complete = new Set(headers.map(({ key }) => key));
-    complete.delete(headers.at(-1)?.key ?? '');
-    for (const field of fields) if (!complete.has(FIELDS[field])) incomplete.add(field);
-  }
+function toHeader(email: Email): Header {
+  const { subject = '', from, replyTo, to, cc, bcc, date, messageId } = email;
   return {
-    subject: text('subject', email.subject ?? '', MAX_SUBJECT),
-    from: people('from', email.from && [email.from]),
-    replyTo: people('replyTo', email.replyTo),
-    to: people('to', email.to),
-    cc: people('cc', email.cc),
-    bcc: people('bcc', email.bcc),
+    subject,
+    from: people(from && [from]),
+    replyTo: people(replyTo),
+    to: people(to),
+    cc: people(cc),
+    bcc: people(bcc),
     // The parser returns what it cannot understand as it is.
     date: date && /^\d{4}-\d\d-\d\dT/.test(date) ? date : null,
-    messageId: messageId && messageId.length <= MAX_MESSAGE_ID ? messageId : null,
-    incomplete: fields.filter((field) => incomplete.has(field)),
+    messageId: messageId ?? null,
   };
+}
+
+/** The members of a group are listed like everyone else. */
+function people(addresses: Address[] = []): Person[] {
+  return addresses
+    .flatMap((entry): { name: string; address?: string }[] => entry.group ?? [entry])
+    .map(({ name, address = '' }) => ({ name, address }));
 }
 
 // Every value consists of plain words, numbers and colors. No function except those for colors is

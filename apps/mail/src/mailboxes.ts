@@ -163,16 +163,6 @@ export async function openMailbox(mail: Mail, actor: User, id: string): Promise<
   return mailbox;
 }
 
-/**
- * The same for a request that takes long. Only the start of a request finds out whether the person
- * is blocked.
- */
-export async function reopenMailbox(mail: Mail, actor: User, id: string): Promise<Mailbox> {
-  const { disabled } = await getUser(mail.core, actor.userId);
-  if (disabled) throw new CoreError('user_disabled');
-  return openMailbox(mail, actor, id);
-}
-
 /** Those of the mailboxes that this person can open. */
 export async function openMailboxes(mail: Mail, actor: User, ids: string[]): Promise<Mailbox[]> {
   const valid = ids.filter((id) => isUuid(id));

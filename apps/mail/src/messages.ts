@@ -10,20 +10,15 @@ import {
   encodeReference,
   type Position,
 } from './ids.js';
-import { isNoAccess, isRefusal, isRefusedCommand, isTooLarge } from './imap.js';
+import { isRefusedCommand, isTooLarge } from './imap.js';
 import type { Mail, Mailbox } from './mailboxes.js';
 import type { Header, Person } from './parse.js';
-import { HEADER_BYTES } from './reader.js';
 import { type Attachment, assemble, describe, type Structure } from './structure.js';
 
-/** Headers that are loaded together. */
-const PAGE = 50;
+/** What is read of a header. Ordinary ones have a few kilobytes. */
+const HEADER_BYTES = 64 * 1024;
 /** How much of an attachment is in memory at once. */
 const CHUNK_BYTES = 256 * 1024;
-/** How often a running download checks whether the person can still open the mailbox. */
-const CHECK_MS = 10_000;
-/** The parser reads no more parts either. */
-const MAX_ATTACHMENTS = 1_000;
 /** Copies of one message that are compared, at most. */
 const MAX_COPIES = 200;
 
@@ -58,8 +53,6 @@ export interface Summary {
   read: boolean;
   flagged: boolean;
   answered: boolean;
-  /** Fields that have more than is returned here, or that may have more. */
-  incomplete: Header['incomplete'];
 }
 
 export interface Message extends Summary {
@@ -106,10 +99,9 @@ export async function listMessages(
   mailbox: Mailbox,
   { folder, limit, cursor, ...filter }: MessageFilter,
 ): Promise<{ items: Summary[]; nextCursor: string | null }> {
-  return mail.imap.use(mailbox, async (client) => {
+  const { uidValidity, found, last } = await mail.imap.use(mailbox, async (client) => {
     const opened = await openFolder(client, folder);
     const { exists, uidValidity } = opened;
-    const place = { folder, uidValidity };
     const position = cursor === undefined ? undefined : decodePosition(cursor);
     if (cursor !== undefined && position?.uidValidity !== uidValidity) {
       const message = 'The folder has changed, so load it from the beginning';
@@ -118,17 +110,20 @@ export async function listMessages(
     const isFiltered = Object.values(filter).some((value) => value !== undefined);
     if (!isFiltered && !position) {
       // Without a search, however many messages there are.
-      const latest = Array.from({ length: Math.min(limit, exists) }, (_, index) => exists - index);
-      const items = await loadSummaries(mail, client, mailbox, place, latest, false);
-      // A cursor is the ID of the last message.
-      return { items, nextCursor: (exists > limit && items.at(-1)?.id) || null };
+      const first = Math.max(exists - limit + 1, 1);
+      const found = exists ? await fetchHeaders(client, `${first}:*`, false) : [];
+      found.sort((a, b) => b.uid - a.uid);
+      return { uidValidity, found, last: exists > limit ? found.at(-1)?.uid : undefined };
     }
     const uids = position?.uid === 1 ? [] : await search(client, toSearch(filter, position?.uid));
     const page = uids.sort((a, b) => b - a).slice(0, limit);
-    const items = await loadSummaries(mail, client, mailbox, place, page, true);
-    const last = uids.length > limit ? page.at(-1) : undefined;
-    return { items, nextCursor: last ? encodePosition({ ...place, uid: last }) : null };
+    const found = page.length ? await fetchHeaders(client, page.join(','), true) : [];
+    found.sort((a, b) => b.uid - a.uid);
+    return { uidValidity, found, last: uids.length > limit ? page.at(-1) : undefined };
   });
+  const items = await summarize(mail, mailbox, folder, uidValidity, found);
+  const nextCursor = last ? encodePosition({ folder, uidValidity, uid: last }) : null;
+  return { items, nextCursor };
 }
 
 function toSearch(
@@ -149,7 +144,7 @@ function toSearch(
 async function search(client: ImapFlow, query: SearchObject): Promise<number[]> {
   const uids = await client.search(query, { uid: true, strict: true });
   // Otherwise a server that cannot search would look like an empty folder.
-  if (!uids) throw Object.assign(new Error(), { code: 'SearchRefused', responseStatus: 'NO' });
+  if (!uids) throw Object.assign(new Error(), { code: 'SearchRefused' });
   return uids;
 }
 
@@ -171,57 +166,43 @@ const HEADER = { key: 'HEADER', start: 0, maxLength: HEADER_BYTES };
  */
 async function fetchHeaders(client: ImapFlow, range: string, uid: boolean) {
   const query = { uid: true, flags: true, size: true, internalDate: true, bodyParts: [HEADER] };
-  const found = await client.fetchAll(range, query, { uid });
-  return found.flatMap(({ headers, ...message }) => (headers ? [{ ...message, headers }] : []));
+  return (await client.fetchAll(range, query, { uid })).filter(({ headers }) => headers);
 }
 
-/** Loads the messages with these numbers, which can be UIDs. Those that are gone are left out. */
-async function loadSummaries(
+async function summarize(
   { reader }: Mail,
-  client: ImapFlow,
   mailbox: Mailbox,
-  place: Omit<Position, 'uid'>,
-  numbers: number[],
-  uid: boolean,
+  folder: string,
+  uidValidity: string,
+  found: FetchMessageObject[],
 ): Promise<Summary[]> {
-  const items: Summary[] = [];
-  // In parts, so that a long page takes turns with those of other people.
-  for (let start = 0; start < numbers.length; start += PAGE) {
-    const range = numbers.slice(start, start + PAGE).join(',');
-    const part = await reader.whenRoomForHeaders(async () => {
-      const found = await fetchHeaders(client, range, uid);
-      found.sort((a, b) => b.uid - a.uid);
-      const headers = await reader.headers(found.map(({ headers }) => headers));
-      return found.map((message, index) =>
-        toSummary(mailbox, { ...place, uid: message.uid }, message, headers[index] as Header),
-      );
-    });
-    items.push(...part);
-  }
-  return items;
+  if (!found.length) return [];
+  const headers = await reader.headers(found.map(({ headers }) => headers ?? Buffer.alloc(0)));
+  return found.map((message, index) =>
+    toSummary(mailbox, { folder, uidValidity, uid: message.uid }, message, headers[index]),
+  );
 }
 
 function toSummary(
   mailbox: Mailbox,
   position: Position,
   { flags, size, internalDate }: FetchMessageObject,
-  { subject, from, to, date, messageId, incomplete }: Header,
+  header: Header | null | undefined,
 ): Summary {
   return {
     id: encodePosition(position),
     mailboxId: mailbox.id,
     folder: position.folder,
-    reference: encodeReference(mailbox.id, messageId),
-    subject,
-    from,
-    to,
-    date,
+    reference: encodeReference(mailbox.id, header?.messageId ?? null),
+    subject: header?.subject ?? '',
+    from: header?.from ?? [],
+    to: header?.to ?? [],
+    date: header?.date ?? null,
     receivedAt: toIso(internalDate),
     size: size ?? 0,
     read: flags?.has('\\Seen') ?? false,
     flagged: flags?.has('\\Flagged') ?? false,
     answered: flags?.has('\\Answered') ?? false,
-    incomplete,
   };
 }
 
@@ -253,12 +234,12 @@ export async function getMessage(
     const texts = await imap.use(mailbox, (client) => loadTexts(client, position, structure, size));
     return reader.content(assemble(structure, texts), remoteImages);
   });
-  const [header] = (await reader.headers([found.headers])) as [Header];
+  const [header] = await reader.headers([found.headers ?? Buffer.alloc(0)]);
   return {
     ...toSummary(mailbox, position, found, header),
-    cc: header.cc,
-    bcc: header.bcc,
-    replyTo: header.replyTo,
+    cc: header?.cc ?? [],
+    bcc: header?.bcc ?? [],
+    replyTo: header?.replyTo ?? [],
     ...content,
     attachments: structure.attachments,
   };
@@ -275,7 +256,7 @@ async function openAt(client: ImapFlow, { folder, uidValidity }: Position): Prom
 async function locate(
   client: ImapFlow,
   position: Position,
-): Promise<{ found: FetchMessageObject & { headers: Buffer }; structure: Structure }> {
+): Promise<{ found: FetchMessageObject; structure: Structure }> {
   await openAt(client, position);
   const [header] = await fetchHeaders(client, String(position.uid), true);
   if (!header) throw new HttpError('message_not_found');
@@ -286,9 +267,7 @@ async function locate(
   if (!found) throw new HttpError('message_not_found');
   // The package leaves out a structure that is nested too deeply.
   if (!found.bodyStructure) throw new HttpError('message_too_large');
-  const structure = describe(found.bodyStructure);
-  if (structure.attachments.length > MAX_ATTACHMENTS) throw new HttpError('message_too_large');
-  return { found: header, structure };
+  return { found: header, structure: describe(found.bodyStructure) };
 }
 
 async function fetchOne(
@@ -317,21 +296,15 @@ async function loadTexts(
   return contents;
 }
 
-/**
- * The content of an attachment. The first part of it is loaded before this returns. `reopen` checks
- * from time to time whether the person can still open the mailbox, and throws when they cannot.
- */
+/** The content of an attachment. The first part of it is loaded before this returns. */
 export async function getAttachment(
   { imap }: Mail,
-  opened: Mailbox,
+  mailbox: Mailbox,
   id: string,
   partId: string,
-  reopen: () => Promise<Mailbox>,
 ): Promise<{ attachment: Attachment; content: Readable }> {
   const position = decodePosition(id);
   if (!position) throw new HttpError('message_not_found');
-  let mailbox = opened;
-  let checkedAt = performance.now();
   const { structure } = await imap.use(mailbox, (client) => locate(client, position));
   const attachment = structure.attachments.find((candidate) => candidate.id === partId);
   if (!attachment) throw new HttpError('attachment_not_found');
@@ -352,10 +325,6 @@ export async function getAttachment(
   // The connection is free between the parts, so a slow download holds nothing up.
   async function* chunks() {
     for (let chunk = first, start = 0; chunk.length; chunk = await load(start)) {
-      if (performance.now() - checkedAt >= CHECK_MS) {
-        mailbox = await reopen();
-        checkedAt = performance.now();
-      }
       yield chunk;
       start += chunk.length;
       if (chunk.length < CHUNK_BYTES) return;
@@ -374,7 +343,7 @@ function decode(chunks: AsyncIterable<Buffer>, encoding = ''): Readable {
 
 /**
  * Finds messages by reference in every folder of their mailboxes. `unavailable` has the references
- * whose mailbox or folder cannot be read at the moment; any other that is missing was deleted.
+ * whose mailbox cannot be read at the moment; any other that is missing was deleted.
  */
 export async function findMessages(
   mail: Mail,
@@ -392,7 +361,7 @@ export async function findMessages(
     (await open([...wanted.keys()])).map(async (mailbox) => {
       const messageIds = [...(wanted.get(mailbox.id) ?? [])];
       try {
-        return await findIn(mail, mailbox, messageIds);
+        return { items: await findIn(mail, mailbox, messageIds), unavailable: [] };
       } catch (error) {
         const isDown =
           error instanceof HttpError &&
@@ -409,23 +378,16 @@ export async function findMessages(
   };
 }
 
-async function findIn(
-  mail: Mail,
-  mailbox: Mailbox,
-  messageIds: string[],
-): Promise<{ items: Summary[]; unavailable: string[] }> {
+async function findIn(mail: Mail, mailbox: Mailbox, messageIds: string[]): Promise<Summary[]> {
   const best = new Map<string, Summary>();
-  const isMissed = await mail.imap.use(mailbox, async (client) => {
-    let isMissed = false;
+  await mail.imap.use(mailbox, async (client) => {
     for (const { path } of (await client.list()).filter(canOpen)) {
-      const found = await findInFolder(mail, client, mailbox, path, messageIds).catch((error) => {
-        // Folders can be deleted meanwhile, and shared ones can be listed but closed.
-        if (isNoAccess(error)) return [];
-        if (!isRefusal(error)) throw error;
-        isMissed = true;
-        return [];
-      });
-      for (const message of found) {
+      const { exists, uidValidity } = await openFolder(client, path);
+      if (!exists) continue;
+      const uids = await searchIds(client, messageIds);
+      if (!uids.length) continue;
+      const found = await fetchHeaders(client, uids.join(','), true);
+      for (const message of await summarize(mail, mailbox, path, uidValidity, found)) {
         const known = message.reference && best.get(message.reference);
         // Anyone can send a message with the ID of another one. The original arrived first.
         if (message.reference && (!known || arrival(message) < arrival(known))) {
@@ -433,33 +395,9 @@ async function findIn(
         }
       }
     }
-    return isMissed;
   });
-  const items: Summary[] = [];
-  const unavailable: string[] = [];
-  for (const messageId of messageIds) {
-    const reference = encodeReference(mailbox.id, messageId) ?? '';
-    const message = best.get(reference);
-    if (message) items.push(message);
-    else if (isMissed) unavailable.push(reference);
-  }
-  return { items, unavailable };
-}
-
-async function findInFolder(
-  mail: Mail,
-  client: ImapFlow,
-  mailbox: Mailbox,
-  folder: string,
-  messageIds: string[],
-): Promise<Summary[]> {
-  const { exists, uidValidity } = await client.mailboxOpen(folder, { readOnly: true });
-  if (!exists) return [];
-  const uids = await searchIds(client, messageIds);
-  const place = { folder, uidValidity: String(uidValidity) };
-  uids.sort((a, b) => b - a);
-  // The first to arrive comes first, because the time alone can be the same.
-  return (await loadSummaries(mail, client, mailbox, place, uids, true)).reverse();
+  const references = messageIds.map((messageId) => encodeReference(mailbox.id, messageId));
+  return references.flatMap((reference) => best.get(reference ?? '') ?? []);
 }
 
 const arrival = ({ receivedAt }: Summary) => receivedAt ?? '9999';
