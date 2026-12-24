@@ -18,6 +18,12 @@ import { roomRoutes } from './routes/rooms.js';
 import { spaceRoutes } from './routes/spaces.js';
 import { userRoutes } from './routes/users.js';
 
+/**
+ * A connection on which nothing moves for this long is closed, in either direction. Longer than any
+ * time limit of a service, so that an error can still be answered.
+ */
+const CONNECTION_TIMEOUT_MS = 120_000;
+
 export interface AppOptions {
   name: string;
   version: string;
@@ -43,6 +49,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
       ...(logStream && { stream: logStream }),
     },
     logController: new LogController({ requestIdLogLabel: 'requestId' }),
+    connectionTimeout: CONNECTION_TIMEOUT_MS,
     genReqId: () => randomUUID(),
     // Open connections finish their requests during shutdown, instead of getting Fastify's own error format.
     return503OnClosing: false,

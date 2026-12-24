@@ -7,18 +7,28 @@ type KitErrorCode =
   | 'ambiguous_credentials'
   | 'author_not_allowed'
   | 'bad_request'
+  | 'checksum_mismatch'
+  | 'content_missing'
   | 'credentials_required'
   | 'empty_message'
+  | 'file_already_uploaded'
+  | 'file_not_found'
+  | 'file_too_large'
   | 'internal_error'
+  | 'invalid_link'
+  | 'invalid_range'
   | 'invalid_server_key'
   | 'invalid_token'
   | 'mention_without_access'
   | 'message_deleted'
   | 'message_not_found'
+  | 'not_file_uploader'
   | 'not_message_author'
   | 'payload_too_large'
   | 'route_not_found'
   | 'service_unavailable'
+  | 'size_mismatch'
+  | 'space_full'
   | 'token_expired'
   | 'unsupported_media_type'
   | 'validation_failed';
@@ -30,16 +40,23 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   ambiguous_credentials: { status: 400, title: 'Send either a user token or a server key' },
   author_not_allowed: { status: 403, title: 'Only the server key can set an author' },
   bad_request: { status: 400, title: 'The request is malformed' },
+  checksum_mismatch: { status: 422, title: 'The content does not match the announced checksum' },
   contains_private_rooms: {
     status: 409,
     title: 'The branch contains private rooms you cannot access',
   },
+  content_missing: { status: 404, title: 'The storage has lost the content of this file' },
   credentials_required: { status: 401, title: 'The credentials this route needs are missing' },
   empty_message: { status: 422, title: 'A message needs text or metadata' },
   external_id_conflict: { status: 409, title: 'The external ID is already in use' },
   external_id_not_allowed: { status: 403, title: 'Only the server key can set an external ID' },
+  file_already_uploaded: { status: 409, title: 'The file already has its content' },
+  file_not_found: { status: 404, title: 'The file does not exist or is not accessible' },
+  file_too_large: { status: 422, title: 'The file is larger than this installation allows' },
   insufficient_role: { status: 403, title: 'Your role in this room does not allow this' },
   internal_error: { status: 500, title: 'Unexpected server error' },
+  invalid_link: { status: 403, title: 'The link is not valid or has expired' },
+  invalid_range: { status: 416, title: 'The requested range is outside the file' },
   invalid_server_key: { status: 401, title: 'The server key is not valid' },
   invalid_token: { status: 401, title: 'The user token is not valid' },
   membership_not_found: { status: 404, title: 'This person is not a direct member of the room' },
@@ -47,13 +64,19 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   message_deleted: { status: 409, title: 'The message has been deleted' },
   message_not_found: { status: 404, title: 'The message does not exist or is not accessible' },
   metadata_too_large: { status: 422, title: 'Metadata exceeds 16 KB' },
+  not_file_uploader: {
+    status: 403,
+    title: 'Only the uploader or an admin can do this to the file',
+  },
   not_message_author: { status: 403, title: 'Only the author can do this to the message' },
   payload_too_large: { status: 413, title: 'The request body is too large' },
   room_not_found: { status: 404, title: 'The room does not exist or is not accessible' },
   route_not_found: { status: 404, title: 'There is no such route' },
   service_not_found: { status: 404, title: 'The service is not in the directory' },
   service_unavailable: { status: 503, title: 'A dependency is unavailable, try again later' },
+  size_mismatch: { status: 422, title: 'The content is not as long as announced' },
   space_cannot_be_private: { status: 422, title: 'A space cannot be private' },
+  space_full: { status: 422, title: 'The file does not fit into the storage limit of the space' },
   token_expired: { status: 401, title: 'The user token has expired' },
   token_room_not_found: { status: 403, title: 'The room in the token does not exist' },
   unsupported_media_type: { status: 415, title: 'Send the request body as application/json' },
@@ -80,15 +103,26 @@ type FieldErrors = z.infer<typeof problemSchema>['errors'];
 /** An expected failure raised by a service. `core` raises its own `CoreError`. */
 export class HttpError extends Error {
   readonly code: ErrorCode;
+  /** The fields at fault, for the client. */
+  readonly errors: FieldErrors;
 
-  constructor(code: ErrorCode, options?: ErrorOptions) {
+  constructor(code: ErrorCode, options?: ErrorOptions & { errors?: FieldErrors }) {
     super(code, options);
     this.name = 'HttpError';
     this.code = code;
+    this.errors = options?.errors;
   }
 }
 
 export function handleError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
+  // `complete` is false when the connection closed before the whole body arrived. The error then
+  // looks like a lost connection to a dependency, but there is nobody to answer.
+  if (request.raw.destroyed && request.raw.complete === false) {
+    request.log.info('upload_interrupted');
+    reply.hijack();
+    reply.raw.destroy();
+    return;
+  }
   const code = codeOf(error);
   if (ERRORS[code].status >= 500) request.log.error({ err: error }, code);
   // Tells the adopter why a token was refused. The client only gets the code.
@@ -137,6 +171,7 @@ function codeOf(error: unknown): ErrorCode {
 }
 
 function fieldErrors(error: unknown): FieldErrors {
+  if (error instanceof HttpError) return error.errors;
   if (!(error instanceof Error) || !hasZodFastifySchemaValidationErrors(error)) return undefined;
   return error.validation.map((issue) => ({
     field: issue.instancePath.split('/').filter(Boolean).join('.'),

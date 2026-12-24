@@ -13,8 +13,9 @@ import {
 } from '@roomtree/core';
 import closeWithGrace from 'close-with-grace';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { z } from 'zod';
 import { createApp } from './app.js';
-import { loadConfig, StartupError } from './config.js';
+import { type Config, loadConfig, StartupError } from './config.js';
 import { describeError } from './logging.js';
 
 /** Below the 10 seconds Docker waits before it kills a container. */
@@ -41,18 +42,35 @@ interface WithoutDatabase extends CommonOptions {
   routes?: ((core: Database) => FastifyPluginAsyncZod) | undefined;
 }
 
-interface WithDatabase extends CommonOptions {
+interface WithDatabase<Own, Connected> extends CommonOptions {
   /** Makes `DATABASE_URL` required. */
   database: OwnDatabase;
-  routes: (core: Database, own: Database) => FastifyPluginAsyncZod;
+  /** An object schema of the variables that only this service has. They end up in `config.own`. */
+  variables?: z.ZodType<Own> | undefined;
+  /**
+   * Prepares what the service needs besides its databases, and checks it before the service
+   * listens. Throw a `StartupError` to stop with a message for the operator.
+   */
+  connect?: ((config: Config<Own>) => Promise<Connected>) | undefined;
+  /** `connected` is the result of `connect`. */
+  routes: (core: Database, own: Database, connected: Connected) => FastifyPluginAsyncZod;
   /**
    * Handles the events of `core`, at least once and in order, so it must be idempotent. Replicas
    * share the work.
    */
   onEvent: (event: CoreEvent, own: Database) => Promise<void>;
+  /** Runs now and after every interval in each replica, until the service stops. */
+  task?: BackgroundTask<Connected> | undefined;
 }
 
-export type ServiceOptions = WithoutDatabase | WithDatabase;
+export interface BackgroundTask<Connected> {
+  intervalMs: number;
+  /** A failure is logged, and the task runs again after the interval. */
+  run: (own: Database, connected: Connected, signal: AbortSignal) => Promise<unknown>;
+}
+
+export type ServiceOptions<Own = undefined, Connected = undefined> =
+  WithoutDatabase | WithDatabase<Own, Connected>;
 
 export interface RunningService {
   port: number;
@@ -64,12 +82,15 @@ export interface RunningService {
 }
 
 /** Checks the configuration and schema, starts listening and joins the directory. */
-export async function startService(
-  options: ServiceOptions,
+export async function startService<Own = undefined, Connected = undefined>(
+  options: ServiceOptions<Own, Connected>,
   env: NodeJS.ProcessEnv,
 ): Promise<RunningService> {
   const { name, version, database } = options;
-  const config = loadConfig(env, { ownDatabase: Boolean(database) });
+  const config = loadConfig<Own>(env, {
+    ownDatabase: Boolean(database),
+    variables: options.database && options.variables,
+  });
   const db = createDatabase(config.coreDatabaseUrl);
   const ownDb = config.databaseUrl ? createDatabase(config.databaseUrl) : undefined;
   let app: Awaited<ReturnType<typeof createApp>> | undefined;
@@ -84,13 +105,17 @@ export async function startService(
         `The ${name} schema is outdated. Run ${database?.migrateCommand} first.`,
       );
     }
+    // Without `connect`, the type of `connected` is `undefined`.
+    const connected = (options.database && (await options.connect?.(config))) as Connected;
     const started = await createApp({
       name,
       version,
       config,
       db,
       ownDb,
-      routes: options.database ? ownDb && options.routes(db, ownDb) : options.routes?.(db),
+      routes: options.database
+        ? ownDb && options.routes(db, ownDb, connected)
+        : options.routes?.(db),
     });
     app = started;
     if (schema === 'newer') started.log.warn('The core schema is newer than this service');
@@ -107,7 +132,7 @@ export async function startService(
       ),
     ];
     if (ownDb && options.database) {
-      const { onEvent } = options;
+      const { onEvent, task } = options;
       stop.push(
         repeat(
           EVENT_INTERVAL_MS,
@@ -115,6 +140,15 @@ export async function startService(
           (err) => started.log.error({ err }, 'Handling an event of core failed'),
         ),
       );
+      if (task) {
+        stop.push(
+          repeat(
+            task.intervalMs,
+            (signal) => task.run(ownDb, connected, signal),
+            (err) => started.log.error({ err }, 'The background task failed'),
+          ),
+        );
+      }
     }
     let closing: Promise<void> | undefined;
     return {
@@ -156,7 +190,9 @@ async function shutDown(steps: (() => Promise<unknown>)[]): Promise<void> {
 }
 
 /** Runs a service as the main program of a container. */
-export async function runService(options: ServiceOptions): Promise<void> {
+export async function runService<Own = undefined, Connected = undefined>(
+  options: ServiceOptions<Own, Connected>,
+): Promise<void> {
   let service: RunningService;
   try {
     service = await startService(options, process.env);

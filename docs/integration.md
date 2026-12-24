@@ -14,7 +14,7 @@ service itself. Use the same database, issuer, keys and server key hashes on all
 | Variable                 | Required              | Meaning                                                                                      |
 | ------------------------ | --------------------- | -------------------------------------------------------------------------------------------- |
 | `CORE_DATABASE_URL`      | yes                   | `postgres://` URL of the `core` database, which all services share                           |
-| `DATABASE_URL`           | with its own database | `postgres://` URL of the service's own database; `chat` needs one, `dashboard` does not      |
+| `DATABASE_URL`           | with its own database | `postgres://` URL of the service's own database; all but `dashboard` need one                |
 | `PUBLIC_URL`             | yes                   | `http(s)` address of this service, published in the service directory                        |
 | `JWT_ISSUER`             | yes                   | the expected `iss` of user tokens                                                            |
 | `JWT_JWKS_URL`           | one of both           | address of your public keys, see [Publish your public key](#publish-your-public-key)         |
@@ -24,6 +24,8 @@ service itself. Use the same database, issuer, keys and server key hashes on all
 | `JWKS_MAX_STALE_SECONDS` | no                    | how long fetched keys are used while your JWKS cannot be reached; 3600, at least 60          |
 | `PORT`                   | no                    | 3000 by default                                                                              |
 | `LOG_LEVEL`              | no                    | `fatal`, `error`, `warn`, `info` (default), `debug`, `trace` or `silent`                     |
+
+`drive` has [variables of its own](../apps/drive/README.md#variables), for the storage and its limits.
 
 A service reads them only when it starts. With an invalid value it does not start, and it lists the
 problems.
@@ -169,8 +171,9 @@ curl https://chat.example.com/v1/me -H "Authorization: Bearer $TOKEN"
 
 Set `CORS_ORIGINS` to your frontend's origin, so that the browser allows these requests. Then use
 the [SDK](../packages/sdk/README.md) or any HTTP client. The OpenAPI documents of
-[`dashboard`](api/dashboard.yaml) and [`chat`](api/chat.yaml) describe every `/v1` route. The SDK
-covers the common routes and those of `dashboard`, but not yet the messages of `chat`. It is not on npm yet: its
+[`dashboard`](api/dashboard.yaml), [`chat`](api/chat.yaml) and [`drive`](api/drive.yaml) describe every
+`/v1` route. The SDK covers the common routes and those of `dashboard` and `drive`, but not yet the
+messages of `chat`. It is not on npm yet: its
 [README](../packages/sdk/README.md#install) says how to build it from this repository.
 
 ### Find room IDs
@@ -274,8 +277,9 @@ again.
   image and needs `CORE_DATABASE_URL`: see [how to run it](../apps/dashboard/README.md#container).
   A service with its own database has a second command, such as `roomtree-chat-migrate`, which needs
   `DATABASE_URL`. A service refuses to start when migrations are missing.
-- Put a reverse proxy in front of the services for TLS and rate limits.
+- Put a reverse proxy in front of the services for TLS and rate limits. `drive` needs
+  [a host name of its own and a few settings](drive.md#run-it).
 - Check `/health/live` to restart a service and `/health/ready` to send it traffic.
 - You can run several replicas of a service. They keep no state in memory that matters.
 - Back up the `core` database, which holds the users, rooms and roles, and the database of each
-  service.
+  service. For `drive`, back up [the storage too, after the database](../apps/drive/README.md#backups).

@@ -17,6 +17,11 @@ const problem = {
   content: { 'application/problem+json': { schema: problemSchema } },
 };
 
+const rawBody = {
+  consumes: ['application/octet-stream'],
+  body: { type: 'string', format: 'binary' },
+};
+
 const SCHEMA_PREFIX = '#/components/schemas/';
 
 /** Calls `visit` on every object inside `node`, the node itself included. */
@@ -104,7 +109,13 @@ export async function addOpenApi(
       const { schema, route } = document;
       const response = { ...(schema?.response as object), default: problem };
       const security = SECURITY[route.config?.access ?? 'public'];
-      return jsonSchemaTransform({ ...document, schema: { ...schema, response, security } });
+      const result = jsonSchemaTransform({
+        ...document,
+        schema: { ...schema, response, security },
+      });
+      return route.config?.rawBody
+        ? { ...result, schema: { ...result.schema, ...rawBody } }
+        : result;
     },
     transformObject: (document) =>
       tidy(jsonSchemaTransformObject(document) as OpenAPIV3_1.Document),

@@ -5,15 +5,21 @@ import { exportJWK, exportSPKI, generateKeyPair, type JWK, SignJWT } from 'jose'
 
 export const ISSUER = 'https://adopter.example.com';
 
+export interface Issuer {
+  jwk: JWK;
+  publicKeyPem: string;
+  /** Signs a valid token. An override set to undefined removes the claim. */
+  sign(claims?: Record<string, unknown>): Promise<string>;
+}
+
 /** Plays the adopter's backend: owns a key pair and signs tokens with it. */
-export async function createIssuer(alg = 'ES256') {
+export async function createIssuer(alg = 'ES256'): Promise<Issuer> {
   const { publicKey, privateKey } = await generateKeyPair(alg, { extractable: true });
   const kid = randomUUID();
   const jwk: JWK = { ...(await exportJWK(publicKey)), kid, alg, use: 'sig' };
   return {
     jwk,
     publicKeyPem: await exportSPKI(publicKey),
-    /** Signs a valid token. An override set to undefined removes the claim. */
     sign(claims: Record<string, unknown> = {}): Promise<string> {
       const now = Math.floor(Date.now() / 1000);
       return new SignJWT({
@@ -31,8 +37,6 @@ export async function createIssuer(alg = 'ES256') {
     },
   };
 }
-
-export type Issuer = Awaited<ReturnType<typeof createIssuer>>;
 
 /** Serves a JWKS that a test can change or break. */
 export async function serveKeys(...keys: JWK[]) {

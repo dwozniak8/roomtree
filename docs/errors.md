@@ -14,8 +14,8 @@ The only exception is a request that is not valid HTTP.
 ```
 
 Use `code` in your program: it is stable between minor versions, also before 1.0, while `title` can
-change. The logs of the service contain the same `requestId`. The error `validation_failed` also has
-`errors`, a list of `field` and `message`.
+change. The logs of the service contain the same `requestId`. The errors `validation_failed` and
+`file_too_large` also have `errors`, a list of `field` and `message`.
 
 The [SDK](../packages/sdk/README.md) has one code of its own, `unexpected_response`, for a redirect
 or a response that did not come from Roomtree.
@@ -38,11 +38,23 @@ Status 400. The request is malformed: the body is not valid JSON, or a text cont
 
 **What to do:** Correct the request. Leave out `Content-Type` when there is no body.
 
+## checksum_mismatch
+
+Status 422. The content that arrived does not have the `sha256` announced for the file, so it was changed on the way or is not the announced file. Nothing was stored.
+
+**What to do:** Send the content again. If the error stays, compute the checksum again: it is the SHA-256 of the exact bytes, as 64 hexadecimal characters.
+
 ## contains_private_rooms
 
 Status 409. The room you are deleting has private rooms below it that you cannot access.
 
 **What to do:** Ask an admin of those rooms to delete them first, or delete the room from your backend with the server key.
+
+## content_missing
+
+Status 404. The file is in the database of `drive`, but its content is not in the storage. This can happen after restoring a backup of the database that is newer than the one of the storage.
+
+**What to do:** Restore the storage, or delete the file and upload it again. The logs of `drive` contain the ID of the file.
 
 ## credentials_required
 
@@ -68,6 +80,24 @@ Status 403. A user tried to set `externalId`.
 
 **What to do:** Create the room from your backend with the server key, or leave the field out.
 
+## file_already_uploaded
+
+Status 409. The file already has its content, which never changes. After a lost connection, this means that the earlier upload succeeded.
+
+**What to do:** Treat it as success when you repeat an upload, and load the file with `GET /v1/files/{id}`. For other content, create a new file.
+
+## file_not_found
+
+Status 404. There is no file with this ID, or you have no access to its room. Both look the same. A file that is still waiting for its content is visible only to its uploader. If this happens at the end of an upload, the file or its room was deleted in the meantime, or you lost access.
+
+**What to do:** Check the ID, and that the user has access to the room of the file.
+
+## file_too_large
+
+Status 422. The announced `size` is above the limit of this installation, `MAX_FILE_BYTES`. The entry for `size` in `errors` states the limit.
+
+**What to do:** Send a smaller file, or raise `MAX_FILE_BYTES`.
+
 ## insufficient_role
 
 Status 403. The user can see the room, but their role does not allow this action.
@@ -79,6 +109,18 @@ Status 403. The user can see the room, but their role does not allow this action
 Status 500. Something failed that we did not expect.
 
 **What to do:** Find the `requestId` in the logs of the service. If it looks like a bug, open an issue without any private data.
+
+## invalid_link
+
+Status 403. The link to the content of a file has expired or was changed. Links are valid for one hour. All of them become invalid when `S3_SECRET_ACCESS_KEY` changes.
+
+**What to do:** Load the file again, for example with `GET /v1/files?ids=…`, and use its new `links`.
+
+## invalid_range
+
+Status 416. The `Range` header asks for bytes beyond the end of the file. The `Content-Range` header of the response states the size of the file.
+
+**What to do:** Ask for a range inside the file, or leave the header out.
 
 ## invalid_server_key
 
@@ -122,6 +164,12 @@ Status 422. `metadata` is larger than 16 KB, or nested too deeply.
 
 **What to do:** Keep large data in your own system and store only its ID here.
 
+## not_file_uploader
+
+Status 403. You can see the file, but only its uploader or an admin of the room can change or delete it.
+
+**What to do:** Show these actions only to the uploader and to admins of the room.
+
 ## not_message_author
 
 Status 403. Only the author can edit a message. Only the author or an admin of the room can delete it.
@@ -154,15 +202,27 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, or cannot fetch your public keys.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow.
 
-**What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL` and the logs.
+**What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
+
+## size_mismatch
+
+Status 422. The content is longer or shorter than the `size` announced for the file, or `Content-Length` differs from it. Nothing was stored.
+
+**What to do:** Send exactly the announced file. If its size has changed, create a new file with the right `size`.
 
 ## space_cannot_be_private
 
 Status 422. The request makes a space private.
 
 **What to do:** Create a private room in the space instead.
+
+## space_full
+
+Status 422. With this file, the space would exceed its storage limit, `MAX_SPACE_BYTES`. Files that are still being uploaded count too.
+
+**What to do:** Delete files that are no longer needed, or raise the limit. Your backend can read the used space with `GET /v1/spaces/{id}/usage`.
 
 ## token_expired
 

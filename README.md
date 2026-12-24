@@ -12,12 +12,12 @@ with one shared model of users, rooms and permissions. You bring the login and t
 
 > [!NOTE]
 > Roomtree is in early development, and nothing is released yet. The shared foundation and the
-> `dashboard` service work today, and so does `chat` over HTTP. Live delivery for chat comes next, then
-> drive.
+> `dashboard` service work today, and so do `chat` over HTTP and files with `drive`. Folders for drive
+> and live delivery for chat come next.
 
 ## Try it
 
-You need Git and Docker with Compose v2, and the ports 3700, 3701 and 3710 must be free.
+You need Git and Docker with Compose v2, and the ports 3700, 3701, 3702 and 3710 must be free.
 [Getting started](docs/getting-started.md) also needs `curl` and `jq`.
 
 ```console
@@ -34,14 +34,16 @@ These commands are step 1 of Getting started. Continue with
 - [Getting started](docs/getting-started.md)
 - [Integration guide](docs/integration.md): tokens, rooms and permissions, the server key
 - [Chat guide](docs/chat.md): messages, history and unread counts
+- [Drive guide](docs/drive.md): uploading, showing and deleting files
 - [Error reference](docs/errors.md)
 - [API reference](https://roomtree-dev.github.io/api/) on the [website](https://roomtree-dev.github.io/)
-- OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml) and [`chat`](docs/api/chat.yaml), and
-  the [SDK](packages/sdk/README.md)
+- OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml), [`chat`](docs/api/chat.yaml) and
+  [`drive`](docs/api/drive.yaml), and the [SDK](packages/sdk/README.md)
 - Designs of the [foundation](docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md),
   [chat](docs/superpowers/specs/2026-12-23-roomtree-chat-design.md),
-  [drive](docs/superpowers/specs/2026-12-23-roomtree-drive-design.md) and
-  [mail](docs/superpowers/specs/2026-12-23-roomtree-mail-design.md)
+  [drive](docs/superpowers/specs/2026-12-23-roomtree-drive-design.md),
+  [mail](docs/superpowers/specs/2026-12-23-roomtree-mail-design.md) and
+  [tasks](docs/superpowers/specs/2026-12-23-roomtree-tasks-design.md)
 
 ## What is in this repository
 
@@ -52,6 +54,7 @@ These commands are step 1 of Getting started. Continue with
 | [`packages/sdk`](packages/sdk)                 | typed client                                     |
 | [`apps/dashboard`](apps/dashboard)             | the service directory                            |
 | [`apps/chat`](apps/chat)                       | messages, threads and unread counts              |
+| [`apps/drive`](apps/drive)                     | files in an S3-compatible storage                |
 | [`examples`](examples)                         | Docker Compose and a sample backend              |
 
 ## Contributing

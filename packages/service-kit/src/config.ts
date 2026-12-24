@@ -1,7 +1,7 @@
 import { createPublicKey, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
 
-export interface Config {
+export interface Config<Own = unknown> {
   coreDatabaseUrl: string;
   /** The service's own database. Set only when `loadConfig` was asked for it. */
   databaseUrl?: string;
@@ -15,6 +15,8 @@ export interface Config {
   corsOrigins: string[];
   port: number;
   logLevel: string;
+  /** The variables that only this service has. */
+  own: Own;
 }
 
 /** A problem the operator has to fix. Its message is safe to print. */
@@ -70,15 +72,26 @@ const variables = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
+export interface ConfigOptions<Own> {
+  /** Makes `DATABASE_URL` required. */
+  ownDatabase?: boolean | undefined;
+  /**
+   * An object schema of the variables that only this service has. Its messages must not contain the
+   * values, because they are printed.
+   */
+  variables?: z.ZodType<Own> | undefined;
+}
+
 /** Reads the configuration, or throws a `StartupError` that lists every problem. */
-export function loadConfig(
+export function loadConfig<Own = undefined>(
   env: NodeJS.ProcessEnv,
-  { ownDatabase = false }: { ownDatabase?: boolean } = {},
-): Config {
+  { ownDatabase = false, variables: ownVariables }: ConfigOptions<Own> = {},
+): Config<Own> {
   // Docker Compose passes unset variables as empty strings.
   const given = Object.fromEntries(Object.entries(env).filter(([, value]) => value?.trim()));
   const result = variables.safeParse(given);
-  const problems = (result.error?.issues ?? []).map(
+  const own = ownVariables?.safeParse(given);
+  const problems = [...(result.error?.issues ?? []), ...(own?.error?.issues ?? [])].map(
     (issue) => `${String(issue.path[0])}: ${issue.message}`,
   );
   if (!given.JWT_JWKS_URL === !given.JWT_PUBLIC_KEY) {
@@ -108,6 +121,7 @@ export function loadConfig(
     corsOrigins: data.CORS_ORIGINS,
     port: data.PORT,
     logLevel: data.LOG_LEVEL,
+    own: own?.data as Own,
   };
 }
 

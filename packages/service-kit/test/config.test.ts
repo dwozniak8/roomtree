@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { expect, test } from 'vitest';
+import { z } from 'zod';
 import { loadConfig } from '../src/config.js';
 
 const env = {
@@ -100,4 +101,18 @@ test('a service with its own database needs a second address', () => {
   expect(load('postgres://localhost/chat').databaseUrl).toBe('postgres://localhost/chat');
   expect(() => load()).toThrow('DATABASE_URL: is required');
   expect(() => load(env.CORE_DATABASE_URL)).toThrow('DATABASE_URL: must be a different database');
+});
+
+test('the problems of own variables are reported together with the common ones', () => {
+  const variables = z.object({
+    S3_BUCKET: z.string('is required'),
+    S3_REGION: z.string().default('us-east-1'),
+  });
+  const load = () => loadConfig({ JWT_ISSUER: 'x', S3_BUCKET: ' ' }, { variables });
+  expect(load).toThrow(/PUBLIC_URL: is required/);
+  expect(load).toThrow(/S3_BUCKET: is required/);
+  expect(loadConfig({ ...env, S3_BUCKET: 'files' }, { variables }).own).toEqual({
+    S3_BUCKET: 'files',
+    S3_REGION: 'us-east-1',
+  });
 });
