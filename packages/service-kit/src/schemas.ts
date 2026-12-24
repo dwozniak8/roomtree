@@ -10,6 +10,41 @@ export const role = z.enum(['viewer', 'member', 'admin']);
 /** `core` checks the size, because the limit is in bytes. */
 export const metadata = z.record(z.string(), z.unknown());
 
+const MAX_ATTACHMENTS = 20;
+const MAX_IDS = 100;
+
+/** Give it an `id` with `meta` in a service that returns it, so that only its document has it. */
+export const attachment = z.strictObject({
+  type: z
+    .string()
+    .max(100)
+    .regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'Must be a service and a kind, such as drive.file')
+    .describe('The service and the kind of thing, such as `drive.file`'),
+  id: z.string().min(1).max(255),
+});
+
+/**
+ * References to things in other services. Only their format is checked: not whether the type is
+ * known, the thing exists or anyone may see it. The service that owns the thing checks access.
+ */
+export const attachments = z
+  .array(attachment)
+  .max(MAX_ATTACHMENTS)
+  // A type contains no space, so two different references never look the same.
+  .refine(
+    (list) => new Set(list.map(({ type, id }) => `${type} ${id}`)).size === list.length,
+    'The same thing is attached twice',
+  );
+
+/** For loading things by ID. What is missing or inaccessible is left out of the response. */
+export const idsQuery = z.strictObject({
+  ids: z
+    .string()
+    .min(1)
+    .refine((ids) => ids.split(',').length <= MAX_IDS, `At most ${MAX_IDS} IDs`)
+    .describe(`Up to ${MAX_IDS} IDs, separated by commas`),
+});
+
 export const roomParams = z.object({ id: z.string() });
 export const userParams = z.object({ userId });
 

@@ -179,28 +179,11 @@ export async function getFiles(drive: Drive, actor: Actor, ids: string[]): Promi
     );
   const visible = rows.filter((file) => isVisible(file, actor));
   const roomIds = [...new Set(visible.map((file) => file.roomId))];
-  const readable = new Set(
-    actor.kind === 'user'
-      ? await accessibleRooms(core, actor, roomIds)
-      : // The server sees every room that core has not deleted.
-        await existingRooms(core, actor, roomIds),
-  );
+  const readable = new Set(await accessibleRooms(core, actor, roomIds));
   const found = new Map(
     visible.filter((file) => readable.has(file.roomId)).map((file) => [file.id, file]),
   );
-  return [...new Set(ids)].flatMap((id) => found.get(id.toLowerCase()) ?? []);
-}
-
-async function existingRooms(core: Database, actor: Actor, roomIds: string[]): Promise<string[]> {
-  const found: string[] = [];
-  for (const roomId of roomIds) {
-    try {
-      found.push((await authorize(core, actor, roomId, 'viewer')).id);
-    } catch (error) {
-      if (!(error instanceof CoreError)) throw error;
-    }
-  }
-  return found;
+  return [...new Set(ids.map((id) => id.toLowerCase()))].flatMap((id) => found.get(id) ?? []);
 }
 
 /** The uploaded files of a room or of one folder, newest first. */

@@ -3,6 +3,7 @@ import type { Actor, Database } from '@roomtree/core';
 import {
   acceptRawBody,
   HttpError,
+  idsQuery,
   metadata,
   noContent,
   pageOf,
@@ -35,8 +36,6 @@ import {
 import { LINK_LIFETIME_MS, type Links } from './links.js';
 import { contentDisposition, displayedType, matchesTag, parseRange } from './serving.js';
 import { uploadContent } from './uploads.js';
-
-const MAX_IDS = 100;
 
 /** Of a file or a folder. */
 const entryName = z
@@ -131,14 +130,6 @@ const patchBody = z
     metadata: metadata.optional().describe('Replaces the stored object'),
   })
   .refine((body) => Object.keys(body).length, 'Send at least one field');
-
-const idsQuery = z.strictObject({
-  ids: z
-    .string()
-    .min(1)
-    .refine((ids) => ids.split(',').length <= MAX_IDS, `At most ${MAX_IDS} IDs`)
-    .describe(`Up to ${MAX_IDS} IDs, separated by commas`),
-});
 
 const listQuery = z.strictObject({ limit: pageQuery.shape.limit, cursor: z.uuid().optional() });
 
