@@ -103,6 +103,8 @@ test('a hidden message takes the same queries as a missing one', async () => {
     const [hidden, missing] = [await load(id), await load(randomUUID())];
     // An answer that comes sooner would tell which of them exists.
     expect(hidden.map(({ text }) => text)).toEqual(missing.map(({ text }) => text));
+    // Its content is not even read, because that takes longer than finding nothing.
+    expect(JSON.stringify(hidden)).not.toContain('attachments');
   }
 });
 

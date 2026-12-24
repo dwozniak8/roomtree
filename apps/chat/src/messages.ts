@@ -81,15 +81,21 @@ async function findMessage(db: Db, id: string): Promise<Message> {
   return message;
 }
 
-/** Loads a message and checks the role in its room. No access looks like no message. */
+const located = { id: messages.id, roomId: messages.roomId, authorId: messages.authorId };
+type Located = Pick<Message, 'id' | 'roomId' | 'authorId'>;
+
+/**
+ * Finds a message and checks the role in its room. No access looks like no message, also in the
+ * time it takes, so the content is not loaded yet.
+ */
 async function authorizeMessage(
   { core, db }: Databases,
   actor: Actor,
   id: string,
   minimum: Role,
-): Promise<{ message: Message; room: RoomAccess }> {
+): Promise<{ message: Located; room: RoomAccess }> {
   if (!isUuid(id)) throw new HttpError('message_not_found');
-  const [message] = await select(db).where(eq(messages.id, id));
+  const [message] = await db.select(located).from(messages).where(eq(messages.id, id));
   const room = await authorizeThing(core, actor, message?.roomId, minimum, 'message_not_found');
   if (!message) throw new HttpError('message_not_found');
   return { message, room };
@@ -175,7 +181,8 @@ export async function sendMessage(
 }
 
 export async function getMessage(dbs: Databases, actor: Actor, id: string): Promise<Message> {
-  return (await authorizeMessage(dbs, actor, id, 'viewer')).message;
+  await authorizeMessage(dbs, actor, id, 'viewer');
+  return findMessage(dbs.db, id);
 }
 
 const size = sql`${jsonSize(messages)} + coalesce((
@@ -231,7 +238,7 @@ export async function getMessages(
  */
 async function changeMessage(
   db: Database,
-  { id, roomId }: Message,
+  { id, roomId }: Located,
   change: (tx: Db, message: Message) => Promise<Partial<typeof messages.$inferInsert> | null>,
 ): Promise<Message> {
   try {

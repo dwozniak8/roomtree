@@ -98,6 +98,8 @@ test('hidden files and folders take the same queries as missing ones', async () 
     const load = async (one: string) => {
       const databases = { core: drive.core, drive: drive.db };
       const queries = await recordQueries(databases, () => ada(method, `${url}${one}`));
+      // Metadata can be long, and reading it takes longer than finding nothing.
+      expect(JSON.stringify(queries), url).not.toContain('metadata');
       return queries.map(({ text }) => text);
     };
     expect(await load(id), url).toEqual(await load(randomUUID()));
