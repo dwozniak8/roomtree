@@ -1,6 +1,6 @@
 # Chat
 
-The `chat` service adds messages to your rooms: history, threads, mentions and unread counts. This
+The `chat` service adds messages to your rooms: history, threads, mentions, attachments and unread counts. This
 page has two people talk on your computer, then explains what your application has to know.
 
 You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700,
@@ -80,9 +80,58 @@ curl -fsS "$CHAT/v1/rooms/$ROOM/messages?changedAfter=$LAST" -H "Authorization: 
   jq -e '.items[] | select(.text == "Hi Ada")'
 ```
 
-### 6. Clean up
+### 6. Attach a file
+
+Chat stores no files. Ada uploads one to a private room of the [`drive` service](drive.md), and sends a
+reference to it:
 
 ```sh
+DRIVE=http://localhost:3702
+echo "Budget: 100" > budget.txt
+
+PRIVATE=$(curl -fsS "$DRIVE/v1/rooms/$SPACE/children" \
+  -H "Authorization: Bearer $ADA" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Finance", "isPrivate": true}' | jq -er .id)
+FILE=$(curl -fsS "$DRIVE/v1/rooms/$PRIVATE/files" \
+  -H "Authorization: Bearer $ADA" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\": \"budget.txt\", \"size\": $(wc -c < budget.txt), \"contentType\": \"text/plain\"}" |
+  jq -er .id)
+curl -fsS -T budget.txt "$DRIVE/v1/files/$FILE/content" -H "Authorization: Bearer $ADA" | jq
+
+MESSAGE=$(curl -fsS "$CHAT/v1/rooms/$ROOM/messages" \
+  -H "Authorization: Bearer $ADA" \
+  -H "Content-Type: application/json" \
+  -d "{\"attachments\": [{\"type\": \"drive.file\", \"id\": \"$FILE\"}]}" | jq -er .id)
+```
+
+Ben sees that something is attached. But the reference gives no access, so drive leaves the file out:
+
+```sh
+IDS=$(curl -fsS "$CHAT/v1/messages?ids=$MESSAGE" -H "Authorization: Bearer $BEN" |
+  jq -er '[.items[].attachments[] | select(.type == "drive.file") | .id] | join(",")')
+
+curl -fsS "$DRIVE/v1/files?ids=$IDS" -H "Authorization: Bearer $BEN" | jq -e '.items == []'
+```
+
+Ada lets him read the private room, and the same request returns the file:
+
+```sh
+curl -fsS -X PUT "$DRIVE/v1/rooms/$PRIVATE/members/ben" \
+  -H "Authorization: Bearer $ADA" \
+  -H "Content-Type: application/json" \
+  -d '{"role": "viewer"}'
+
+LINK=$(curl -fsS "$DRIVE/v1/files?ids=$IDS" -H "Authorization: Bearer $BEN" |
+  jq -er '.items[0].links.download')
+curl -fsS "$LINK" | diff - budget.txt
+```
+
+### 7. Clean up
+
+```sh
+rm budget.txt
 docker compose -f examples/compose.yaml down --volumes
 ```
 
@@ -94,6 +143,7 @@ The [OpenAPI document](api/chat.yaml) describes every route and field.
 | --------------------------- | ------------------------------- | --------------------------------------- |
 | read the history or changes | `GET /v1/rooms/{id}/messages`   | `viewer`                                |
 | send a message              | `POST /v1/rooms/{id}/messages`  | `member`                                |
+| load up to 100 by ID        | `GET /v1/messages?ids=a,b,c`    | `viewer`                                |
 | edit a message              | `PATCH /v1/messages/{id}`       | its author, if still a `member`         |
 | delete a message            | `DELETE /v1/messages/{id}`      | its author as a `member`, or an `admin` |
 | open a thread               | `POST /v1/messages/{id}/thread` | `member`                                |
@@ -106,7 +156,10 @@ Your backend can do all of this with the [server key](integration.md#server-key-
   in the list must have access to the room, otherwise the answer is
   [`mention_without_access`](errors.md#mention_without_access).
 - **`metadata`** is a JSON object of your own, up to 16 KB, for example for a card or a link to your
-  data. Any author can put anything in it, so do not trust it. With `metadata`, `text` can be empty.
+  data. Any author can put anything in it, so do not trust it.
+- **`attachments`** is a list of up to 20 references to things in other services, see
+  [Attachments](#attachments).
+- With `metadata` or `attachments`, `text` can be empty.
 - **`clientId`** makes it safe to send again after a lost connection. Create a new ID for each
   message, and use the same one when you repeat the request. You get the first message back.
 - **`authorId`** is an ID without a profile. Take names from `GET /v1/rooms/{id}/members`, and show
@@ -119,8 +172,38 @@ system message, whose `authorId` is `null`.
 A deleted message stays in the list with `deletedAt` and without content. The content is erased from
 the database, but your backups can still contain it.
 
+`GET /v1/messages?ids=…` leaves out messages that are missing or not accessible, without saying which.
+Use it to show messages that something else points to.
+
 A thread is a room of the type `thread` below the message's room, and it has messages like any other
 room. Its ID is the `threadId` of the message.
+
+## Attachments
+
+An attachment is a reference: the `type` names the service and the kind of thing, and the `id` is its ID
+there.
+
+```json
+{ "text": "The plan", "attachments": [{ "type": "drive.file", "id": "019b…" }] }
+```
+
+- **To send a file,** upload it with [drive](drive.md#upload), usually to the room of the message. Then
+  send the message with the ID of the file.
+- **To show attachments,** collect the references of all messages on the screen and group them by `type`.
+  Load each group with one request to its service, such as `GET /v1/files?ids=…` of drive, with the
+  token of the reader.
+- **Show what the service leaves out as unavailable.** The thing was deleted, or this person has no access
+  to it. The service does not say which.
+- **Show an unknown `type` as an unsupported attachment.** A newer version of your frontend may have sent it.
+- **Your own types** work too, such as `acme.invoice`: two parts of lowercase letters, digits and `-`, at
+  most 100 characters. An `id` has up to 255 characters.
+
+**Chat checks only the format.** It does not know whether the type or the thing exists, and an attachment
+gives nobody access. Everyone who can read the message can see the ID.
+
+Messages and files live separately. Deleting a message erases its attachments, but the file stays in its
+room. Deleting a file leaves the reference in the message. If your users expect both to disappear, delete
+both. The `attachments` of a `PATCH` replace the stored list, and `[]` removes them all.
 
 ## Load the history and stay up to date
 

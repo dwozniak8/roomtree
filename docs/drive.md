@@ -239,6 +239,19 @@ Every uploaded file in a response has `links`:
 Drive shows images in their original size and creates no thumbnails. If your users upload large photos,
 you can run an image proxy next to drive.
 
+## Files in chat messages
+
+A message of the [`chat` service](chat.md#attachments) can point to files:
+
+1. Upload the file to the room of the message.
+2. Send the message with `"attachments": [{ "type": "drive.file", "id": "…" }]`.
+3. For the messages on the screen, load all of their files at once with `GET /v1/files?ids=…`, using the
+   token of the reader.
+
+A file belongs to its own room, not to the message. A reader without access to that room does not get the
+file, even if they can read the message: show it as unavailable. [Step 6 of the chat
+guide](chat.md#6-attach-a-file) tries this out.
+
 ## Limits
 
 | Variable          | Limits                                   | Default            |
