@@ -86,10 +86,8 @@ export function createTypedClient<Paths extends object>(options: RoomtreeOptions
       }
       return request;
     },
-    onResponse({ response, options: { parseAs } }) {
-      const isFile = response.ok && mediaType(response) === 'application/octet-stream';
-      // Whoever does not ask for JSON expects the content of a file.
-      return isFile && parseAs !== 'json' ? undefined : checkResponse(response);
+    onResponse({ response }) {
+      return checkResponse(response);
     },
   });
   return client;
