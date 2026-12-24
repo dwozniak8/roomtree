@@ -1,6 +1,6 @@
 // Signs a person in, and creates the clients of the SDK that act for this person.
 import { showRequests } from './requests.js';
-import { createChat } from './sdk/chat.js';
+import { connectChat, createChat } from './sdk/chat.js';
 import { createDrive } from './sdk/drive.js';
 import { createMail } from './sdk/mail.js';
 import { createTasks } from './sdk/tasks.js';
@@ -38,21 +38,39 @@ export async function openSession(person) {
     return current.token;
   }
 
+  /** A service refuses a token when your server has changed its key. One new token is enough. */
+  const withNewToken = (send) => async (request) => {
+    const again = request.clone();
+    const response = await send(request);
+    if (response.status !== 401) return response;
+    current = await getToken(person);
+    again.headers.set('authorization', `Bearer ${current.token}`);
+    return send(again);
+  };
+
   return {
     person,
     claims: current.claims,
+    /** Opens the live connection of this person, for all rooms. */
+    connect: ({ onState, onUnread }) =>
+      connectChat({
+        baseUrl: CHAT,
+        token,
+        onUnread,
+        onState(state, reason) {
+          // The next attempt then gets a new token.
+          if (reason === 'invalid_token') current.claims.exp = 0;
+          onState(state, reason);
+        },
+        fetch: withNewToken((request) => {
+          const place = new URL(request.url).pathname === '/v1/unread' ? 'unread' : 'messages';
+          return showRequests(place, person.name).fetch(request);
+        }),
+      }),
     /** Clients for one action, whose requests are shown in the place with this name. */
     start(place) {
       const { record, fetch: send } = showRequests(place, person.name);
-      /** A service refuses a token when your server has changed its key. One new token is enough. */
-      const fetch = async (request) => {
-        const again = request.clone();
-        const response = await send(request);
-        if (response.status !== 401) return response;
-        current = await getToken(person);
-        again.headers.set('authorization', `Bearer ${current.token}`);
-        return send(again);
-      };
+      const fetch = withNewToken(send);
       return {
         chat: createChat({ baseUrl: CHAT, token, fetch }),
         drive: createDrive({ baseUrl: DRIVE, token, fetch }),

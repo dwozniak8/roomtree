@@ -7,7 +7,7 @@
          that of the import map below. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data: http://localhost:3702; connect-src 'self' http://localhost:3701 http://localhost:3702 http://localhost:3703 http://localhost:3704; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data: http://localhost:3702; connect-src 'self' http://localhost:3701 ws://localhost:3701 http://localhost:3702 http://localhost:3703 http://localhost:3704; base-uri 'none'; form-action 'none'"
     >
     <title>Roomtree example</title>
     <link rel="icon" href="logo.svg">
@@ -83,11 +83,12 @@
             <button type="button" role="tab" id="tasks-tab" aria-controls="tasks-panel">Tasks</button>
           </div>
         </div>
+        <p id="live" class="live" role="status"></p>
         <p id="work-status" class="status" role="status"></p>
         <section role="tabpanel" id="chat" aria-labelledby="chat-tab">
           <p class="note">
-            This page asks for new messages every 3 seconds, until live delivery is ready. Open a
-            second window to be two people at once.
+            Messages, changes and unread counts arrive as they happen. Open a second window to be two
+            people at once.
           </p>
           <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls must be reachable with the keyboard -->
           <div role="log" aria-label="Messages" tabindex="0"><ol id="messages"></ol></div>
@@ -95,7 +96,10 @@
           <form id="composer">
             <label for="text" id="text-label">Message</label>
             <input id="text" name="text" required maxlength="10000" autocomplete="off">
-            <button type="submit">Send</button>
+            <div class="actions">
+              <button type="submit" id="send">Send</button>
+              <button type="button" id="stop-editing" class="plain" hidden>Cancel</button>
+            </div>
           </form>
           <p id="send-status" class="status" role="status"></p>
           <div data-requests="send"></div>

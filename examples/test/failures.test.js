@@ -3,27 +3,23 @@ import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { isShown, message, open, openRoom, PAGE, room, tab, unique, write } from './browser.js';
+import {
+  asAda,
+  isShown,
+  message,
+  open,
+  openRoom,
+  PAGE,
+  room,
+  tab,
+  unique,
+  write,
+} from './browser.js';
 
 const compose = (...command) => {
   const file = fileURLToPath(new URL('../compose.yaml', import.meta.url));
   execFileSync('docker', ['compose', '-f', file, ...command], { stdio: 'ignore' });
 };
-
-/** Calls chat as Ada, without the page. */
-async function asAda(method, path, body) {
-  const token = await (await fetch(`${PAGE}token?user=Ada&room=acme&role=admin`)).text();
-  const response = await fetch(`http://localhost:3701/v1${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body && { 'content-type': 'application/json' }),
-    },
-    body: body && JSON.stringify(body),
-  });
-  expect(response.ok).toBe(true);
-  return response.status === 204 ? undefined : response.json();
-}
 
 test('chat works while drive is stopped, and the files come later', async () => {
   const page = await open('Ada');

@@ -1,9 +1,9 @@
-// The example page. Start reading here: `openPerson` signs someone in and `openRoom` shows a room.
+// The example page. Start reading here: `openPerson` signs someone in, and `openRoom` shows a room.
 import { byId, el } from './dom.js';
 import { refreshFiles, saveExamples } from './files.js';
 import { closeMail, openEmail, refreshMail } from './mail.js';
 import { prepareForm } from './mail-form.js';
-import { refreshMessages, sendMessage } from './messages.js';
+import { editMessage, followMessages, refreshDetails, sendMessage } from './messages.js';
 import { people, prepareRooms, savePerson, withoutCopies } from './people.js';
 import { clearRequests } from './requests.js';
 import { dataOf, explain, openSession, tokenPath } from './session.js';
@@ -13,6 +13,13 @@ import { closeTasks, refreshTasks } from './tasks.js';
 const SECONDS_BETWEEN_NEWS = 3;
 const TABS = ['chat', 'drive', 'mail', 'tasks'];
 
+const LIVE_TEXT = {
+  connecting: 'Connecting…',
+  connected: 'Live',
+  disconnected: 'The connection is lost. Trying again…',
+  stopped: 'Chat has ended the connection.',
+};
+
 /** What is on the screen: a session, its rooms and one room. `isOver` stops work for an old view. */
 let view = { isOver: true };
 let tab = 'chat';
@@ -20,13 +27,16 @@ let personIndex = Number(sessionStorage.getItem('roomtree-example-session') ?? 0
 
 function replaceView(next) {
   view.isOver = true;
+  view.feed?.close();
+  if (view.live !== next.live) view.live?.close();
   view = { isOver: false, ...next };
+  stopEditing();
   byId('messages').replaceChildren();
   byId('files').replaceChildren();
   closeMail();
   closeTasks();
   closeTaskForm();
-  for (const status of document.querySelectorAll('[role=status]')) status.replaceChildren();
+  for (const status of document.querySelectorAll('.status')) status.replaceChildren();
   return view;
 }
 
@@ -63,6 +73,7 @@ async function openPerson(index) {
   clearRequests();
   byId('rooms').replaceChildren();
   byId('room-title').textContent = 'No room yet';
+  showLive('connecting');
   for (const [name, value] of Object.entries(person)) byId('person').elements[name].value = value;
   byId('token-request').textContent = `GET ${tokenPath(person)}`;
   byId('token-claims').textContent = '';
@@ -73,11 +84,14 @@ async function openPerson(index) {
     byId('token-claims').textContent = JSON.stringify(session.claims, null, 2);
     const rooms = await loadRooms(session);
     if (mine.isOver) return;
-    byId('rooms').replaceChildren(...rooms.map((room) => roomItem(session, rooms, room)));
+    byId('rooms').replaceChildren(...rooms.map(roomItem));
     // The first room below the space, or the space itself.
     const last = rooms.find(({ id }) => id === lastRoomId);
     const room = last ?? rooms.find(({ parentId }) => parentId) ?? rooms[0];
-    if (room) openRoom(session, rooms, room);
+    if (!room) return;
+    // One connection for all rooms, until somebody else signs in.
+    const live = session.connect({ onState: showLive, onUnread: showCounts });
+    openRoom({ session, live, rooms, counts: [] }, room);
   };
   // The services may still be starting.
   while (!(await run(byId('person-status'), signIn)) && !mine.isOver) await pause();
@@ -96,7 +110,7 @@ async function loadRooms(session) {
   return (await Promise.all(levels)).flat();
 }
 
-function roomItem(session, rooms, room) {
+function roomItem(room) {
   const button = el(
     'button',
     { type: 'button' },
@@ -105,7 +119,7 @@ function roomItem(session, rooms, room) {
     el('b'),
   );
   button.dataset.roomId = room.id;
-  button.addEventListener('click', () => openRoom(session, rooms, room));
+  button.addEventListener('click', () => openRoom(view, room));
   showUnread(button, room, 0);
   return el('li', { className: room.parentId ? 'child' : '' }, button);
 }
@@ -118,65 +132,94 @@ function showUnread(button, room, count) {
   button.ariaLabel = label.filter(Boolean).join(', ');
 }
 
-async function refreshUnread(mine) {
-  const { session, rooms, room: open } = mine;
-  const { items } = await dataOf(
-    session.start('unread').chat.GET('/v1/unread', { params: { query: { limit: 200 } } }),
-  );
-  if (mine.isOver) return;
+/** `counts` has the followed rooms with something unread. It changes as soon as something is sent. */
+function showCounts(counts = view.counts) {
+  if (!view.room) return;
+  view.counts = counts;
   for (const button of byId('rooms').querySelectorAll('button')) {
-    const room = rooms.find(({ id }) => id === button.dataset.roomId);
-    const isRead = room === open && tab === 'chat';
-    const count = items.find(({ roomId }) => roomId === room.id)?.unreadCount ?? 0;
+    const room = view.rooms.find(({ id }) => id === button.dataset.roomId);
+    const isRead = room === view.room && tab === 'chat';
+    const count = counts.find(({ roomId }) => roomId === room.id)?.unreadCount ?? 0;
     showUnread(button, room, isRead ? 0 : count);
   }
 }
 
+function showLive(state) {
+  byId('live').textContent = LIVE_TEXT[state];
+  byId('live').dataset.state = state;
+}
+
 /** `wanted` is a message that a task points to. */
-function openRoom(session, rooms, room, wanted) {
-  const mine = replaceView({ session, rooms, room, wanted, readNumber: 0, changes: 0 });
+function openRoom({ session, live, rooms, counts }, room, wanted) {
+  const mine = replaceView({ session, live, rooms, counts, room, wanted });
+  Object.assign(mine, { readNumber: 0, changes: 0 });
   Object.assign(mine, { messages: new Map(), files: new Map(), names: new Map() });
   Object.assign(mine, { tasksOf: new Map(), things: new Map(), members: new Map() });
+  Object.assign(mine, { onEdit: startEditing, act: (action) => run(byId('send-status'), action) });
   byId('room-title').textContent = room.name;
   byId('text-label').textContent = `Message to ${room.name}`;
   for (const button of byId('rooms').querySelectorAll('button')) {
     button.ariaCurrent = String(button.dataset.roomId === room.id);
   }
+  showCounts();
+  followMessages(mine, {
+    onChange: () => {
+      if (tab === 'chat') void refreshAfterChange(mine);
+    },
+    onClosed: () => leaveRoom(mine),
+  });
   void followNews(mine);
 }
 
-/** Asks for news until another room is opened. Live delivery will replace this. */
+/** Many changes at once need only one more round. */
+async function refreshAfterChange(mine) {
+  mine.isAgain = true;
+  if (mine.isRefreshing) return;
+  mine.isRefreshing = true;
+  while (mine.isAgain && !mine.isOver) {
+    mine.isAgain = false;
+    await run(byId('work-status'), refresh);
+  }
+  mine.isRefreshing = false;
+}
+
+/** The room was deleted, or this person has lost access to it. */
+function leaveRoom(mine) {
+  mine.isOver = true;
+  byId('messages').replaceChildren();
+  byId('files').replaceChildren();
+  for (const button of byId('rooms').querySelectorAll('button')) {
+    if (button.dataset.roomId === mine.room.id) button.parentElement.remove();
+  }
+  byId('work-status').textContent =
+    `${mine.room.name} is not available any more. Choose another room.`;
+}
+
+/** Messages and counts are live. Everything else is asked for again and again. */
 async function followNews(mine) {
   while (!mine.isOver) {
-    if (!document.hidden) await run(byId('work-status'), refresh);
     await pause();
+    if (!document.hidden && !mine.isOver) await run(byId('work-status'), refresh);
   }
 }
 
 async function refresh() {
   const mine = view;
-  try {
-    if (tab === 'chat') await refreshMessages(mine);
-    if (tab === 'drive') await refreshFiles(mine, showInChat);
-    if (tab === 'mail') await refreshMail(mine);
-    if (tab === 'tasks') await refreshTasks(mine, { message: showMessage, email: showEmail });
-  } finally {
-    // Chat can count while another service is not available.
-    if (!mine.isOver) await refreshUnread(mine);
-  }
+  if (tab === 'chat') await refreshDetails(mine);
+  if (tab === 'drive') await refreshFiles(mine, showInChat);
+  if (tab === 'mail') await refreshMail(mine);
+  if (tab === 'tasks') await refreshTasks(mine, { message: showMessage, email: showEmail });
 }
 
 function showInChat(room) {
-  const { session, rooms } = view;
   openTab('chat');
-  openRoom(session, rooms, room);
+  openRoom(view, room);
   byId('chat-tab').focus();
 }
 
 function showMessage(room, message) {
-  const { session, rooms } = view;
   openTab('chat');
-  openRoom(session, rooms, room, message);
+  openRoom(view, room, message);
 }
 
 function showEmail(reference) {
@@ -192,6 +235,7 @@ function openTab(name) {
     button.tabIndex = one === name ? 0 : -1;
     document.querySelector(`[aria-labelledby="${one}-tab"]`).hidden = one !== name;
   }
+  showCounts();
 }
 
 for (const [index, name] of TABS.entries()) {
@@ -226,20 +270,51 @@ byId('person').addEventListener('submit', (event) => {
 /** The text that is being sent. The same ID makes it safe to send it again. */
 let draft = { text: '', clientId: '' };
 let isSending = false;
+/** The message that the form changes, instead of sending a new one. */
+let edited;
+
+function startEditing(message) {
+  edited = message;
+  const input = byId('text');
+  input.value = message.text;
+  input.focus();
+  byId('text-label').textContent = 'Edit your message';
+  byId('send').textContent = 'Save';
+  byId('stop-editing').hidden = false;
+}
+
+function stopEditing() {
+  if (!edited) return;
+  edited = undefined;
+  byId('text').value = '';
+  byId('text-label').textContent = `Message to ${view.room?.name}`;
+  byId('send').textContent = 'Send';
+  byId('stop-editing').hidden = true;
+}
+
+byId('stop-editing').addEventListener('click', () => {
+  stopEditing();
+  byId('text').focus();
+});
 byId('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = byId('text');
   const text = input.value;
   if (isSending || !text.trim() || !view.room) return;
+  const message = edited;
   if (draft.text !== text || draft.roomId !== view.room.id) {
     draft = { text, roomId: view.room.id, clientId: crypto.randomUUID() };
   }
   isSending = true;
-  const isSent = await run(byId('send-status'), () => sendMessage(view, text, draft.clientId));
+  const isSent = await run(byId('send-status'), () =>
+    message ? editMessage(view, message.id, text) : sendMessage(view, text, draft.clientId),
+  );
   isSending = false;
   if (!isSent) return;
   draft = { text: '', clientId: '' };
-  if (input.value === text) input.value = '';
+  if (message) {
+    if (edited === message) stopEditing();
+  } else if (input.value === text) input.value = '';
 });
 
 byId('save-files').addEventListener('click', async ({ target }) => {

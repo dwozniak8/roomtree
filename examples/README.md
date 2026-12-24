@@ -22,7 +22,9 @@ Then open <http://localhost:3710>.
 | 3 Cleo  | `acme`   | `member` | General only                              |
 | 4 Dan   | `globex` | `member` | nothing of `acme`: he is another customer |
 
-1. As Ada, write in General. Open a second window as Ben and answer.
+1. As Ada, write in General. Open a second window as Ben and answer. Messages, edits, deletions and unread
+   counts arrive as they happen. Stop chat with `docker compose -f examples/compose.yaml stop chat`: both windows say
+   that the connection is lost. After `start chat` they go on, and nothing is missing.
 2. As Ada, open Management and its Drive tab. Save our example files and send one to General.
 3. As Ada, open the Mail tab. She has a mailbox of her own, and General shares another one. Read the
    message that attacks its reader: nothing happens. Save the attachment of an order to Management. Write
