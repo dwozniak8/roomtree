@@ -55,10 +55,12 @@ Clients, chat and PostgreSQL in Docker on the same laptop, so the clients take a
 - All 2,170,000 deliveries of the last row arrived. The process had 306 MB.
 - Idle connections: 161 MB at the start, 216 MB with 1,000, 242 MB with 5,000 and 295 MB with 9,999.
 - The query for readers in core: 1,000 people 19.4 ms before and 8.2 ms after a change, 5,000 people 82.4 and 19.4 ms.
-- **No numbers yet** for clients that do not read, and for thousands of clients that connect again at once. A test with 400
-  clients covers the second case without measuring it. The attempt with 1,000 clients that do not read ended when Docker's engine stopped. Its log
-  shows "no buffer space available" just before, so the measurement is the likely cause. Such a load test must run in a container
-  network of its own with a memory limit, and grow slowly from 20 clients.
+- 200 clients that do not read, and 300 messages of 60 KB: the process had at most 88 MB, and another request took 9 ms
+  (median).
+- After a restart, 1,000 clients were connected and had what they missed 5.6 s after chat answered again. With 300 clients
+  it took 1.4 s, and with 50 clients 6.4 s: the pauses of the clients are random.
+- A load test like these two has to run in a container network of its own with a memory limit, and grow slowly from 20 clients. A
+  first attempt over published ports stopped Docker's engine.
 
 ## Safeguards broken on purpose
 
@@ -135,8 +137,9 @@ real service: the client had the state of the database afterwards.
 20. **When does a connection give its place back?** When it is closed completely, so slow ends cannot be used to have more than 20.
 21. **What does a client do when the numbers go back?** It forgets the room and starts with the newest page. It notices this
     when it asks, so not if the room has had as many changes again since then.
-22. **What happens when `token` returns the token of another person?** The client compares `sub` and `roomId` and stops with
-    `different_identity`, before anything is sent. It does not switch by itself, because the application still shows the
+22. **What happens when `token` returns the token of another person?** The client compares `sub` and stops with
+    `different_identity`, before anything is sent. It does not compare the space, because that has several names (your
+    ID, ours, a child room). The service ends the connection when the next token is for another space. It does not switch by itself, because the application still shows the
     data of the first person. A token that cannot be read is not compared.
 23. **How is a pooler in transaction mode found?** Each replica sends a notice to itself over the pool, at the start and every
     15 seconds. Without an answer after 5 seconds, it logs an error that names `DATABASE_URL`, and tries again. When the

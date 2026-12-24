@@ -30,8 +30,8 @@ export interface LiveOptions {
   /**
    * Returns a user token from your backend. It is called for every request and connection, and about
    * 45 seconds before the token of the connection expires. Cache the token, but renew it before
-   * its last minute. A token of another person or space ends the connection: call `close()` and
-   * open a new one when somebody else signs in.
+   * its last minute. A token of another person ends the connection: call `close()` and open a new
+   * one when somebody else signs in.
    */
   token: () => string | Promise<string>;
   /**
@@ -98,7 +98,7 @@ export function connectChat(options: LiveOptions): LiveChat {
     const own = identityOf(next);
     if (own !== undefined && identity !== undefined && own !== identity) {
       stop('different_identity');
-      throw new Error('The token is of another person or space');
+      throw new Error('The token is of another person');
     }
     identity ??= own;
     return next;
@@ -109,6 +109,14 @@ export function connectChat(options: LiveOptions): LiveChat {
     const known = [...(rooms.get(roomId) ?? [])].map((room) => [room, room.lastKnown] as const);
     if (!connection.send({ type: 'open', roomId })) return;
     asked.set(roomId, [...(asked.get(roomId) ?? []), new Map(known)]);
+  }
+
+  /** The service has gone back, so nothing that is known of the room counts any more. */
+  function reopen(roomId: string): void {
+    for (const room of rooms.get(roomId) ?? []) room.reset();
+    for (const known of asked.get(roomId) ?? []) known.clear();
+    // The service leaves out the numbers that it has sent already.
+    askToOpen(roomId);
   }
 
   function setState(next: LiveState, reason = ''): void {
@@ -157,10 +165,14 @@ export function connectChat(options: LiveOptions): LiveChat {
     } else if ('roomId' in message) {
       const isAnswer = message.type === 'opened' || message.type === 'refused';
       const known = isAnswer ? asked.get(message.roomId)?.shift() : undefined;
-      for (const room of [...(rooms.get(message.roomId) ?? [])]) {
-        if (message.type === 'opened') {
-          room.opened(message.lastNumber, known?.get(room) ?? 0);
-        } else if (message.type === 'change') room.change(message.number, message.message);
+      const own = [...(rooms.get(message.roomId) ?? [])];
+      if (message.type === 'opened') {
+        const { lastNumber } = message;
+        if (own.some((room) => lastNumber < (known?.get(room) ?? 0))) reopen(message.roomId);
+      }
+      for (const room of own) {
+        if (message.type === 'opened') room.opened(message.lastNumber);
+        else if (message.type === 'change') room.change(message.number, message.message);
         else if (message.type === 'refused') room.end(message.code);
         else if (message.type === 'closed') room.end('room_not_found');
       }
@@ -210,7 +222,7 @@ export function connectChat(options: LiveOptions): LiveChat {
         rooms.delete(id);
         connection?.send({ type: 'close', roomId: id });
       };
-      const room = new Room(id, chat, work, roomOptions, onEnd, () => askToOpen(id));
+      const room = new Room(id, chat, work, roomOptions, onEnd, () => reopen(id));
       rooms.set(id, (rooms.get(id) ?? new Set()).add(room));
       askToOpen(id);
       // Without waiting for the connection, so that there is something to read.
@@ -341,12 +353,15 @@ function openConnection(
   return { send, check, end };
 }
 
-/** Whom a token is for, only to compare it. Undefined when that cannot be read from it. */
+/**
+ * Whom a token is for, only to compare it. Undefined when that cannot be read from it. The space is
+ * not compared: it has several names, and only the service knows them.
+ */
 function identityOf(token: string): string | undefined {
   try {
     const base64 = token.split('.')[1]?.replaceAll('-', '+').replaceAll('_', '/') ?? '';
-    const { sub, roomId } = JSON.parse(atob(base64));
-    return typeof sub === 'string' ? JSON.stringify([sub, roomId]) : undefined;
+    const { sub } = JSON.parse(atob(base64));
+    return typeof sub === 'string' ? sub : undefined;
   } catch {
     return undefined;
   }

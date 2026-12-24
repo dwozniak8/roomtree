@@ -739,6 +739,29 @@ test('after a backup was restored, it has what the service has', async () => {
   expect(chat.requests.length - requests).toBeLessThan(6);
 });
 
+test('after a backup was restored, a room that is shown many times is opened again only once', async () => {
+  const chat = service();
+  for (const id of ['a', 'b', 'c']) chat.change(id);
+  const history = chat.all().slice(0, 1);
+  const { live } = await inRoom(chat);
+  const others = Array.from({ length: 4 }, () => live.openRoom(ROOM, { onMessages() {} }));
+  await settle();
+  chat.restore(1, history);
+  socket().onclose?.({ code: 1012, reason: 'restarting' });
+  await vi.advanceTimersByTimeAsync(4_000);
+  socket().accept();
+  const opens = () => socket().sent.filter(({ type }) => type === 'open').length;
+  // Every one is answered, as the service does it.
+  for (let answered = 0; answered < Math.min(opens(), 50); answered++) {
+    socket().get({ type: 'opened', roomId: ROOM, lastNumber: 1 });
+    await settle();
+  }
+  expect(opens()).toBe(2);
+  socket().get(chat.change('d'));
+  await vi.advanceTimersByTimeAsync(4_000);
+  for (const { messages } of others) expect(messages.map(({ id }) => id)).toEqual(['a', 'd']);
+});
+
 test('two databases that disagree do not make it ask without a pause', async () => {
   const chat = service();
   chat.change('a');
@@ -790,10 +813,7 @@ test('only reasons of the service are passed on', async () => {
 
 const jwt = (sub: string, roomId = 'acme', more = {}) =>
   `x.${Buffer.from(JSON.stringify({ sub, roomId, ...more })).toString('base64url')}.x`;
-test.each([
-  ['person', jwt('ben')],
-  ['space', jwt('Zoë ÿ', 'other')],
-])('a token of another %s ends it before anything is mixed', async (_, other) => {
+test('a token of another person ends it before anything is mixed', async () => {
   const chat = service();
   let current = jwt('Zoë ÿ');
   const seen: (string | null)[] = [];
@@ -805,12 +825,12 @@ test.each([
     },
   });
   const count = shown.length;
-  // The same person with a newer token.
-  current = jwt('Zoë ÿ', 'acme', { iat: 5 });
+  // The same person with a newer token, which names the space in another way.
+  current = jwt('Zoë ÿ', '019b0000-0000-7000-8000-000000000000', { iat: 5 });
   socket().get({ type: 'resync', roomId: ROOM });
   await settle();
   expect(seen).toHaveLength(2);
-  current = other;
+  current = jwt('ben');
   chat.change('a');
   socket().get({ type: 'resync', roomId: ROOM });
   await vi.advanceTimersByTimeAsync(60_000);

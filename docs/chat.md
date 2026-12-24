@@ -304,7 +304,7 @@ room.close();
   `invalid_token`, get a new one, because the cached one is not accepted any more. This happens when your server
   has a new key, and the client goes on by itself as soon as `token` returns one that is accepted.
 - **When somebody else signs in,** call `live.close()` and connect again. If `token` returns the token of another
-  person or space, the client sends nothing with it and is `stopped`, with the reason `different_identity`.
+  person, the client sends nothing with it and is `stopped`, with the reason `different_identity`.
 - **`onClosed`** with `room_not_found`: the room was deleted, or the person has lost access. Remove its messages from
   the screen. The next change in the room is what tells the service to look, so nothing says that access was lost
   while the room is quiet.

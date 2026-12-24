@@ -89,7 +89,7 @@ export class Room implements LiveRoom {
     private readonly work: Work,
     private readonly options: LiveRoomOptions,
     private readonly onEnd: (room: Room) => void,
-    /** Asks the service to open the room again. */
+    /** The service has less than what is known here. Resets this room wherever it is shown. */
     private readonly onReset: () => void,
   ) {}
 
@@ -98,12 +98,8 @@ export class Room implements LiveRoom {
     return Math.max(this.#synced ?? 0, this.#liveTo);
   }
 
-  /**
-   * The service sends every change after `lastNumber` from now on. `known` was the latest change
-   * here when the service was asked.
-   */
-  opened(lastNumber: number, known: number): void {
-    if (lastNumber < known) this.#reset();
+  /** The service sends every change after `lastNumber` from now on. */
+  opened(lastNumber: number): void {
     this.#liveFrom = lastNumber;
     this.#liveTo = lastNumber;
     this.load();
@@ -176,7 +172,7 @@ export class Room implements LiveRoom {
    * The service has less than what is known here: its database was restored from a backup. Its
    * numbers will be used again for other changes, so nothing from before can be kept.
    */
-  #reset(): void {
+  reset(): void {
     this.#generation += 1;
     this.#resets = Date.now() - this.#resetAt < FORGET_RESETS_MS ? this.#resets + 1 : 1;
     this.#resetAt = Date.now();
@@ -186,8 +182,6 @@ export class Room implements LiveRoom {
     this.#liveFrom = 0;
     this.#liveTo = 0;
     this.hasOlder = false;
-    // The service leaves out the numbers that it has sent already.
-    this.onReset();
   }
 
   async #loadPage(): Promise<void> {
@@ -210,7 +204,7 @@ export class Room implements LiveRoom {
     }
     const { items, nextCursor, lastNumber } = loaded.data;
     if (lastNumber < known) {
-      this.#reset();
+      this.onReset();
       return;
     }
     const isNew = this.#keep(items);
