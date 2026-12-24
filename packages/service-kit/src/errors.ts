@@ -50,7 +50,7 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   },
   content_missing: { status: 404, title: 'The storage has lost the content of this file' },
   credentials_required: { status: 401, title: 'The credentials this route needs are missing' },
-  empty_message: { status: 422, title: 'A message needs text or metadata' },
+  empty_message: { status: 422, title: 'A message needs text, attachments or metadata' },
   external_id_conflict: { status: 409, title: 'The external ID is already in use' },
   external_id_not_allowed: { status: 403, title: 'Only the server key can set an external ID' },
   file_already_uploaded: { status: 409, title: 'The file already has its content' },

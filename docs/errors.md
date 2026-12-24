@@ -64,7 +64,7 @@ Status 401. The route needs credentials that the request does not have. Some rou
 
 ## empty_message
 
-Status 422. After this edit, the message would have neither text nor metadata.
+Status 422. After this edit, the message would have no text, attachments or metadata.
 
 **What to do:** Keep one of them, or delete the message.
 

@@ -74,6 +74,10 @@ test('only accessible rooms in the space of the token are found', async () => {
   await putMember(db, server, other.id, 'ada', 'admin');
   const ids = [child.id, closed.id, other.id];
   expect(await accessibleRooms(db, as('ada', space), ids)).toEqual([child.id]);
+  // The server sees every room that exists.
+  const missing = '019b0000-0000-7000-8000-000000000000';
+  const found = await accessibleRooms(db, server, [...ids, missing]);
+  expect(found.sort()).toEqual([...ids].sort());
   expect(await directRooms(db, as('ada', space))).toEqual([
     { roomId: space.id, addedAt: expect.any(Date) },
   ]);

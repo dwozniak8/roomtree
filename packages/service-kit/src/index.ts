@@ -4,6 +4,9 @@ export { type Config, loadConfig, StartupError } from './config.js';
 export { ERRORS, type ErrorCode, HttpError } from './errors.js';
 export { acceptRawBody } from './raw-body.js';
 export {
+  attachment,
+  attachments,
+  idsQuery,
   metadata,
   name,
   noContent,
