@@ -14,12 +14,10 @@ RUN pnpm --filter @roomtree/sdk build
 RUN cp -r packages/sdk/dist examples/backend/page/sdk \
   && cp packages/sdk/node_modules/openapi-fetch/dist/index.mjs examples/backend/page/sdk/openapi-fetch.js \
   && cp docs/logo.svg examples/backend/page/
+RUN pnpm --filter roomtree-example-backend deploy --prod --legacy --ignore-scripts /out
 
 FROM node:24-alpine
 WORKDIR /app
-COPY examples/backend/package.json ./
-RUN npm install --omit=dev --ignore-scripts
-COPY examples/backend/server.js ./
-COPY --from=build /repo/examples/backend/page ./page
+COPY --from=build /out ./
 USER node
 CMD ["node", "server.js"]

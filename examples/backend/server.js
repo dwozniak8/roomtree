@@ -35,11 +35,18 @@ function send(response, statusCode, body) {
   response.end(body);
 }
 
+const hosts = ['localhost:3710', '127.0.0.1:3710'];
+
 async function route(request, response, url) {
   const { pathname, searchParams } = url;
   if (pathname === '/.well-known/jwks.json') {
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(keys));
+    return;
+  }
+  // A website that you visit can point its own name to this computer, and would then get tokens.
+  if (!hosts.includes(request.headers.host)) {
+    send(response, 421, 'Open http://localhost:3710/\n');
     return;
   }
   // Only for this example: anyone can get a token for any user, room and role. Your backend
