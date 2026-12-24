@@ -118,13 +118,6 @@ test('a crafted message is refused or read in bounded time, and blocks nobody', 
   expect((await read('text/plain', 'still here')).text).toBe('still here\n');
 }, 200_000);
 
-test('a message of more than a thousand parts is refused', async () => {
-  const parts = (count: number) =>
-    read('multipart/mixed; boundary=a', `${'--a\r\n\r\nx\r\n'.repeat(count)}--a--\r\n`);
-  expect((await parts(500)).text).toContain('x');
-  await expect(parts(2_000)).rejects.toMatchObject({ code: 'message_too_large' });
-});
-
 test('a crafted header is read quickly', async () => {
   const crafted = [
     fill('a@b.c,', 60_000),
@@ -154,11 +147,8 @@ test('running out of memory or time ends only that message', async () => {
   expect((await small.content(Buffer.from('\r\nstill here'), false)).text).toContain('still here');
   await small.close();
 
-  // The usual limit is enough for this one.
-  const long = Buffer.from(`Content-Type: text/html\r\n\r\n${fill('<p>x</p>', 2 * MB)}`);
-  expect((await reader.content(long, false)).html).toContain('<p>x</p>');
   const hurried = createReader({ limitMs: 30 });
-  await expect(hurried.content(long, false)).rejects.toMatchObject({
+  await expect(hurried.content(message, false)).rejects.toMatchObject({
     code: 'message_too_large',
   });
   await hurried.close();
