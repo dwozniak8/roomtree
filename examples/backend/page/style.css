@@ -483,6 +483,33 @@ button.letter:hover {
 .folder select {
   max-width: 260px;
 }
+dialog {
+  width: min(560px, 100vw - 32px);
+  max-height: calc(100vh - 32px);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+#task-form,
+#task-fields:not([hidden]),
+#task-new:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+#task-form label {
+  font-weight: 600;
+}
+#task-form input,
+#task-form select {
+  display: block;
+  width: 100%;
+  font-weight: 400;
+}
 #mail-form:not([hidden]) {
   display: grid;
   gap: 10px;
@@ -554,6 +581,85 @@ button.letter:hover {
 }
 #mail-content pre {
   white-space: pre-wrap;
+}
+#tasks-panel > .actions label {
+  flex-basis: 220px;
+}
+#tasks {
+  display: grid;
+  gap: 16px;
+}
+#tasks > li {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+#tasks .title {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 700;
+}
+#tasks input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  accent-color: var(--blue);
+}
+#tasks .description {
+  white-space: pre-wrap;
+}
+#tasks ul {
+  display: grid;
+  gap: 8px;
+}
+#tasks ul li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: center;
+  justify-content: space-between;
+}
+#tasks ul li > :first-child {
+  flex: 1 1 260px;
+}
+#tasks .thing {
+  padding: 8px 14px;
+  border-left: 4px solid var(--blue);
+  background: var(--tint);
+}
+#tasks figure img {
+  height: 112px;
+}
+#tasks .actions select {
+  max-width: 260px;
+}
+#tasks-note:empty {
+  display: none;
+}
+.task-mark {
+  margin-top: 4px;
+  font-size: 15px;
+}
+.task-state {
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--amber);
+  color: #0b0d12;
+  font-size: 14px;
+}
+#messages .link {
+  font-size: 14px;
+  font-weight: 500;
+}
+#messages .wanted {
+  border: 2px solid var(--amber);
+  border-radius: 8px;
 }
 .request {
   color: var(--soft);

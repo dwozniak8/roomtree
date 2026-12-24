@@ -29,6 +29,9 @@ Then open <http://localhost:3710>.
    to `general@example.test` with a file of the open room, and answer as Cleo. The mail server delivers only to `ada@example.test` and `general@example.test`, never to the internet.
 4. As Cleo, open General. The message is there, but the file is unavailable: it belongs to a room that
    she cannot see. In the Mail tab she finds only the mailbox of General.
+5. As Ada, open General and choose "Add to task" next to a message. Assign the task to Ben. He finds it in
+   his Tasks tab in any room, opens the message from it and finishes it. Add a file and a private email of
+   Ada to a task of General too: Cleo sees that the email is attached, but not what it says.
 
 The page uploads only its own two files. Next to what you do, it shows the HTTP requests and the answers.
 It leaves out the small ones in the background, such as for names and for marking messages as read.

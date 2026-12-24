@@ -1,6 +1,7 @@
-// Files of drive: saving our examples, showing them, and sending them to the chat.
+// Files of drive: saving our examples, showing them, and sending them to the chat or to a task.
 import { byId, el } from './dom.js';
 import { dataOf, explain } from './session.js';
+import { addToTask } from './task-form.js';
 
 /** The only files that this page uploads. */
 const EXAMPLES = [
@@ -100,7 +101,9 @@ function fileItem(view, file, showMessages) {
   });
   const requests = el('div');
   requests.dataset.requests = place;
-  const actions = el('div', { className: 'actions' }, el('label', {}, 'Send to ', target), send);
+  const task = addToTask(view, { type: 'drive.file', id: file.id }, file.name);
+  const label = el('label', {}, 'Send to ', target);
+  const actions = el('div', { className: 'actions' }, label, send, task);
   const item = el('li', { file }, preview(file), actions, status, requests);
   item.dataset.id = file.id;
   return item;

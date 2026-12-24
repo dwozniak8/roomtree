@@ -1,15 +1,17 @@
 // The example page. Start reading here: `openPerson` signs someone in and `openRoom` shows a room.
 import { byId, el } from './dom.js';
 import { refreshFiles, saveExamples } from './files.js';
-import { closeMail, refreshMail } from './mail.js';
+import { closeMail, openEmail, refreshMail } from './mail.js';
 import { prepareForm } from './mail-form.js';
 import { refreshMessages, sendMessage } from './messages.js';
 import { people, prepareRooms, savePerson, withoutCopies } from './people.js';
 import { clearRequests } from './requests.js';
 import { dataOf, explain, openSession, tokenPath } from './session.js';
+import { closeTaskForm, openTaskForm, prepareTaskForm } from './task-form.js';
+import { closeTasks, refreshTasks } from './tasks.js';
 
 const SECONDS_BETWEEN_NEWS = 3;
-const TABS = ['chat', 'drive', 'mail'];
+const TABS = ['chat', 'drive', 'mail', 'tasks'];
 
 /** What is on the screen: a session, its rooms and one room. `isOver` stops work for an old view. */
 let view = { isOver: true };
@@ -22,6 +24,8 @@ function replaceView(next) {
   byId('messages').replaceChildren();
   byId('files').replaceChildren();
   closeMail();
+  closeTasks();
+  closeTaskForm();
   for (const status of document.querySelectorAll('[role=status]')) status.replaceChildren();
   return view;
 }
@@ -128,9 +132,11 @@ async function refreshUnread(mine) {
   }
 }
 
-function openRoom(session, rooms, room) {
-  const mine = replaceView({ session, rooms, room, readNumber: 0 });
+/** `wanted` is a message that a task points to. */
+function openRoom(session, rooms, room, wanted) {
+  const mine = replaceView({ session, rooms, room, wanted, readNumber: 0, changes: 0 });
   Object.assign(mine, { messages: new Map(), files: new Map(), names: new Map() });
+  Object.assign(mine, { tasksOf: new Map(), things: new Map(), members: new Map() });
   byId('room-title').textContent = room.name;
   byId('text-label').textContent = `Message to ${room.name}`;
   for (const button of byId('rooms').querySelectorAll('button')) {
@@ -153,6 +159,7 @@ async function refresh() {
     if (tab === 'chat') await refreshMessages(mine);
     if (tab === 'drive') await refreshFiles(mine, showInChat);
     if (tab === 'mail') await refreshMail(mine);
+    if (tab === 'tasks') await refreshTasks(mine, { message: showMessage, email: showEmail });
   } finally {
     // Chat can count while another service is not available.
     if (!mine.isOver) await refreshUnread(mine);
@@ -166,13 +173,24 @@ function showInChat(room) {
   byId('chat-tab').focus();
 }
 
+function showMessage(room, message) {
+  const { session, rooms } = view;
+  openTab('chat');
+  openRoom(session, rooms, room, message);
+}
+
+function showEmail(reference) {
+  openTab('mail');
+  void run(byId('work-status'), () => openEmail(view, reference));
+}
+
 function openTab(name) {
   tab = name;
   for (const one of TABS) {
     const button = byId(`${one}-tab`);
     button.ariaSelected = String(one === name);
     button.tabIndex = one === name ? 0 : -1;
-    byId(one).hidden = one !== name;
+    document.querySelector(`[aria-labelledby="${one}-tab"]`).hidden = one !== name;
   }
 }
 
@@ -238,6 +256,26 @@ byId('save-files').addEventListener('click', async ({ target }) => {
 });
 
 prepareForm((mine) => run(byId('work-status'), () => refreshMail(mine)));
+
+prepareTaskForm({
+  onSaved: (mine) => (mine.isOver ? undefined : run(byId('work-status'), refresh)),
+  onShow: () => {
+    byId('task-scope').value = 'room';
+    byId('task-state').value = 'todo';
+    openTab('tasks');
+    byId('tasks-tab').focus();
+    if (view.room) void run(byId('work-status'), refresh);
+  },
+});
+byId('new-task').addEventListener('click', ({ target }) => {
+  if (view.room) openTaskForm(view, { button: target });
+});
+for (const id of ['task-scope', 'task-state']) {
+  byId(id).addEventListener('change', () => {
+    byId('task-status').textContent = '';
+    if (view.room) void run(byId('work-status'), refresh);
+  });
+}
 
 /** Prepares the rooms once, or again after a failure. */
 let preparing;

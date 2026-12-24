@@ -2,13 +2,16 @@
 import { byId, el } from './dom.js';
 import { hasFreshLinks, preview } from './files.js';
 import { dataOf } from './session.js';
+import { addToTask } from './task-form.js';
 
 /** The kind of attachment that this page can show. Your application can have more. */
 const FILE = 'drive.file';
+/** What a message is when it is attached to a task. */
+const MESSAGE = 'chat.message';
 
 /** Loads the latest messages, and later only what has changed since. */
 export async function refreshMessages(view) {
-  const { chat, drive } = view.session.start('messages');
+  const { chat, drive, tasks } = view.session.start('messages');
   const path = { id: view.room.id };
   const load = (query) => dataOf(chat.GET('/v1/rooms/{id}/messages', { params: { path, query } }));
   const isFirst = view.lastNumber === undefined;
@@ -23,11 +26,13 @@ export async function refreshMessages(view) {
   if (view.isOver) return;
   addMessages(view, changed);
   view.lastNumber = lastNumber;
+  if (isFirst && view.wanted) showWanted(view);
   // The messages are visible already. What fails here is tried again in the next round.
   const results = await Promise.allSettled([
     markRead(view),
     loadNames(view),
     loadFiles(view, drive),
+    loadTasks(view, tasks),
   ]);
   const failed = results.find(({ status }) => status === 'rejected');
   if (failed) throw failed.reason;
@@ -69,10 +74,45 @@ function draw(view, messages) {
     const item = messageItem(view, message);
     const items = [...list.children];
     const old = items.find(({ dataset }) => dataset.id === message.id);
-    if (old) old.replaceWith(item);
-    else list.insertBefore(item, items.find((one) => one.dataset.number > message.number) ?? null);
+    if (old) {
+      const { activeElement } = document;
+      const source = old.contains(activeElement) && activeElement.dataset.source;
+      const isFocused = old === activeElement;
+      old.replaceWith(item);
+      if (source) item.querySelector(`[data-source="${CSS.escape(source)}"]`)?.focus();
+      if (isFocused) item.focus();
+    } else
+      list.insertBefore(item, items.find((one) => one.dataset.number > message.number) ?? null);
   }
   if (isAtEnd) log.scrollTop = log.scrollHeight;
+}
+
+/** Shows the message of a task. It can be older than the messages that this page loads. */
+function showWanted(view) {
+  addMessages(view, [view.wanted]);
+  const items = [...byId('messages').children];
+  const item = items.find(({ dataset }) => dataset.id === view.wanted.id);
+  item?.scrollIntoView({ block: 'center' });
+  item?.focus({ preventScroll: true });
+}
+
+/** Asks once for the tasks of all messages on the screen, and shows them next to the messages. */
+async function loadTasks(view, tasks) {
+  const messages = [...view.messages.values()].filter(({ deletedAt }) => !deletedAt).slice(-100);
+  if (!messages.length) return;
+  const attachment = messages.map(({ id }) => `${MESSAGE}:${id}`);
+  const query = { attachment, limit: 200 };
+  const { items } = await dataOf(tasks.GET('/v1/tasks', { params: { query } }));
+  if (view.isOver) return;
+  const changed = messages.filter((message) => {
+    const isAttached = ({ type, id }) => type === MESSAGE && id === message.id;
+    const found = items.filter(({ attachments }) => attachments.some(isAttached));
+    const before = JSON.stringify(view.tasksOf.get(message.id) ?? []);
+    const now = found.map(({ id, title, state }) => ({ id, title, state }));
+    view.tasksOf.set(message.id, now);
+    return JSON.stringify(now) !== before;
+  });
+  draw(view, changed);
 }
 
 const fileIds = (message) =>
@@ -131,6 +171,19 @@ function messageItem(view, message) {
   if (deletedAt) item.append(el('p', { className: 'missing', textContent: 'Deleted' }));
   if (text) item.append(el('p', { textContent: text }));
   for (const attachment of attachments) item.append(attachmentBox(view, attachment));
+  for (const { title, state } of view.tasksOf.get(message.id) ?? []) {
+    const label = el('span', {
+      className: 'task-state',
+      textContent: state === 'done' ? 'Done' : 'To do',
+    });
+    item.append(el('p', { className: 'task-mark' }, label, ` ${title}`));
+  }
+  if (!deletedAt) {
+    const button = addToTask(view, { type: MESSAGE, id: message.id }, text);
+    button.className = 'link';
+    item.append(button);
+  }
+  if (message.id === view.wanted?.id) Object.assign(item, { tabIndex: -1 }).classList.add('wanted');
   Object.assign(item.dataset, { id: message.id, number: message.number });
   return item;
 }
