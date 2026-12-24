@@ -19,12 +19,20 @@ const noLists = (page) =>
 test('messages, edits, deletions and unread counts arrive without asking', async () => {
   const [ada, ben] = [await open('Ada'), await open('Ben')];
   await openRoom(ada, 'Management');
+  await write(ada, unique('Old'));
+  // Ben reads this, and what other tests have left there.
+  const roomId = await room(ben, 'Management').getAttribute('data-room-id');
+  const isRead = ben.waitForResponse(`**/v1/rooms/${roomId}/read`);
+  await openRoom(ben, 'Management');
+  await isRead;
   await openRoom(ben, 'General');
   await Promise.all([isLive(ada), isLive(ben)]);
-  await write(ada, unique('Before'));
+  await ben.getByRole('button', { name: 'Management, private', exact: true }).waitFor();
+  const before = unique('Before');
+  await write(ada, before);
   await room(ben, 'Management, private, 1 unread').waitFor();
   await openRoom(ben, 'Management');
-  await room(ben, 'Management, private').waitFor();
+  await message(ben, before).waitFor();
   await Promise.all([noLists(ada), noLists(ben)]);
 
   const text = unique('Frist');
@@ -39,11 +47,11 @@ test('messages, edits, deletions and unread counts arrive without asking', async
   // Only the author can change it.
   expect(await message(ben, corrected).getByRole('button', { name: 'Edit' }).count()).toBe(0);
 
-  const before = await ben.getByRole('log').getByText('Deleted').count();
+  const deleted = await ben.getByRole('log').getByText('Deleted').count();
   await message(ada, corrected).getByRole('button', { name: 'Delete' }).click();
   await message(ada, corrected).getByRole('button', { name: 'Delete for everyone?' }).click();
   await message(ben, corrected).waitFor({ state: 'detached' });
-  await expect.poll(() => ben.getByRole('log').getByText('Deleted').count()).toBe(before + 1);
+  await expect.poll(() => ben.getByRole('log').getByText('Deleted').count()).toBe(deleted + 1);
 
   await tab(ben, 'Drive').click();
   await write(ada, unique('Count'));

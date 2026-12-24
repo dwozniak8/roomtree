@@ -171,7 +171,8 @@ test('a late answer does not appear in another room', async () => {
   const asked = page.waitForRequest(messages);
   await openRoom(page, 'General');
   await asked;
-  await openRoom(page, 'Management');
+  // Other tests count the unread messages of the other rooms.
+  await openRoom(page, 'acme');
   const answered = page.waitForResponse(messages);
   answer();
   const late = await answered;
