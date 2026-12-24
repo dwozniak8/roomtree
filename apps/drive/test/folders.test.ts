@@ -282,11 +282,15 @@ test('requests that wait for one room leave connections for the others', async (
   const id = await folder(ada, 'a');
   const files = await Promise.all(names(4).map((name) => drive.upload(ada, room, name)));
   const other = (await drive.server('POST', `/v1/rooms/${space}/children`, { name: 'B' })).body.id;
+  const [start, end] = [room.slice(0, 24), room.slice(24)];
+  // However the ID is written, it is one room.
+  const ids = [room, room.toUpperCase(), start.toUpperCase() + end, start + end.toUpperCase()];
   const statuses = await whileLocked(room, async () => {
     const waiting = Array.from({ length: 40 }, (_, index) => {
+      const url = `/v1/rooms/${ids[(index >> 2) % 4]}`;
       const change = [
-        () => ada('POST', `/v1/rooms/${room}/files`, { name: 'x', size: 1, folderPath: ['b'] }),
-        () => ada('POST', `/v1/rooms/${room}/folders`, { name: `c${index}` }),
+        () => ada('POST', `${url}/files`, { name: 'x', size: 1, folderPath: ['b'] }),
+        () => ada('POST', `${url}/folders`, { name: `c${index}` }),
         () => ada('PATCH', `/v1/files/${files[index % 4]?.id}`, { folderId: id }),
         () => ada('DELETE', `/v1/folders/${id}`),
       ][index % 4] as () => Promise<{ status: number }>;
@@ -309,6 +313,65 @@ test('requests that wait for one room leave connections for the others', async (
   });
   expect(new Set(statuses)).toEqual(new Set([503]));
   expect((await ada('POST', `/v1/rooms/${room}/folders`, { name: 'later' })).status).toBe(201);
+});
+
+test('uploads are finished while other requests wait for the room', async () => {
+  const { room, as, create, announce } = await setUp();
+  const ada = as('ada');
+  const ids = await Promise.all(names(20).map(async () => (await announce(ada)).body.id));
+  let waiting: Promise<{ status: number }>[] = [];
+  await whileLocked(room, async () => {
+    waiting = names(20).map((name) => create(ada, name));
+    await sleep(300);
+    const start = performance.now();
+    const sent = await Promise.all(ids.map((id) => drive.send(ada, id, 'x')));
+    expect(new Set(sent.map(({ status }) => status))).toEqual(new Set([200]));
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+  expect(new Set((await Promise.all(waiting)).map(({ status }) => status))).toEqual(new Set([201]));
+  await expectConsistent();
+});
+
+test('access is checked again after waiting for a file', async () => {
+  const { id: space, room, as, announce } = await setUp({ ada: 'member', eve: 'admin' });
+  const [ada, eve] = [as('ada'), as('eve')];
+  const { id } = (await announce(ada)).body;
+  const whileWaiting = async (
+    requests: () => Promise<{ status: number; body: unknown }>[],
+    change: () => Promise<unknown>,
+  ) => {
+    let waiting: ReturnType<typeof requests> = [];
+    await drive.db.transaction(async (tx) => {
+      await tx.execute(sql`select id from files where id = ${id} for update`);
+      waiting = requests();
+      await sleep(300);
+      await change();
+    });
+    return Promise.all(waiting);
+  };
+  const member = `/v1/rooms/${space}/members`;
+  const all = (who: typeof ada) => [
+    who('PATCH', `/v1/files/${id}`, { name: 'y' }),
+    who('PATCH', `/v1/files/${id}`, { folderId: null }),
+    who('DELETE', `/v1/files/${id}`),
+  ];
+  const removed = await whileWaiting(
+    () => [...all(ada), drive.send(ada, id, 'x')],
+    () => drive.server('DELETE', `${member}/ada`),
+  );
+  expect(removed).toMatchObject(Array(4).fill(problem(404, 'file_not_found')));
+
+  await drive.server('PUT', `${member}/ada`, { role: 'member' });
+  expect((await drive.send(ada, id, 'x')).status).toBe(200);
+  // An admin who is only a member now can no longer change the files of others.
+  const demoted = await whileWaiting(
+    () => all(eve),
+    () => drive.server('PUT', `${member}/eve`, { role: 'member' }),
+  );
+  expect(demoted).toMatchObject(Array(3).fill(problem(403, 'not_file_uploader')));
+  const { body } = await ada('GET', `/v1/rooms/${room}/files`);
+  expect(body.items).toMatchObject([{ id, name: 'x' }]);
+  await expectConsistent();
 });
 
 test('requests that wait for a file that is locked leave connections for the others', async () => {

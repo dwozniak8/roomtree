@@ -17,8 +17,11 @@ import { deletedRooms } from './schema.js';
 /** A transaction, as opposed to a database, where every statement stands alone. */
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
-/** How many of the 10 connections of a replica the changes in one room can take. */
-const CONNECTIONS = 4;
+/**
+ * How many of the 10 connections of a replica one room can take. Uploads that are being finished do
+ * not need the lock of the room, so they do not queue behind the changes that wait for it.
+ */
+const CONNECTIONS = { change: 4, upload: 2 };
 /** How long a change waits for the others in its room. */
 const WAIT_MS = 5_000;
 const LOCK_TIMEOUT = '55P03';
@@ -34,9 +37,10 @@ export async function inRoom<T>(
   db: Database,
   roomId: string,
   change: (tx: Transaction) => Promise<T>,
+  kind: keyof typeof CONNECTIONS = 'change',
 ): Promise<T> {
-  const key = roomId.toLowerCase();
-  const room = busyRooms.get(key) ?? { limit: pLimit(CONNECTIONS), changes: 0 };
+  const key = `${kind} ${roomId.toLowerCase()}`;
+  const room = busyRooms.get(key) ?? { limit: pLimit(CONNECTIONS[kind]), changes: 0 };
   busyRooms.set(key, room);
   room.changes += 1;
   const deadline = performance.now() + WAIT_MS;

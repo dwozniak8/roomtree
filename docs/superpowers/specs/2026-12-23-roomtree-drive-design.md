@@ -106,8 +106,8 @@ A folder organises the files of one room. It has no permissions of its own: whoe
 - File names are not unique. Two people can upload `notes.pdf` to one folder, and pasted images are often all called `image.png`.
 - Folders can be nested 32 levels deep.
 - Creating, moving and deleting folders takes a lock on the room, an advisory lock of PostgreSQL. Adding a file, or moving one, takes the same lock as a shared one. Two moves at once therefore cannot make a folder its own ancestor, and no file can land in a folder that is being deleted.
-- After waiting for the lock, a request checks the role again.
-- The changes in one room use at most 4 of the 10 database connections of a replica. A change that has waited 5 seconds for others is answered with `503 service_unavailable`.
+- After waiting for the lock or for a file, a request checks the role again.
+- The changes in one room use at most 4 of the 10 database connections of a replica, and uploads that are being finished 2 more. A change that has waited 5 seconds for others is answered with `503 service_unavailable`.
 
 | Endpoint | Action | Who |
 |---|---|---|

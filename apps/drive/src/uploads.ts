@@ -5,7 +5,7 @@ import { HttpError } from '@roomtree/service-kit';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { discardObject } from './cleanup.js';
 import { authorizeUploader, type Drive, type File } from './files.js';
-import { authorizeAgain, hideRoom, inRoom } from './rooms.js';
+import { authorizeAgain, hideRoom, inRoom, type Transaction } from './rooms.js';
 import { files, now, objects } from './schema.js';
 import { receive } from './transfer.js';
 
@@ -40,10 +40,7 @@ export async function uploadContent(
   );
   try {
     if (file.sha256 !== null && file.sha256 !== sha256) throw new HttpError('checksum_mismatch');
-    await authorizeAgain(drive.core, actor, file.roomId, 'member').catch((error) => {
-      throw hideRoom(error, 'file_not_found');
-    });
-    return await finish(drive, file, objectId, sha256);
+    return await finish(drive, actor, file, objectId, sha256);
   } catch (error) {
     // Only speeds up the cleanup, so a failure here must not hide the first one.
     await discardObject(db, objectId).catch(() => {});
@@ -53,18 +50,23 @@ export async function uploadContent(
 
 /** Connects the object to its file. From then on, others see the file. */
 async function finish(
-  { db }: Drive,
+  { core, db }: Drive,
+  actor: Actor,
   { id, roomId }: File,
   objectId: string,
   sha256: string,
 ): Promise<File> {
-  return inRoom(db, roomId, async (tx) => {
+  const connect = async (tx: Transaction) => {
     const [current] = await tx
       .select({ uploadedAt: files.uploadedAt })
       .from(files)
       .where(eq(files.id, id))
       .for('update');
     if (!current) throw new HttpError('file_not_found');
+    // The person may have lost access during the upload.
+    await authorizeAgain(core, actor, roomId, 'member').catch((error) => {
+      throw hideRoom(error, 'file_not_found');
+    });
     if (current.uploadedAt) throw new HttpError('file_already_uploaded');
     const { rowCount } = await tx
       .update(objects)
@@ -80,5 +82,6 @@ async function finish(
       .where(eq(files.id, id))
       .returning();
     return file as File;
-  });
+  };
+  return inRoom(db, roomId, connect, 'upload');
 }

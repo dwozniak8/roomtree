@@ -17,7 +17,7 @@ import type { Connected } from './connect.js';
 import { assertFolder, inFolder, type Place } from './folders.js';
 import type { LinkClaims } from './links.js';
 import { removeFiles } from './removal.js';
-import { authorizeAgain, hideRoom, inRoom, lockExistingRoom } from './rooms.js';
+import { authorizeAgain, hideRoom, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, now, spaceUsage } from './schema.js';
 
 export interface Drive extends Connected {
@@ -90,6 +90,23 @@ async function authorizeChange(
   const { file, role } = await authorizeFile(drive, actor, id);
   if (role !== 'admin') assertUploader(file, actor, role);
   return file;
+}
+
+/**
+ * Locks the row of a file and then checks again whether the actor may change or delete it. While
+ * the request was waiting, the person may have been removed, or an admin may have become a member.
+ */
+async function lockForChange(
+  core: Database,
+  tx: Transaction,
+  actor: Actor,
+  { id, roomId }: File,
+): Promise<void> {
+  await tx.select({ id: files.id }).from(files).where(eq(files.id, id)).for('update');
+  await authorizeAgain(core, actor, roomId, 'member').catch((error) => {
+    throw hideRoom(error, 'file_not_found');
+  });
+  await authorizeChange({ core, db: tx }, actor, id);
 }
 
 async function reserve(tx: Db, spaceId: string, size: number, limit: number | null) {
@@ -227,19 +244,16 @@ export async function updateFile(
   { name, metadata, folderId }: FilePatch,
 ): Promise<File> {
   if (metadata) assertMetadataSize(metadata);
-  const { roomId } = await authorizeChange(drive, actor, id);
+  const before = await authorizeChange(drive, actor, id);
+  const { roomId } = before;
   const file = await inRoom(drive.db, roomId, async (tx) => {
     if (folderId !== undefined) {
-      try {
-        await lockExistingRoom(tx, roomId, 'share');
-        await authorizeAgain(drive.core, actor, roomId, 'member');
-      } catch (error) {
+      await lockExistingRoom(tx, roomId, 'share').catch((error) => {
         throw hideRoom(error, 'file_not_found');
-      }
-      // An admin may have become a member, who can only move their own files.
-      await authorizeChange({ core: drive.core, db: tx }, actor, id);
-      if (folderId !== null) await assertFolder(tx, roomId, folderId);
+      });
     }
+    await lockForChange(drive.core, tx, actor, before);
+    if (folderId) await assertFolder(tx, roomId, folderId);
     const [updated] = await tx
       .update(files)
       .set({ name, metadata, folderId, updatedAt: now as never })
@@ -253,9 +267,11 @@ export async function updateFile(
 
 /** Deletes a file for good. */
 export async function deleteFile(drive: Drive, actor: Actor, id: string): Promise<void> {
-  const { roomId } = await authorizeChange(drive, actor, id);
-  const removed = await inRoom(drive.db, roomId, (tx) => removeFiles(tx, eq(files.id, id)));
-  if (!removed) throw notFound();
+  const file = await authorizeChange(drive, actor, id);
+  await inRoom(drive.db, file.roomId, async (tx) => {
+    await lockForChange(drive.core, tx, actor, file);
+    await removeFiles(tx, eq(files.id, id));
+  });
 }
 
 export async function getUsage({ core, db, maxSpaceBytes }: Drive, actor: Actor, spaceId: string) {
