@@ -89,7 +89,7 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
           if (clear === null) throw unavailable(account, 'No key can decrypt the password');
           return open(settings, username, clear, limitMs);
         },
-        validate: isUsable,
+        validate: (client) => client.usable,
         destroy: (client) => client.close(),
       }),
     };
@@ -130,12 +130,12 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
         client = await acquiring.promise;
         const result = await until(deadline, work(client));
         // Most commands then return an empty result instead of failing.
-        if (!isUsable(client)) throw failures.get(client) ?? new Error();
+        if (!client.usable) throw failures.get(client) ?? new Error();
         return result;
       } catch (error) {
         if (error instanceof HttpError) throw error;
         // Without a connection, the package returns less than its types promise.
-        const isLost = client && !isUsable(client);
+        const isLost = client && !client.usable;
         // Nobody knows what the server will still send.
         client?.close();
         // A mistake of ours, not of the server.
@@ -173,9 +173,6 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
 function end({ pool }: Connections): void {
   pool.destroy().catch(() => {});
 }
-
-/** The package still calls a connection usable after the server has said goodbye. */
-const isUsable = ({ usable, state, states }: ImapFlow) => usable && state !== states.LOGOUT;
 
 /** Why a connection was lost. */
 const failures = new WeakMap<ImapFlow, unknown>();
