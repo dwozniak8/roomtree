@@ -14,6 +14,7 @@ beforeAll(async () => {
 });
 afterAll(() => db.$client.end());
 
+const UNREAD = 'x'.repeat(7);
 const idOf = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 /** Stores texts of these sizes and loads a page of them. Gives their numbers. */
@@ -26,7 +27,9 @@ async function page(sizes: number[], limit: number) {
   }
   const candidates = sql`select id, row_number() over (order by id) from things
     order by id limit ${limit + 1}`;
-  const chosen = fitting(things, candidates, jsonSize(things), limit);
+  // Fails for a row that should not be measured any more.
+  const size = sql`${jsonSize(things)} / case ${things.text} when ${UNREAD} then 0 else 1 end`;
+  const chosen = fitting(things, candidates, size, limit);
   const rows = await db
     .select({ id: things.id, more: chosen.more })
     .from(things)
@@ -46,7 +49,7 @@ test('a page ends before the row that does not fit, and is never empty', async (
   expect(await page([third, third, third], 5)).toEqual({ found: [0, 1, 2], more: false });
   expect(await page([third, third, third + 1000, 1], 5)).toEqual({ found: [0, 1], more: true });
   const tooLarge = MAX_PAGE_BYTES + 1;
-  expect(await page([tooLarge, 1], 5)).toEqual({ found: [0], more: true });
-  expect(await page([1, tooLarge, 1], 5)).toEqual({ found: [0], more: true });
+  expect(await page([tooLarge, UNREAD.length], 5)).toEqual({ found: [0], more: true });
+  expect(await page([1, tooLarge, UNREAD.length], 5)).toEqual({ found: [0], more: true });
   expect(await page([1, tooLarge], 1)).toEqual({ found: [0], more: true });
 });

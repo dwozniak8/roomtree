@@ -36,6 +36,8 @@ async function lists(options: Partial<TurnOptions> = {}) {
     await app.close();
     await db.$client.end();
   });
+  const connections: Socket[] = [];
+  app.server.on('connection', (socket: Socket) => connections.push(socket));
   await app.listen({ host: '127.0.0.1', port: 0 });
   const { port } = app.server.address() as { port: number };
   const headers = async (sub: string): Promise<Record<string, string>> => {
@@ -45,6 +47,7 @@ async function lists(options: Partial<TurnOptions> = {}) {
   };
   return {
     seen,
+    connections,
     running: () => running,
     /** Lets no list end until the returned function is called. */
     pause: () => {
@@ -168,6 +171,15 @@ test('who waits for a second place gives the first one back', async () => {
   expect(await get('ada', '/v1/small')).toBe(200);
   goOn();
   expect(await Promise.all(all)).toEqual([200, 200, 200, 200]);
+});
+
+test('a connection that stays open keeps nothing of its earlier requests', async () => {
+  const { connections, get } = await lists();
+  expect(await get('ada')).toBe(200);
+  const listeners = () => connections.map((socket) => socket.listenerCount('close'));
+  const before = listeners();
+  for (let round = 0; round < 5; round += 1) expect(await get('ada')).toBe(200);
+  await expect.poll(listeners).toEqual(before);
 });
 
 test('no work is done for somebody who left while waiting', async () => {
