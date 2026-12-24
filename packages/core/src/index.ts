@@ -21,7 +21,9 @@ export {
   accessibleRooms,
   directRooms,
   readableRooms,
+  roomReaders,
   type UserAccess,
+  unwelcomeUsers,
   usersWithAccess,
 } from './lookup.js';
 export { listMembers, type Member, putMember, removeMember } from './members.js';

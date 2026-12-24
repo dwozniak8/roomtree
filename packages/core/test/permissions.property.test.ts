@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Role } from '../src/access.js';
 import type { Database } from '../src/db.js';
-import { readableRooms } from '../src/lookup.js';
+import { readableRooms, usersWithAccess } from '../src/lookup.js';
 import { putMember, removeMember } from '../src/members.js';
 import {
   createChild,
@@ -100,6 +100,17 @@ test('permissions match the reference model', { timeout: 180_000 }, async () => 
           await deleteRoom(db, server, room.id);
           rooms = rooms.filter((other) => !isInside(other, room));
         }
+      }
+
+      for (const room of rooms) {
+        const found = await usersWithAccess(db, room.id, [...USERS, 'nobody']);
+        const expected = USERS.map((userId) => [userId, modelRole(room, userId)] as const);
+        expect(new Map(found.map(({ userId, role }) => [userId, role]))).toEqual(
+          new Map(expected.filter(([, role]) => role)),
+        );
+        // Only a role in this very room has a time.
+        const direct = found.filter(({ addedAt }) => addedAt).map(({ userId }) => userId);
+        expect(direct.toSorted()).toEqual([...room.roles.keys()].toSorted());
       }
 
       for (const userId of USERS) {

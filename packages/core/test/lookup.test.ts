@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Database } from '../src/db.js';
 import { resolveIdentity } from '../src/identity.js';
-import { accessibleRooms, directRooms, readableRooms, usersWithAccess } from '../src/lookup.js';
+import {
+  accessibleRooms,
+  directRooms,
+  readableRooms,
+  roomReaders,
+  unwelcomeUsers,
+  usersWithAccess,
+} from '../src/lookup.js';
 import { putMember, removeMember } from '../src/members.js';
 import { createChild, createSpace, type Room } from '../src/rooms.js';
 import { deleteUser, putUser } from '../src/users.js';
@@ -65,6 +72,9 @@ test('disabled and deleted people have no access', async () => {
   await putUser(db, 'cleo', { name: 'cleo', disabled: true });
   await deleteUser(db, 'dan');
   expect(await usersWithAccess(db, id, ['cleo', 'dan'])).toEqual([]);
+  const all = ['ada', 'cleo', 'dan', 'nobody'];
+  expect((await unwelcomeUsers(db, all)).toSorted()).toEqual(['cleo', 'dan', 'nobody']);
+  expect(await unwelcomeUsers(db, [])).toEqual([]);
 });
 
 test('only accessible rooms in the space of the token are found', async () => {
@@ -86,4 +96,14 @@ test('only accessible rooms in the space of the token are found', async () => {
   expect(await directRooms(db, as('ada', space))).toEqual([
     { roomId: space.id, addedAt: expect.any(Date) },
   ]);
+});
+
+test('the readers of a room come with its space, and a missing room has none', async () => {
+  const { id } = await createChild(db, server, space.id, { name: 'Readers' });
+  expect(await roomReaders(db, id, ['ada', 'nobody'])).toEqual({
+    spaceId: space.id,
+    readers: [{ userId: 'ada', role: 'member', addedAt: null }],
+  });
+  expect(await roomReaders(db, id, [])).toEqual({ spaceId: space.id, readers: [] });
+  expect(await roomReaders(db, '019b0000-0000-7000-8000-000000000000', ['ada'])).toBeUndefined();
 });
