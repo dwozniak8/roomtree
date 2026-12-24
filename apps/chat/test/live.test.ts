@@ -164,7 +164,7 @@ test('a newer token extends the connection, but not for somebody else or another
   const { externalId } = (await chat.server('GET', `/v1/rooms/${one.id}`)).body;
   // The service accepts a token for 30 seconds longer.
   const soon = () => {
-    const exp = Math.floor(Date.now() / 1000) - 28;
+    const exp = Math.floor(Date.now() / 1000) - 22;
     return chat.issuer.sign({ sub: 'ada', name: 'ada', roomId: externalId, exp });
   };
   const [expiring, extended] = [await connect(), await connect()];

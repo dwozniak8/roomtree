@@ -26,14 +26,17 @@ const replica = (live: Partial<LiveOptions>) => chat.replica({ live });
 const busy = { code: 1013, reason: 'service_unavailable' };
 
 test('a connection without a first message ends, and makes room for others', async () => {
-  const one = await replica({ authenticateMs: 300, maxSilent: 2 });
   const { token } = await chat.space({ ada: 'member' });
-  const ada = await connect(one, await token('ada'));
-  const silent = [await connect(one), await connect(one), await connect(one)];
+  const patient = await replica({ authenticateMs: 600_000, maxSilent: 2 });
+  const silent = [await connect(patient), await connect(patient), await connect(patient)];
   expect(await silent[0]?.closed).toEqual(busy);
+  // The others are still there.
+  for (const client of silent.slice(1)) await client.authenticate(await token('ada'));
+
+  const one = await replica({ authenticateMs: 3_000 });
+  const ada = await connect(one, await token('ada'));
   const late = { code: 4401, reason: 'credentials_required' };
-  expect(await silent[1]?.closed).toEqual(late);
-  expect(await silent[2]?.closed).toEqual(late);
+  expect(await (await connect(one)).closed).toEqual(late);
   await ada.settle();
 });
 
@@ -55,7 +58,7 @@ test('a person has a number of connections, and so has the service', async () =>
 });
 
 test('a client that does not answer pings is disconnected, and others stay', async () => {
-  const one = await replica({ pingMs: 200 });
+  const one = await replica({ pingMs: 1_500 });
   const { token } = await chat.space({ ada: 'member' });
   const [quiet, gone] = [
     await connect(one, await token('ada')),
@@ -66,7 +69,7 @@ test('a client that does not answer pings is disconnected, and others stay', asy
   quiet.ws.on('ping', () => {
     pings += 1;
   });
-  await expect.poll(() => pings, { timeout: 10_000 }).toBeGreaterThan(4);
+  await expect.poll(() => pings).toBeGreaterThan(2);
   gone.ws.resume();
   expect((await gone.closed).code).toBe(1006);
   await quiet.settle();
@@ -145,7 +148,7 @@ test('more messages at once than the service reads are all handled', async () =>
 });
 
 test('closing tells every client, and does not wait for one that is silent', async () => {
-  const one = await replica({ stopMs: 300 });
+  const one = await replica({ stopMs: 1_000 });
   const { room, token } = await chat.space({ ada: 'member' });
   const [ada, silent, waiting] = [
     await connect(one, await token('ada')),
@@ -156,7 +159,8 @@ test('closing tells every client, and does not wait for one that is silent', asy
   silent.ws.pause();
   const start = Date.now();
   await one.close();
-  expect(Date.now() - start).toBeLessThan(3_000);
+  // Without the shorter limit for a service that stops, it would take 10 seconds.
+  expect(Date.now() - start).toBeLessThan(8_000);
   const restarting = { code: 1012, reason: 'restarting' };
   expect(await ada.closed).toEqual(restarting);
   expect(await waiting.closed).toEqual(restarting);

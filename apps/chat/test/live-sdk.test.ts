@@ -1,5 +1,4 @@
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
-import { setTimeout as sleep } from 'node:timers/promises';
 import {
   connectChat,
   type LiveChat,
@@ -12,10 +11,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ServerMessage } from '../src/live/protocol.js';
 import { type TestChat, testChat } from './helpers.js';
 
+/** Tests find the connections for notices by their last query, which a probe would replace. */
+const NEVER = 600_000;
+
 let chat: TestChat;
 const clients: LiveChat[] = [];
 beforeEach(async () => {
-  chat = await testChat({ countMs: 50, retryMs: [50, 200] });
+  chat = await testChat({ countMs: 50, retryMs: [50, 200], probeMs: NEVER });
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -30,6 +32,7 @@ function open(baseUrl: string, token: () => Promise<string>, options: Partial<Li
 }
 
 const SLOW = { timeout: 25_000 };
+const VERY_SLOW = { timeout: 50_000 };
 
 /** What the database has, in the form of the SDK. */
 async function stored(room: string): Promise<Message[]> {
@@ -110,7 +113,9 @@ test('two people see the messages and unread counts of each other', async () => 
 test('nothing is lost with many writers, two replicas and every kind of failure', async () => {
   const people = { ada: 'member', ben: 'viewer' };
   const { room, as, token } = await chat.space(people);
-  const other = await chat.replica({ live: { retryMs: [50, 200], changesPerTurn: 5 } });
+  const other = await chat.replica({
+    live: { retryMs: [50, 200], changesPerTurn: 5, probeMs: NEVER },
+  });
   // Connections through this can be cut.
   const links = new Set<Socket>();
   const proxy = createServer((client) => {
@@ -196,16 +201,19 @@ test('the connection goes on after its token has expired, with newer ones', asyn
   const { room, id, as } = await chat.space({ ada: 'member' });
   const { externalId } = (await chat.server('GET', `/v1/rooms/${id}`)).body;
   let tokens = 0;
+  let firstEnd = 0;
   const token = () => {
     tokens += 1;
-    // Two to three seconds, with the 30 that services add.
-    const exp = Math.floor(Date.now() / 1000) - 27;
+    // Five to six seconds, with the 30 that services add. The client renews after half of them.
+    const exp = Math.floor(Date.now() / 1000) - 24;
+    firstEnd ||= (exp + 30) * 1000;
     return chat.issuer.sign({ sub: 'ada', name: 'ada', roomId: externalId, exp });
   };
   const states: string[] = [];
   const client = open(chat.baseUrl, token, { onState: (state) => states.push(state) });
   const feed = client.openRoom(room, { onMessages() {} });
-  await expect.poll(() => tokens, SLOW).toBeGreaterThan(6);
+  await expect.poll(() => Date.now(), SLOW).toBeGreaterThan(firstEnd + 1_000);
+  expect(tokens).toBeGreaterThan(2);
   await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
   await expect.poll(() => feed.messages.length).toBe(1);
   expect(states).toEqual(['connected']);
@@ -216,10 +224,8 @@ test('many clients that come back at once all get what they missed', async () =>
   const people = Object.fromEntries(
     Array.from({ length: count / 4 }, (_, i) => [`p${i}`, 'viewer']),
   );
-  const { room, id, as, token } = await chat.space({ ada: 'member', ...people });
+  const { room, as, token } = await chat.space({ ada: 'member', ...people });
   await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'first' });
-  void id;
-  // A list takes a while, so the places for lists are full.
   const query = chat.db.$client.query.bind(chat.db.$client) as (
     ...parameters: unknown[]
   ) => Promise<unknown>;
@@ -230,24 +236,28 @@ test('many clients that come back at once all get what they missed', async () =>
   }
   const have = (length: number) => () =>
     feeds.filter(({ messages }) => messages.length === length).length;
-  await expect.poll(have(1), SLOW).toBe(count);
-  vi.spyOn(chat.db.$client, 'query').mockImplementation((async (...parameters: unknown[]) => {
-    const [{ text }] = parameters as [{ text?: string }];
-    if (text?.includes('recursive')) await sleep(300);
-    return query(...parameters);
-  }) as never);
+  await expect.poll(have(1), VERY_SLOW).toBe(count);
   let refused = 0;
+  // No list is answered before one was refused, so the places for lists are full for certain.
+  const { promise: isFull, resolve: full } = Promise.withResolvers<void>();
   chat.http.on('request', (_request, response) => {
     response.on('finish', () => {
-      if (response.statusCode === 503) refused += 1;
+      if (response.statusCode !== 503) return;
+      refused += 1;
+      full();
     });
   });
+  vi.spyOn(chat.db.$client, 'query').mockImplementation((async (...parameters: unknown[]) => {
+    const [{ text }] = parameters as [{ text?: string }];
+    if (text?.includes('recursive')) await isFull;
+    return query(...parameters);
+  }) as never);
   // Written while nobody listens: every client has to ask.
   await chat.db.$client.query(
     `select pg_terminate_backend(pid) from pg_stat_activity
      where datname = current_database() and query ilike 'listen%'`,
   );
   await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'missed' });
-  await expect.poll(have(2), SLOW).toBe(count);
+  await expect.poll(have(2), VERY_SLOW).toBe(count);
   expect(refused).toBeGreaterThan(0);
-}, 60_000);
+}, 120_000);

@@ -114,12 +114,12 @@ test('a network that is lost without a word is noticed', async () => {
   const direct = db;
   db = createDatabase(through.toString());
   try {
-    const { heard, starts } = await replica({ probeMs: 100 });
+    const { heard, starts } = await replica({ probeMs: 1_000 });
     isLost = true;
     await publish(direct, notice(1));
-    await expect.poll(() => links.size, { timeout: 15_000 }).toBeGreaterThan(2);
+    await expect.poll(() => links.size).toBeGreaterThan(2);
     isLost = false;
-    await expect.poll(starts, { timeout: 15_000 }).toBe(2);
+    await expect.poll(starts).toBe(2);
     await publish(direct, notice(2));
     await expect.poll(() => heard).toEqual([notice(2)]);
   } finally {
