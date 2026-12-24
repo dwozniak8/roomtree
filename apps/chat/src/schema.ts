@@ -42,6 +42,8 @@ export const messages = pgTable(
     clientId: text('client_id'),
     text: text().notNull(),
     metadata: jsonb().$type<Record<string, unknown>>(),
+    /** References to things in other services, in the order given. */
+    attachments: jsonb().$type<{ type: string; id: string }[]>().notNull().default([]),
     threadId: uuid('thread_id'),
     createdAt: timestamptz('created_at').notNull().default(now),
     editedAt: timestamptz('edited_at'),

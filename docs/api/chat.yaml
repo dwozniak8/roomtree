@@ -163,6 +163,21 @@ components:
         - email
         - avatarUrl
         - disabled
+    Attachment:
+      type: object
+      properties:
+        type:
+          type: string
+          maxLength: 100
+          pattern: ^[a-z0-9-]+\.[a-z0-9-]+$
+          description: The service and the kind of thing, such as `drive.file`
+        id:
+          type: string
+          minLength: 1
+          maxLength: 255
+      required:
+        - type
+        - id
     Message:
       type: object
       properties:
@@ -204,6 +219,11 @@ components:
                 type: string
               additionalProperties: {}
             - type: "null"
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attachment"
+          description: References to things in other services; they give no access
         threadId:
           anyOf:
             - type: string
@@ -233,6 +253,7 @@ components:
         - text
         - mentions
         - metadata
+        - attachments
         - threadId
         - createdAt
         - editedAt
@@ -967,6 +988,26 @@ paths:
                         type: string
                       additionalProperties: {}
                     - type: "null"
+                attachments:
+                  default: []
+                  maxItems: 20
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        maxLength: 100
+                        pattern: ^[a-z0-9-]+\.[a-z0-9-]+$
+                        description: The service and the kind of thing, such as `drive.file`
+                      id:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                    required:
+                      - type
+                      - id
+                    additionalProperties: false
                 clientId:
                   description: Sending the same ID again returns the first message
                   type: string
@@ -998,6 +1039,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Message"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/messages:
+    get:
+      operationId: getMessages
+      summary: Messages by ID; those that are missing or not accessible are left out
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+          in: query
+          name: ids
+          required: true
+          description: Up to 100 IDs, separated by commas
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Message"
+                required:
+                  - items
         default:
           description: Error
           content:
@@ -1057,6 +1131,26 @@ paths:
                         type: string
                       additionalProperties: {}
                     - type: "null"
+                attachments:
+                  description: Replaces the stored list
+                  maxItems: 20
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        maxLength: 100
+                        pattern: ^[a-z0-9-]+\.[a-z0-9-]+$
+                        description: The service and the kind of thing, such as `drive.file`
+                      id:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                    required:
+                      - type
+                      - id
+                    additionalProperties: false
               additionalProperties: false
       parameters:
         - schema:

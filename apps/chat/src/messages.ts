@@ -1,5 +1,6 @@
 import {
   type Actor,
+  accessibleRooms,
   assertMetadataSize,
   authorize,
   CoreError,
@@ -15,7 +16,7 @@ import {
   usersWithAccess,
 } from '@roomtree/core';
 import { HttpError } from '@roomtree/service-kit';
-import { and, asc, desc, eq, gt, lt, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { follow, followAsAuthor } from './following.js';
 import { lockRoom, takeNumber } from './numbers.js';
@@ -27,10 +28,12 @@ export interface Databases {
 }
 
 type Metadata = Record<string, unknown>;
+type Attachments = { type: string; id: string }[];
 
 export interface MessageInput {
   text: string;
   mentions: string[];
+  attachments: Attachments;
   metadata?: Metadata | null | undefined;
   clientId?: string | undefined;
   /** For the server only. */
@@ -40,6 +43,7 @@ export interface MessageInput {
 export interface MessagePatch {
   text?: string | undefined;
   mentions?: string[] | undefined;
+  attachments?: Attachments | undefined;
   metadata?: Metadata | null | undefined;
 }
 
@@ -52,6 +56,7 @@ const fields = {
   clientId: messages.clientId,
   text: messages.text,
   metadata: messages.metadata,
+  attachments: messages.attachments,
   mentions: sql<string[]>`array(
     select ${mentions.userId} from ${mentions}
     where ${mentions.messageId} = ${messages.id} order by ${mentions.userId}
@@ -160,12 +165,13 @@ export async function sendMessage(
     // Again under the lock, for requests sent at the same time.
     const existing = await findSent(tx, roomId, authorId, input.clientId);
     if (existing) return { message: existing, created: false };
-    const { clientId = null, text, metadata = null } = input;
+    const { clientId = null, text, metadata = null, attachments } = input;
     const id = uuidv7();
     const number = await takeNumber(tx, roomId, last);
-    await tx
-      .insert(messages)
-      .values({ id, roomId, number, changeNumber: number, authorId, clientId, text, metadata });
+    await tx.insert(messages).values({
+      ...{ id, roomId, number, changeNumber: number, authorId, clientId },
+      ...{ text, metadata, attachments },
+    });
     await addMentions(tx, { id, roomId, number }, mentioned);
     if (authorId !== null) await followAsAuthor(tx, roomId, authorId, number);
     return { message: await findMessage(tx, id), created: true };
@@ -174,6 +180,29 @@ export async function sendMessage(
 
 export async function getMessage(dbs: Databases, actor: Actor, id: string): Promise<Message> {
   return (await authorizeMessage(dbs, actor, id, 'viewer')).message;
+}
+
+/**
+ * Those of the messages that exist and are accessible, in the order of `ids`. A deleted one is
+ * among them without its content, as in the history.
+ */
+export async function getMessages(
+  { core, db }: Databases,
+  actor: Actor,
+  ids: string[],
+): Promise<Message[]> {
+  const rows = await select(db).where(
+    inArray(
+      messages.id,
+      ids.filter((id) => isUuid(id)),
+    ),
+  );
+  const roomIds = [...new Set(rows.map((message) => message.roomId))];
+  const readable = new Set(await accessibleRooms(core, actor, roomIds));
+  const found = new Map(
+    rows.filter(({ roomId }) => readable.has(roomId)).map((message) => [message.id, message]),
+  );
+  return [...new Set(ids.map((id) => id.toLowerCase()))].flatMap((id) => found.get(id) ?? []);
 }
 
 /**
@@ -219,8 +248,12 @@ export async function editMessage(
 
   return changeMessage(dbs.db, message, async (tx, current) => {
     if (current.deletedAt) throw new HttpError('message_deleted');
-    const { text = current.text, metadata = current.metadata } = patch;
-    if (!text && !metadata) throw new HttpError('empty_message');
+    const {
+      text = current.text,
+      metadata = current.metadata,
+      attachments = current.attachments,
+    } = patch;
+    if (!text && !metadata && !attachments.length) throw new HttpError('empty_message');
     if (patch.mentions) {
       // Someone who was mentioned before may have lost access since, and stays.
       const kept = patch.mentions.filter((userId) => current.mentions.includes(userId));
@@ -235,7 +268,7 @@ export async function editMessage(
       }
       await addMentions(tx, current, added);
     }
-    return { text, metadata, editedAt: sql`${now}` as never };
+    return { text, metadata, attachments, editedAt: sql`${now}` as never };
   });
 }
 
@@ -249,7 +282,7 @@ export async function deleteMessage(dbs: Databases, actor: Actor, id: string): P
   await changeMessage(dbs.db, message, async (tx, current) => {
     if (current.deletedAt) return null;
     await tx.delete(mentions).where(eq(mentions.messageId, id));
-    return { text: '', metadata: null, deletedAt: sql`${now}` as never };
+    return { text: '', metadata: null, attachments: [], deletedAt: sql`${now}` as never };
   });
 }
 
