@@ -119,6 +119,18 @@ test('a server that answers nonsense gets a clear error, and the next request wo
   }
 });
 
+test('a server that refuses to search does not look like an empty folder', async () => {
+  const { ada, url } = await onFake(({ name, send, tag }) => {
+    if (!name.endsWith('SEARCH')) return false;
+    send(`${tag} NO Not today`);
+    return true;
+  });
+  expect(await ada('GET', `${url}/messages?folder=INBOX&q=x`)).toMatchObject({
+    status: 503,
+    body: { code: 'mail_server_unavailable' },
+  });
+});
+
 test('one mailbox whose server hangs does not hold up the others', async () => {
   const { mail, ada, url, server } = await onFake(({ name }) => name === 'EXAMINE' && isStuck);
   let isStuck = false;
