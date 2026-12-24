@@ -167,3 +167,8 @@ test('remote images are removed and reported, and kept only on request', () => {
     });
   }
 });
+
+test('elements inside each other end at a limit', () => {
+  const { html } = cleanHtml(`${'<div>'.repeat(5_000)}text`, false);
+  expect(html.split('<div>').length).toBeLessThanOrEqual(201);
+});
