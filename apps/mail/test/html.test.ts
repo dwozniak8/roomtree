@@ -29,8 +29,17 @@ async function openPage() {
   await page.addInitScript(() => {
     window.alert = () => void fetch('https://evil.test/alert').catch(() => {});
   });
-  const display = async (html: string, way: 'page' | 'innerHTML' | 'raw') => {
-    await page.goto(ORIGIN);
+  return async (html: string, way: 'page' | 'innerHTML' | 'raw') => {
+    // An attack that was not cleaned may still be leading the page elsewhere, more than once. A
+    // cleaned one never.
+    for (let left = way === 'raw' ? 20 : 0; ; left -= 1) {
+      try {
+        await page.goto(ORIGIN);
+        break;
+      } catch (error) {
+        if (!left) throw error;
+      }
+    }
     requests = [];
     await page.evaluate(
       ([text = '', isPage]) => {
@@ -51,27 +60,17 @@ async function openPage() {
       .catch(() => ['navigated']);
     return { requests, protocols };
   };
-  return { display, close: () => page.close() };
 }
 
 /** Opens each text on its own. */
 async function displayAll(texts: string[], way: 'page' | 'innerHTML' | 'raw') {
-  const results: Awaited<ReturnType<Awaited<ReturnType<typeof openPage>>['display']>>[] = [];
+  const results: Awaited<ReturnType<Awaited<ReturnType<typeof openPage>>>>[] = [];
   const waiting = [...texts.entries()];
   const work = async () => {
-    let page = await openPage();
+    const display = await openPage();
     for (let next = waiting.pop(); next; next = waiting.pop()) {
-      const [index, text] = next;
-      results[index] = await page.display(text, way).catch(async (error) => {
-        // An attack that was not cleaned can lead its page elsewhere again and again, so the next
-        // one gets a new page. A cleaned one never does.
-        if (way !== 'raw') throw error;
-        await page.close();
-        page = await openPage();
-        return page.display(text, way);
-      });
+      results[next[0]] = await display(next[1], way);
     }
-    await page.close();
   };
   await Promise.all(Array.from({ length: 6 }, work));
   return results;
