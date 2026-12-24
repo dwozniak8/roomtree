@@ -117,11 +117,36 @@ test('a room disappears when access is lost, with everything in it', async () =>
     const text = unique('Only for us');
     await asAda('POST', `/rooms/${secret.id}/messages`, { text });
     await message(ben, text).waitFor();
+    // Ben changes a message, and then starts another task next to the first one.
+    const mine = unique('Also only for us');
+    await write(ben, mine);
+    await message(ben, mine).getByRole('button', { name: 'Edit' }).click();
+    await tab(ben, 'Tasks').click();
+    await ben.getByLabel('Show').selectOption('room');
+    const task = unique('Secret task');
+    const dialog = ben.getByRole('dialog');
+    const openForm = async () => {
+      await ben.getByRole('button', { name: 'New task' }).click();
+      await dialog.getByLabel('Title').fill(task);
+    };
+    await openForm();
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await ben.getByRole('list', { name: 'Tasks' }).getByText(task).waitFor();
+    await openForm();
     await asAda('DELETE', `/rooms/${secret.id}/members/Ben`);
     await asAda('POST', `/rooms/${secret.id}/messages`, { text: unique('Not for Ben') });
     await ben.getByText('is not available any more').waitFor();
-    expect(await ben.getByRole('log').getByRole('listitem').count()).toBe(0);
+    expect(await dialog.count()).toBe(0);
+    expect(await ben.locator('#tasks').textContent()).toBe('');
+    // There is no room for a new one.
+    await ben.getByRole('button', { name: 'New task' }).click();
+    expect(await dialog.count()).toBe(0);
+    await tab(ben, 'Chat').click();
+    expect(await ben.locator('#messages').textContent()).toBe('');
+    expect(await ben.locator('#text').inputValue()).toBe('');
     expect(await room(ben, body.name).count()).toBe(0);
+    expect(await ben.getByRole('heading', { level: 2, name: body.name }).count()).toBe(0);
     await openRoom(ben, 'General');
     await write(ben, unique('Elsewhere'));
   } finally {

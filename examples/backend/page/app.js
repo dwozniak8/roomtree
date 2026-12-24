@@ -20,7 +20,10 @@ const LIVE_TEXT = {
   stopped: 'Chat has ended the connection.',
 };
 
-/** What is on the screen: a session, its rooms and one room. `isOver` stops work for an old view. */
+/**
+ * What is on the screen: a session, its rooms and one room, or none after it was lost. `isOver`
+ * stops work for an old view.
+ */
 let view = { isOver: true };
 let tab = 'chat';
 let personIndex = Number(sessionStorage.getItem('roomtree-example-session') ?? 0);
@@ -134,7 +137,7 @@ function showUnread(button, room, count) {
 
 /** `counts` has the followed rooms with something unread. It changes as soon as something is sent. */
 function showCounts(counts = view.counts) {
-  if (!view.room) return;
+  if (!view.rooms) return;
   view.counts = counts;
   for (const button of byId('rooms').querySelectorAll('button')) {
     const room = view.rooms.find(({ id }) => id === button.dataset.roomId);
@@ -187,14 +190,15 @@ async function refreshAfterChange(mine) {
 
 /** The room was deleted, or this person has lost access to it. */
 function leaveRoom(mine) {
-  mine.isOver = true;
-  byId('messages').replaceChildren();
-  byId('files').replaceChildren();
+  const { session, live, counts, room } = mine;
+  const rooms = mine.rooms.filter(({ id }) => id !== room.id);
+  replaceView({ session, live, rooms, counts });
   for (const button of byId('rooms').querySelectorAll('button')) {
-    if (button.dataset.roomId === mine.room.id) button.parentElement.remove();
+    if (button.dataset.roomId === room.id) button.parentElement.remove();
   }
-  byId('work-status').textContent =
-    `${mine.room.name} is not available any more. Choose another room.`;
+  byId('room-title').textContent = 'No room open';
+  byId('text-label').textContent = 'Message';
+  byId('work-status').textContent = `${room.name} is not available any more. Choose another room.`;
 }
 
 /** Messages and counts are live. Everything else is asked for again and again. */
