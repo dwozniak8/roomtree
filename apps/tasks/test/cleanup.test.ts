@@ -1,0 +1,117 @@
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { handleCoreEvent } from '../src/cleanup.js';
+import { type TestTasks, testTasks } from './helpers.js';
+
+let tasks: TestTasks;
+beforeAll(async () => {
+  tasks = await testTasks();
+});
+afterAll(() => tasks.close());
+
+const rows = async (query: string, values: unknown[]) =>
+  (await tasks.db.$client.query(query, values)).rows;
+
+/** Waits until a transaction in the database of tasks waits for a lock. */
+async function untilSomeoneWaits() {
+  await expect
+    .poll(
+      async () =>
+        (
+          await rows(
+            `select 1 from pg_stat_activity
+             where datname = current_database() and wait_event_type = 'Lock'`,
+            [],
+          )
+        ).length,
+    )
+    .toBeGreaterThan(0);
+}
+
+test('a deleted room takes its tasks with it, also in the rooms below', async () => {
+  const { id: space, room, as } = await tasks.space({ ada: 'admin' });
+  const ada = as('ada');
+  const below = (await ada('POST', `/v1/rooms/${room}/children`, { name: 'Below' })).body.id;
+  const other = (await ada('POST', `/v1/rooms/${space}/children`, { name: 'Other' })).body.id;
+  const task = { title: 'x', attachments: [{ type: 'a.b', id: 'cleanup' }] };
+  for (const one of [room, below, other]) await ada('POST', `/v1/rooms/${one}/tasks`, task);
+  await ada('DELETE', `/v1/rooms/${room}`);
+  await tasks.handleEvents();
+  const left = await rows('select room_id from tasks where space_id = $1', [space]);
+  expect(left).toEqual([{ room_id: other }]);
+  expect(await rows(`select 1 from attachments where id = 'cleanup'`, [])).toHaveLength(1);
+  // The service handles an event again after a crash.
+  const event = { type: 'room.deleted' as const, payload: { roomId: room, spaceId: space } };
+  await handleCoreEvent({ id: 1n, ...event } as never, tasks.db);
+});
+
+test('a deleted person is not assigned any more, and their tasks stay', async () => {
+  const { room, as } = await tasks.space({ ada: 'member', gone: 'member' });
+  const [ada, gone] = [as('ada'), as('gone')];
+  const url = `/v1/rooms/${room}/tasks`;
+  const body = { title: 'theirs', assigneeId: 'gone' };
+  const theirs = (await gone('POST', url, body)).body;
+  await gone('PATCH', `/v1/tasks/${theirs.id}`, { state: 'done' });
+  await ada('POST', url, { title: 'ada', assigneeId: 'ada' });
+  await tasks.server('DELETE', '/v1/users/gone');
+  await tasks.handleEvents();
+  const { items } = (await ada('GET', url)).body;
+  expect(items).toMatchObject([
+    { title: 'ada', assigneeId: 'ada' },
+    { title: 'theirs', assigneeId: null, authorId: 'gone', doneBy: 'gone', state: 'done' },
+  ]);
+});
+
+test('a task that is being created when its room is deleted does not stay', async () => {
+  const { id: space, room, as } = await tasks.space({ ada: 'admin' });
+  const ada = as('ada');
+  // Holds the requests between their checks and the end of their transactions.
+  const blocker = await tasks.db.$client.connect();
+  try {
+    await blocker.query('begin');
+    await blocker.query('lock table tasks in share row exclusive mode');
+    const creating = ada('POST', `/v1/rooms/${room}/tasks`, { title: 'late' });
+    await untilSomeoneWaits();
+    await ada('DELETE', `/v1/rooms/${room}`);
+    const cleaning = tasks.handleEvents();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await blocker.query('commit');
+    await Promise.all([creating, cleaning]);
+  } finally {
+    blocker.release();
+  }
+  expect(await rows('select title from tasks where space_id = $1', [space])).toEqual([]);
+});
+
+test('a person who is deleted while being assigned does not stay assigned', async () => {
+  const { room, as } = await tasks.space({ ada: 'admin', late: 'member' });
+  const ada = as('ada');
+  const { id } = (await ada('POST', `/v1/rooms/${room}/tasks`, { title: 'x' })).body;
+  const blocker = await tasks.db.$client.connect();
+  try {
+    await blocker.query('begin');
+    await blocker.query('lock table tasks in share row exclusive mode');
+    const url = `/v1/rooms/${room}/tasks`;
+    const assigning = [
+      ada('PATCH', `/v1/tasks/${id}`, { assigneeId: 'late' }),
+      ada('POST', url, { title: 'y', assigneeId: 'late' }),
+    ];
+    await expect
+      .poll(async () => {
+        const waiting = await rows(
+          `select 1 from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock'`,
+          [],
+        );
+        return waiting.length;
+      })
+      .toBe(2);
+    await tasks.server('DELETE', '/v1/users/late');
+    const cleaning = tasks.handleEvents();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await blocker.query('commit');
+    await Promise.all([...assigning, cleaning]);
+  } finally {
+    blocker.release();
+  }
+  expect(await rows(`select 1 from tasks where assignee_id = 'late'`, [])).toEqual([]);
+});

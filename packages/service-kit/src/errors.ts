@@ -23,6 +23,7 @@ type KitErrorCode =
   | 'folder_name_taken'
   | 'folder_not_found'
   | 'internal_error'
+  | 'invalid_assignee'
   | 'invalid_folder_move'
   | 'invalid_link'
   | 'invalid_range'
@@ -45,7 +46,9 @@ type KitErrorCode =
   | 'service_unavailable'
   | 'size_mismatch'
   | 'space_full'
+  | 'task_not_found'
   | 'token_expired'
+  | 'too_many_attachments'
   | 'unsupported_media_type'
   | 'validation_failed';
 
@@ -79,6 +82,7 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   folder_not_found: { status: 404, title: 'The folder does not exist or is not accessible' },
   insufficient_role: { status: 403, title: 'Your role in this room does not allow this' },
   internal_error: { status: 500, title: 'Unexpected server error' },
+  invalid_assignee: { status: 422, title: 'This person cannot be assigned in this room' },
   invalid_folder_move: {
     status: 422,
     title: 'The folder would be inside itself or more than 32 levels deep',
@@ -112,8 +116,10 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   size_mismatch: { status: 422, title: 'The content is not as long as announced' },
   space_cannot_be_private: { status: 422, title: 'A space cannot be private' },
   space_full: { status: 422, title: 'The file does not fit into the storage limit of the space' },
+  task_not_found: { status: 404, title: 'The task does not exist or is not accessible' },
   token_expired: { status: 401, title: 'The user token has expired' },
   token_room_not_found: { status: 403, title: 'The room in the token does not exist' },
+  too_many_attachments: { status: 422, title: 'The task would have too many attachments' },
   unsupported_media_type: { status: 415, title: 'Send the request body as application/json' },
   user_deleted: { status: 403, title: 'The user has been deleted' },
   user_disabled: { status: 403, title: 'The user is disabled' },
