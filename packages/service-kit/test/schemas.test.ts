@@ -43,6 +43,16 @@ test('an attachment has limits', () => {
   expect(accepts(['aB', 'ab'].map((id) => ({ type, id })))).toBe(true);
 });
 
+test('an ID that cannot be part of an address or be stored is refused', () => {
+  const type = 'acme.invoice';
+  for (const id of ['.', '..', '\ud800', 'a\udc00b', '\udc00\ud800']) {
+    expect(accepts([{ type, id }]), JSON.stringify(id)).toBe(false);
+  }
+  for (const id of ['...', '.a', '../a', '👍', '\ud83d\udc4d']) {
+    expect(accepts([{ type, id }]), id).toBe(true);
+  }
+});
+
 test('a service can have its own limit, and one way to write a UUID', () => {
   const list = Array.from({ length: 101 }, (_, id) => ({ type: 'acme.invoice', id: `${id}` }));
   expect(anyAttachments.parse(list)).toEqual(list);

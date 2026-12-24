@@ -13,15 +13,29 @@ export const metadata = z.record(z.string(), z.unknown());
 const MAX_ATTACHMENTS = 20;
 const MAX_IDS = 100;
 
-/** Give it an `id` with `meta` in a service that returns it, so that only its document has it. */
-export const attachment = z.strictObject({
-  type: z
-    .string()
-    .max(100)
-    .regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'Must be a service and a kind, such as drive.file')
-    .describe('The service and the kind of thing, such as `drive.file`'),
-  id: z.string().min(1).max(255),
-});
+/**
+ * An address loses the parts `.` and `..`, so nothing could be done with such a thing. Unpaired
+ * surrogates are not text: PostgreSQL gets another character instead, the same for all of them.
+ */
+const isUsableId = (id: string) => id !== '.' && id !== '..' && id.isWellFormed();
+
+/**
+ * A service that returns it uses only `shape`, without the check of the ID, and gives it an `id`
+ * with `meta`, so that only its document has it.
+ */
+export const attachment = z
+  .strictObject({
+    type: z
+      .string()
+      .max(100)
+      .regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'Must be a service and a kind, such as drive.file')
+      .describe('The service and the kind of thing, such as `drive.file`'),
+    id: z.string().min(1).max(255),
+  })
+  .refine(({ id }) => isUsableId(id), {
+    path: ['id'],
+    message: 'Must be valid Unicode, and not . or ..',
+  });
 
 type Reference = z.infer<typeof attachment>;
 

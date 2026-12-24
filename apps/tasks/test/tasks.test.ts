@@ -84,6 +84,17 @@ test.each([
       { type: 'a.b', id: '1' },
     ],
   },
+  // An address loses `.` and `..`, so nobody could detach them.
+  { title: 'x', attachments: [{ type: 'a.b', id: '.' }] },
+  { title: 'x', attachments: [{ type: 'a.b', id: '..' }] },
+  // PostgreSQL would store both as the same text.
+  {
+    title: 'x',
+    attachments: [
+      { type: 'a.b', id: 'a\ud800' },
+      { type: 'a.b', id: 'a\ufffd' },
+    ],
+  },
 ])('a wrong task %# is refused', async (body) => {
   const { room, as } = await tasks.space({ ada: 'member' });
   const response = await as('ada')('POST', `/v1/rooms/${room}/tasks`, body);
