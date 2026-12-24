@@ -65,11 +65,13 @@ userdb static {
 END
 echo '/^nobody/ REJECT There is no such mailbox' >$config/refused
 # Anyone who has signed in could send to the whole internet otherwise.
-rules="check_recipient_access pcre:$config/refused, reject_unauth_destination"
 for port in submission submissions; do
-  echo "$port/inet/smtpd_recipient_restrictions=$rules, permit_sasl_authenticated, reject"
+  echo "$port/inet/smtpd_recipient_restrictions=\\$recipient_rules"
 done >$config/postfix-master.cf
-echo "smtpd_client_connection_count_limit = 0" >$config/postfix-main.cf
+cat >$config/postfix-main.cf <<END
+smtpd_client_connection_count_limit = 0
+recipient_rules = check_recipient_access pcre:$config/refused, reject_unauth_destination, permit_sasl_authenticated, reject
+END
 exec dumb-init -- supervisord -c /etc/supervisor/supervisord.conf
 `;
 

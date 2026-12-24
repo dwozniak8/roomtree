@@ -116,6 +116,32 @@ test('a message arrives, has a copy in the sent folder, and is sent only once', 
   expect(await sources(to.address)).toHaveLength(1);
 });
 
+test('a real server refuses some recipients, and everyone else gets the message', async () => {
+  const from = await personal();
+  const to = await personal();
+  const send = (...addresses: string[]) =>
+    ada('POST', `${from.url}/messages`, email({ to: addresses.map((address) => ({ address })) }));
+  const sent = await send('nobody@example.test', to.address, 'bob@example.com');
+  expect(sent).toMatchObject({
+    status: 201,
+    body: {
+      state: 'sent',
+      rejected: [
+        { address: 'nobody@example.test', reason: expect.stringContaining('no such mailbox') },
+        { address: 'bob@example.com', reason: expect.stringContaining('Relay access denied') },
+      ],
+    },
+  });
+  await delivered(to.address);
+  expect(await send('nobody@example.test')).toMatchObject({
+    status: 422,
+    body: {
+      code: 'message_rejected',
+      errors: [{ field: 'to', message: expect.stringMatching(/^nobody@example\.test: 554 /) }],
+    },
+  });
+});
+
 test('nobody sees a hidden recipient, except the sender in the copy', async () => {
   const [from, to, cc, bcc] = [
     await personal(),
