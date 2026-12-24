@@ -1,19 +1,24 @@
 import type { Database } from '@roomtree/core';
 import {
+  attachments,
   CONTENT_HEADERS,
   contentDisposition,
+  type FastifyRequest,
   identityOf,
   idsQuery,
   name,
   noContent,
   pageOf,
   pageQuery,
+  attachment as reference,
   roomParams,
+  tokenOf,
   userId,
 } from '@roomtree/service-kit';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Connected } from './connect.js';
+import { DRIVE_FILE } from './drive.js';
 import {
   createMailbox,
   deleteMailbox,
@@ -27,7 +32,8 @@ import {
 } from './mailboxes.js';
 import { findMessages, getAttachment, getMessage, listFolders, listMessages } from './messages.js';
 import { removeMessage, updateMessage } from './organise.js';
-import { sendMessage } from './sending.js';
+import { saveAttachment } from './saving.js';
+import { type Sender, sendMessage } from './sending.js';
 
 /** Goes into a command for the mail server, which knows no control characters. */
 const commandText = (maximum: number) =>
@@ -205,6 +211,9 @@ const newMessage = z
       .min(1)
       .optional()
       .describe('ID of the message in the same mailbox whose attachments are sent along'),
+    attachments: attachments
+      .default([])
+      .describe('Files from drive, such as `{ "type": "drive.file", "id": "…" }`'),
   })
   .superRefine(({ to, cc, bcc, answers, forwards }, context) => {
     const count = to.length + cc.length + bcc.length;
@@ -246,6 +255,13 @@ const sendSchema = z
   })
   .meta({ id: 'MailSend' });
 
+const fileReference = z.object(reference.shape).meta({ id: 'Attachment' });
+
+const newFile = z.strictObject({
+  roomId: z.uuid(),
+  folderId: z.uuid().nullable().optional().describe('Null or missing for the top of the room'),
+});
+
 const messagePatch = z
   .strictObject({
     read: z.boolean().optional(),
@@ -269,6 +285,11 @@ function toBody(
     updatedAt: mailbox.updatedAt.toISOString(),
   };
 }
+
+const senderOf = (request: FastifyRequest): Sender => ({
+  actor: identityOf(request).actor,
+  token: tokenOf(request),
+});
 
 export function mailRoutes(
   core: Database,
@@ -424,10 +445,9 @@ export function mailRoutes(
         },
       },
       async (request, reply) => {
-        const { actor } = identityOf(request);
         const { isNew, send } = await sendMessage(
           mail,
-          actor,
+          senderOf(request),
           request.params.id,
           request.body,
           request.log,
@@ -543,6 +563,26 @@ export function mailRoutes(
             'cache-control': 'private, no-store',
           })
           .send(content);
+      },
+    );
+
+    app.post(
+      '/v1/mailboxes/:id/messages/:messageId/attachments/:partId/save',
+      {
+        config: { access: 'user' },
+        schema: {
+          operationId: 'saveMailAttachment',
+          summary: 'Save an attachment as a new file in a room of drive',
+          params: messageParams.extend({ partId: z.string() }),
+          body: newFile,
+          response: { 201: fileReference.describe('The new file, ready for `attachments`') },
+        },
+      },
+      async (request, reply) => {
+        const { id: mailboxId, messageId, partId } = request.params;
+        const place = { mailboxId, messageId, partId };
+        const id = await saveAttachment(mail, senderOf(request), place, request.body, request.log);
+        return reply.code(201).send({ type: DRIVE_FILE, id });
       },
     );
   };

@@ -336,7 +336,6 @@ test('only plain values are accepted, so nothing becomes a header, a command or 
     { replyTo: 'eve@example.test' },
     { headers: { bcc: 'eve@example.test' } },
     { envelope: { to: 'eve@example.test' } },
-    { attachments: [] },
     { attachments: [{ path: '/etc/passwd' }] },
     { text: { path: '/etc/passwd' } },
     { html: { href: 'http://127.0.0.1/' } },

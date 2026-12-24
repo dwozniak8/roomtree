@@ -15,7 +15,8 @@ The only exception is a request that is not valid HTTP.
 
 Use `code` in your program: it is stable between minor versions, also before 1.0, while `title` can
 change. The logs of the service contain the same `requestId`. The errors `validation_failed`,
-`file_too_large` and `message_too_large` also have `errors`, a list of `field` and `message`.
+`attachment_unavailable`, `file_too_large` and `message_too_large` also have `errors`, a list of `field` and
+`message`.
 
 The [SDK](../packages/sdk/README.md) has one code of its own, `unexpected_response`, for a redirect
 or a response that did not come from Roomtree.
@@ -31,6 +32,12 @@ Status 400. The request has both a user token and a server key.
 Status 404. The email has no attachment with this ID.
 
 **What to do:** Take the ID from `attachments` of the same message.
+
+## attachment_unavailable
+
+Status 422. A thing in `attachments` cannot be sent with this email: the file does not exist, you have no access to it, or its content is still missing. Things that are not a `drive.file` cannot be sent at all. `errors` names each one, such as `attachments.1`. Nothing was sent.
+
+**What to do:** Leave it out, or choose another file.
 
 ## author_not_allowed
 
@@ -79,6 +86,18 @@ Status 404. The file is in the database of `drive`, but its content is not in th
 Status 401. The route needs credentials that the request does not have. Some routes accept only a user token, and some only a server key.
 
 **What to do:** Check in the [OpenAPI document](api/dashboard.yaml) what the route accepts, and send it. A user token is sent as `Authorization: Bearer <token>`; without `Bearer` it counts as missing.
+
+## drive_not_connected
+
+Status 422. This installation of `mail` has no `DRIVE_URL`, so files from `drive` cannot be attached, and attachments cannot be saved to a room.
+
+**What to do:** [Connect the two services](mail.md#files-from-drive), or hide these functions in your application.
+
+## drive_unavailable
+
+Status 503. `mail` needs `drive` for this request, but cannot reach it at `DRIVE_URL`, or got no answer in time, a redirect, an incomplete file or another unexpected answer. Nothing was sent, and no file was saved. Everything else in `mail` works.
+
+**What to do:** Try again after a moment, for an email with the same `clientId`. If it continues, read the `cause` in the log entry with the same `requestId`. It has the error of `drive` and the ID of that request in the logs of `drive`. An `invalid_token` there means that the two services have different values for `JWT_ISSUER`, `JWT_JWKS_URL` or `JWT_PUBLIC_KEY`.
 
 ## empty_message
 

@@ -38,6 +38,21 @@ test('TLS is required unless it is turned off by name', () => {
   expect(load({ MAX_MESSAGE_BYTES: '1000' }).maxMessageBytes).toBe(1000);
 });
 
+test('the address of drive is optional, and nothing can follow it', () => {
+  expect(load().driveUrl).toBeUndefined();
+  expect(load({ DRIVE_URL: '' }).driveUrl).toBeUndefined();
+  for (const DRIVE_URL of ['http://drive:3000', 'https://example.com/drive/']) {
+    expect(load({ DRIVE_URL }).driveUrl).toBe(DRIVE_URL);
+  }
+  for (const DRIVE_URL of ['drive:3000', 'ftp://drive', 'hunter2', 'http://hunter2@drive/']) {
+    expect(() => load({ DRIVE_URL })).toThrow(/DRIVE_URL: must be an/);
+    expect(() => load({ DRIVE_URL })).not.toThrow(/hunter2/);
+  }
+  for (const DRIVE_URL of ['http://drive/?a=1', 'http://drive/#a']) {
+    expect(() => load({ DRIVE_URL })).toThrow(/DRIVE_URL: must be an address without/);
+  }
+});
+
 test('every problem is reported, without secret values', () => {
   const broken = () =>
     load({

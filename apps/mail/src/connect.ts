@@ -1,5 +1,6 @@
 import type { Config } from '@roomtree/service-kit';
 import type { MailConfig } from './config.js';
+import { createDrive, type Drive, type DriveSettings } from './drive.js';
 import { createImap, type Imap, type ImapSettings } from './imap.js';
 import { createPlaces, type Places } from './places.js';
 import { createReader, type Reader } from './reader.js';
@@ -18,13 +19,16 @@ export interface Connected {
   places: { small: Places; large: Places };
   secrets: Secrets;
   maxMessageBytes: number;
+  /** Undefined when the configuration has no address of drive. */
+  drive: Drive | undefined;
 }
 
-/** Does not check the mail server: while it is down, the service starts and says so. */
+/** Does not check the mail server and drive: while they are down, the service starts and says so. */
 export async function connect(
   { own, publicUrl }: Config<MailConfig>,
   settings: Partial<ImapSettings> = {},
   outgoing: Partial<SmtpSettings> = {},
+  files: Partial<DriveSettings> = {},
 ): Promise<Connected> {
   const { maxMessageBytes } = own;
   const secrets = createSecrets(own.encryptionKeys);
@@ -34,5 +38,7 @@ export async function connect(
     small: createPlaces({ ...PLACES, atOnce: 20, queue: 200 }),
     large: createPlaces({ ...PLACES, atOnce: 4, queue: 20 }),
   };
-  return { imap, reader: createReader(), smtp, places, secrets, maxMessageBytes };
+  const drive =
+    own.driveUrl === undefined ? undefined : createDrive({ url: own.driveUrl, ...files });
+  return { imap, reader: createReader(), smtp, places, secrets, maxMessageBytes, drive };
 }

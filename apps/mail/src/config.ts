@@ -18,6 +18,14 @@ const hostName = z
     'must be a host name or an IP address',
   );
 
+/** The address of another service. Paths are added to it, so nothing can follow the path. */
+const serviceUrl = z
+  .url({ protocol: /^https?$/, abort: true, error: 'must be an http(s) URL' })
+  .refine((url) => {
+    const { username, password, search, hash } = new URL(url);
+    return !(username || password || search || hash);
+  }, 'must be an address without a user, a query or a fragment');
+
 /**
  * - `implicit`: from the first byte
  * - `starttls`: before anything else is sent, and the connection is closed if that fails
@@ -36,6 +44,7 @@ export const mailVariables = z
     MAIL_TLS: z.enum(['required', 'off'], 'must be required or off').default('required'),
     // For one that is displayed, its text; for one that is sent, all of it. It is in memory then.
     MAX_MESSAGE_BYTES: wholeNumber(100 * MB).default(25 * MB),
+    DRIVE_URL: serviceUrl.optional(),
   })
   .transform((env) => {
     const tls = (port: number, implicit: number): Tls => {
@@ -49,6 +58,8 @@ export const mailVariables = z
       /** The first one encrypts, and each of them can decrypt. */
       encryptionKeys: env.MAIL_ENCRYPTION_KEYS,
       maxMessageBytes: env.MAX_MESSAGE_BYTES,
+      /** Undefined without files from drive. */
+      driveUrl: env.DRIVE_URL,
     };
   });
 

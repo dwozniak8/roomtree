@@ -44,7 +44,8 @@ docker run -p 3703:3000 \
 ```
 
 The [integration guide](../../docs/integration.md#configure-the-services) describes the variables of every
-service, and the [mail guide](../../docs/mail.md#connect-your-mail-server) those of mail. `SERVER_KEY_HASHES` is
+service, and the [mail guide](../../docs/mail.md#connect-your-mail-server) those of mail. Set `DRIVE_URL` too if
+you run `drive`: people can then attach its files and save attachments to rooms. `SERVER_KEY_HASHES` is
 optional elsewhere, but without a server key nobody can assign a mailbox.
 
 ## Backups

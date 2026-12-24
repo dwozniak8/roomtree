@@ -5,8 +5,10 @@ import { createApp, loadConfig } from '@roomtree/service-kit';
 import { createIssuer, emptyDatabase, ISSUER } from '@roomtree/testing';
 import { ImapFlow } from 'imapflow';
 import { inject, vi } from 'vitest';
+import type { Installation } from '../../drive/test/helpers.js';
 import { mailVariables } from '../src/config.js';
 import { connect } from '../src/connect.js';
+import type { DriveSettings } from '../src/drive.js';
 import type { Imap, ImapSettings } from '../src/imap.js';
 import { handleCoreEvent, renewPasswords } from '../src/mailboxes.js';
 import { migrationsFolder } from '../src/migrations.js';
@@ -28,15 +30,19 @@ export interface TestOptions {
   smtp?: Partial<SmtpSettings>;
   /** Databases of an earlier service, which this one continues with. */
   databases?: { coreUrl: string; ownUrl: string };
+  /** Of the drive that this service uses. */
+  installation?: Installation;
+  drive?: Partial<DriveSettings>;
 }
 
 /** The mail service on its own databases, connected to a real mail server. */
-export async function testMail({ env, settings, smtp, databases }: TestOptions = {}) {
+export async function testMail(options: TestOptions = {}) {
+  const { env, settings, smtp, databases, installation, drive } = options;
   const { coreUrl, ownUrl } = databases ?? {
-    coreUrl: await emptyDatabase(),
+    coreUrl: installation?.coreUrl ?? (await emptyDatabase()),
     ownUrl: await emptyDatabase(),
   };
-  const issuer = await createIssuer();
+  const issuer = installation?.issuer ?? (await createIssuer());
   const core = createDatabase(coreUrl);
   const db = createDatabase(ownUrl);
   await Promise.all([migrate(core), migrate(db, migrationsFolder)]);
@@ -61,6 +67,7 @@ export async function testMail({ env, settings, smtp, databases }: TestOptions =
     config,
     { ca: server.ca, ...settings },
     { ca: server.ca, ...smtp },
+    drive,
   );
   const logs: string[] = [];
   const app = await createApp({
@@ -97,11 +104,9 @@ export async function testMail({ env, settings, smtp, databases }: TestOptions =
     return Object.assign(call, { raw, token });
   }
 
-  let spaces = 0;
   /** A new space whose people have the given roles, and a public room in it. */
   async function space(roles: Record<string, string>) {
-    spaces += 1;
-    const externalId = `space-${spaces}`;
+    const externalId = `space-${randomUUID()}`;
     const created = await serverKey('POST', '/v1/spaces', { name: externalId, externalId });
     const id: string = created.body.id;
     for (const [userId, role] of Object.entries(roles)) {
@@ -110,7 +115,7 @@ export async function testMail({ env, settings, smtp, databases }: TestOptions =
     }
     const child = await serverKey('POST', `/v1/rooms/${id}/children`, { name: 'General' });
     const room: string = child.body.id;
-    return { id, room, as: (sub: string) => person(sub, externalId) };
+    return { id, externalId, room, as: (sub: string) => person(sub, externalId) };
   }
 
   /** Assigns a new mailbox of the real server. */

@@ -1,9 +1,9 @@
 # Mail
 
 The `mail` service lets people read and send email in your application, with the mailboxes of your own mail
-server. They sign in only to your application and never see a mailbox password. Files from `drive` in emails
-come next. This page has someone read and answer a message on your computer, then explains what your
-application has to know.
+server. They sign in only to your application and never see a mailbox password. Files move between email and
+[drive](drive.md) in both directions. This page has someone read a message, answer it with a file and save an
+attachment on your computer, then explains what your application has to know.
 
 You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700 to
 3703 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
@@ -74,14 +74,33 @@ curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE/attachments/2" \
   -H "Authorization: Bearer $ADA" | grep "Signed by Nora"
 ```
 
-### 5. Answer it
+### 5. Save it to a room
 
-`clientId` makes sure that the email is sent only once, even if the request is repeated:
+Everyone who can read the room then finds the attachment in [drive](drive.md):
 
 ```sh
-ANSWER=$(jq -n --arg answers "$MESSAGE" '{
+DRIVE=http://localhost:3702
+ROOM=$(curl -fsS "$DRIVE/v1/rooms/$SPACE/children" -H "Authorization: Bearer $ADA" \
+  -H "Content-Type: application/json" -d '{"name": "Contracts"}' | jq -er .id)
+
+FILE=$(jq -n --arg room "$ROOM" '{roomId: $room}' |
+  curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE/attachments/2/save" \
+    -H "Authorization: Bearer $ADA" -H "Content-Type: application/json" -d @- |
+  jq -e 'select(.type == "drive.file")')
+
+curl -fsS "$DRIVE/v1/rooms/$ROOM/files" -H "Authorization: Bearer $ADA" |
+  jq -e '.items[0] | {name, size, uploaderId}'
+```
+
+### 6. Answer it with a file
+
+Ada attaches a file of the room. She sends only its ID; here it is the one that she has just saved. `clientId`
+makes sure that the email is sent only once, even if the request is repeated:
+
+```sh
+ANSWER=$(jq -n --arg answers "$MESSAGE" --argjson file "$FILE" '{
   clientId: "ada-1", answers: $answers, subject: "Re: The contract", text: "Thank you, I agree.",
-  to: [{address: "general@example.test"}, {address: "nora@example.org"}]
+  to: [{address: "general@example.test"}, {address: "nora@example.org"}], attachments: [$file]
 }')
 for attempt in first second; do
   curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages" -H "Authorization: Bearer $ADA" \
@@ -90,13 +109,18 @@ done
 ```
 
 `rejected` has the second recipient, because this mail server does not send to the internet. The first one got
-the message. The original is now marked as answered:
+the message. The original is now marked as answered, and the copy in the folder `Sent` has the file:
 
 ```sh
 curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE" -H "Authorization: Bearer $ADA" | jq -e .answered
+
+SENT=$(curl -fsS -G "$MAIL/v1/mailboxes/$MAILBOX/messages" -d folder=Sent -H "Authorization: Bearer $ADA" |
+  jq -er '.items[0].id')
+curl -fsS "$MAIL/v1/mailboxes/$MAILBOX/messages/$SENT/attachments/2" -H "Authorization: Bearer $ADA" |
+  grep "Signed by Nora"
 ```
 
-### 6. Move it to the trash
+### 7. Move it to the trash
 
 ```sh
 curl -fsS -X DELETE "$MAIL/v1/mailboxes/$MAILBOX/messages/$MESSAGE" -H "Authorization: Bearer $ADA"
@@ -104,7 +128,7 @@ curl -fsS -G "$MAIL/v1/mailboxes/$MAILBOX/messages" -d folder=Trash -H "Authoriz
   jq -e '.items[0].subject'
 ```
 
-### 7. Nobody else can read it
+### 8. Nobody else can read it
 
 Ben works in the same space, but the mailbox belongs to Ada:
 
@@ -114,9 +138,12 @@ BEN=$(curl -fsS "http://localhost:3710/token?user=ben&room=acme&role=admin")
 curl -fsS "$MAIL/v1/mailboxes" -H "Authorization: Bearer $BEN" | jq -e '.items | all(.userId != "ada")'
 curl -sS "$MAIL/v1/mailboxes/$MAILBOX/folders" -H "Authorization: Bearer $BEN" |
   jq -e '.code == "mailbox_not_found"'
+curl -sS -X POST "$MAIL/v1/mailboxes/$MAILBOX/messages/$SENT/attachments/2/save" \
+  -H "Authorization: Bearer $BEN" -H "Content-Type: application/json" -d "{\"roomId\": \"$ROOM\"}" |
+  jq -e '.code == "mailbox_not_found"'
 ```
 
-### 8. Clean up
+### 9. Clean up
 
 ```sh
 docker compose -f examples/compose.yaml down --volumes
@@ -135,6 +162,7 @@ Every server with IMAP and SMTP works. All mailboxes are on the one server that 
 | `MAIL_ENCRYPTION_KEYS` | yes      | [the key for the stored passwords](#replace-the-encryption-key): `openssl rand -base64 32`            |
 | `MAIL_TLS`             | no       | `off` sends passwords unprotected; only for a private network, as in the example                      |
 | `MAX_MESSAGE_BYTES`    | no       | the largest message that is sent, and the largest text that is displayed; 26214400 (25 MB) by default |
+| `DRIVE_URL`            | no       | the address of [drive](#files-from-drive) as this service sees it, such as `http://drive:3000`        |
 
 - **The certificate must be valid** for `IMAP_HOST` and `SMTP_HOST`. If it is from an authority of your own, mount the
   certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
@@ -279,7 +307,7 @@ const { data: sent, error } = await mail.POST('/v1/mailboxes/{id}/messages', {
   original are then sent along, if your text shows them.
 - `html` is cleaned with the same list as received messages, so a quoted stranger cannot hide anything in it. Images
   as `data:` addresses are removed. Send `text` too, for programs that show no HTML.
-- Other attachments cannot be sent yet. They come with the files from `drive`.
+- `attachments` takes [files from drive](#files-from-drive). Files cannot be sent in the request itself.
 
 ### Never send twice
 
@@ -311,6 +339,52 @@ until you know the result.** Repeating the same request with it never sends a se
   request.
 - `MAX_MESSAGE_BYTES`, or a lower limit of the mail server, counts after encoding, which makes attachments a third
   larger: 25 MB have room for about 18 MB of files.
+
+## Files from drive
+
+Set `DRIVE_URL`, and files move between email and [drive](drive.md) without passing through the browser. Mail
+calls the same API as your application, with the token of the person who makes the request. So drive decides
+what they can load and where they can save. Both services need the same `CORE_DATABASE_URL` and the same settings
+for tokens.
+
+**Attach a file.** Your page lists the files with drive, and sends only the reference of each chosen one:
+
+```js
+const { data: sent } = await mail.POST('/v1/mailboxes/{id}/messages', {
+  params: { path: { id } },
+  body: { clientId, to, subject, text, attachments: [{ type: 'drive.file', id: file.id }] },
+});
+```
+
+**Save a received attachment.** The person needs the role `member` in the room:
+
+```js
+const { data: file } = await mail.POST(
+  '/v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}/save',
+  { params: { path: { id, messageId, partId } }, body: { roomId, folderId } },
+);
+```
+
+- An email gets a copy of the content, not a link. Whoever receives it needs no account, and later changes to the
+  file in drive change nothing for them.
+- An email can have up to 20 files, next to those that a forwarded message brings along. All of them count for
+  `MAX_MESSAGE_BYTES`.
+- A file that is missing, not accessible or not completely uploaded gives
+  [`attachment_unavailable`](errors.md#attachment_unavailable) before anything is sent. Mail also compares the
+  checksum of what it has loaded, so an incomplete file is never sent.
+- `attachments` belongs to the content of a message: with other files, the same `clientId` gives
+  [`client_id_conflict`](errors.md#client_id_conflict).
+- The answer to saving is a reference to the new file. You can use it as it is in `attachments` of an email or of
+  a [chat message](chat.md#attachments).
+- **Saving twice makes two files,** like uploading twice. Disable the button while the request is running.
+- The limits of drive apply, with its errors, such as [`file_too_large`](errors.md#file_too_large),
+  [`space_full`](errors.md#space_full) and [`insufficient_role`](errors.md#insufficient_role). If saving fails, no
+  file is left behind.
+- **Everyone who can read the room can load a saved attachment.** It has not been scanned for viruses.
+- While drive is down, both functions give [`drive_unavailable`](errors.md#drive_unavailable), and the rest of mail
+  works. Without `DRIVE_URL`, they give [`drive_not_connected`](errors.md#drive_not_connected).
+- `DRIVE_URL` must be the final address: mail follows no redirect, because the token would go along. Use `https`
+  unless the network between the two services is private.
 
 ## Organise messages
 

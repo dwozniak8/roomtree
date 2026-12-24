@@ -538,6 +538,21 @@ components:
         - reference
         - savedToSent
         - rejected
+    Attachment:
+      type: object
+      properties:
+        type:
+          type: string
+          maxLength: 100
+          pattern: ^[a-z0-9-]+\.[a-z0-9-]+$
+          description: The service and the kind of thing, such as `drive.file`
+        id:
+          type: string
+          minLength: 1
+          maxLength: 255
+      required:
+        - type
+        - id
 paths:
   /v1/me:
     get:
@@ -1576,6 +1591,27 @@ paths:
                     along
                   type: string
                   minLength: 1
+                attachments:
+                  default: []
+                  description: 'Files from drive, such as `{ "type": "drive.file", "id": "…" }`'
+                  maxItems: 20
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        maxLength: 100
+                        pattern: ^[a-z0-9-]+\.[a-z0-9-]+$
+                        description: The service and the kind of thing, such as `drive.file`
+                      id:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                    required:
+                      - type
+                      - id
+                    additionalProperties: false
               required:
                 - clientId
               additionalProperties: false
@@ -1790,6 +1826,59 @@ paths:
           content:
             application/octet-stream:
               schema: {}
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}/save:
+    post:
+      operationId: saveMailAttachment
+      summary: Save an attachment as a new file in a room of drive
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                roomId:
+                  type: string
+                  format: uuid
+                folderId:
+                  description: Null or missing for the top of the room
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+              required:
+                - roomId
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: messageId
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: partId
+          required: true
+      security: *a1
+      responses:
+        "201":
+          description: The new file, ready for `attachments`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Attachment"
         default:
           description: Error
           content:
