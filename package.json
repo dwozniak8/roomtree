@@ -11,7 +11,7 @@
     "build": "pnpm -r build",
     "check": "biome check .",
     "fix": "biome check --write .",
-    "generate": "pnpm build && pnpm --filter @roomtree/dashboard --filter @roomtree/chat --filter @roomtree/drive --filter @roomtree/mail exec vitest run directory contract -u && pnpm --filter @roomtree/sdk generate",
+    "generate": "pnpm build && pnpm --filter @roomtree/dashboard --filter @roomtree/chat --filter @roomtree/drive exec vitest run directory contract -u && pnpm --filter @roomtree/sdk generate",
     "prepare": "husky",
     "test": "pnpm build && pnpm -r test",
     "test:example": "vitest run --root examples",

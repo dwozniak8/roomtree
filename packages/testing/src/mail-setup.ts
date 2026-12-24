@@ -1,6 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { connect } from 'node:net';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { GenericContainer, Wait } from 'testcontainers';
 import type { TestProject } from 'vitest/node';
 
@@ -58,15 +56,7 @@ END
 exec dumb-init -- supervisord -c /etc/supervisor/supervisord.conf
 `;
 
-const OFF = [
-  'QUOTAS',
-  'AMAVIS',
-  'SPAMASSASSIN',
-  'OPENDKIM',
-  'OPENDMARC',
-  'POLICYD_SPF',
-  'UPDATE_CHECK',
-];
+const OFF = ['AMAVIS', 'SPAMASSASSIN', 'OPENDKIM', 'OPENDMARC', 'POLICYD_SPF', 'UPDATE_CHECK'];
 
 async function startMailServer(password: string) {
   // The version of examples/compose.yaml.
@@ -87,16 +77,9 @@ async function startMailServer(password: string) {
   return { container, ca };
 }
 
-// The first process only waits for its configuration, until it is stopped.
-const CONFIGURE_THEN_RUN = `
-STALWART_RECOVERY_MODE=1 stalwart --config /etc/stalwart/config.json &
-echo $! >/tmp/pid
-wait
-exec stalwart --config /etc/stalwart/config.json
-`;
-
 async function startOtherServer(password: string) {
   const admin = randomBytes(16).toString('hex');
+  // In this mode the server only waits for its configuration.
   const container = await new GenericContainer('stalwartlabs/stalwart:v1.3.2')
     .withCopyContentToContainer([
       {
@@ -105,7 +88,13 @@ async function startOtherServer(password: string) {
       },
     ])
     .withEnvironment({ STALWART_RECOVERY_ADMIN: `admin:${admin}` })
-    .withEntrypoint(['sh', '-c', CONFIGURE_THEN_RUN])
+    .withEntrypoint([
+      'sh',
+      '-c',
+      // The second start uses the configuration that the first one has received.
+      'if [ -e /tmp/ready ]; then exec stalwart --config /etc/stalwart/config.json; fi; ' +
+        'touch /tmp/ready; STALWART_RECOVERY_MODE=1 exec stalwart --config /etc/stalwart/config.json',
+    ])
     .withExposedPorts(143, 8080)
     .withWaitStrategy(Wait.forLogMessage(/listener started/))
     .start();
@@ -116,8 +105,6 @@ async function startOtherServer(password: string) {
       'x:NetworkListener/set',
       { create: { imap: { name: 'imap', bind: { '[::]:143': true }, protocol: 'imap' } } },
     ],
-    // Without the headers it finds no message by its Message-ID.
-    ['x:Search/set', { update: { singleton: { 'indexEmailFields/headers': true } } }],
     ['x:Imap/set', { update: { singleton: { allowPlainTextAuth: true } } }],
     [
       'x:Account/set',
@@ -140,24 +127,8 @@ async function startOtherServer(password: string) {
   );
   const answer = await response.text();
   if (!response.ok || /"not(Created|Updated)"/.test(answer)) throw new Error(answer);
-  await container.exec(['sh', '-c', 'kill $(cat /tmp/pid)']);
-  await waitForGreeting(container.getHost(), container.getMappedPort(143));
+  await container.restart();
   return container;
-}
-
-/** Docker accepts connections to a published port before the server listens on it. */
-async function waitForGreeting(host: string, port: number): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const socket = connect(port, host);
-    socket.setTimeout(1_000, () => socket.destroy());
-    try {
-      for await (const _greeting of socket) return;
-    } catch {
-      // Not listening yet.
-    }
-    await sleep(100);
-  }
-  throw new Error('The second mail server does not answer');
 }
 
 export default async function setup(project: TestProject) {
