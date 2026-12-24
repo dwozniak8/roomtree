@@ -11,10 +11,35 @@ export function randomDelay(firstMs: number, attempt: number): number {
   return Math.random() * Math.min(30_000, firstMs * 2 ** attempt);
 }
 
-/** How long one list may take. A lost network can otherwise keep a request for minutes. */
-const LIST_MS = 30_000;
+/** How long one list may take, with its token. A lost network can keep a request for minutes. */
+export const LIST_MS = 30_000;
 
-export interface LoadOptions {
+/** Fails when something takes too long, also when it does not listen to the signal. */
+export async function limited<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('There was no answer in time'));
+    }, ms);
+  });
+  try {
+    return await Promise.race([run(controller.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The SDK gives this code to an answer that is not from the service, such as one of a proxy. */
+export const UNEXPECTED = 'unexpected_response';
+
+export const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+export interface LoadOptions<T> {
+  /** Another answer is as good as none: something between here and the service has sent it. */
+  isValid: (data: T) => boolean;
   isNeeded: () => boolean;
   /** Does not wait for the other lists. */
   isUrgent: boolean;
@@ -28,22 +53,24 @@ export class Work {
   #last: Promise<unknown> = Promise.resolve();
   readonly #waiting = new Set<() => void>();
 
-  constructor(private readonly retryDelayMs: number) {}
+  constructor(readonly retryDelayMs: number) {}
 
   /** Undefined when nobody needs the result any more, otherwise the data or a final refusal. */
   async load<T>(
     request: (signal: AbortSignal) => Promise<Answer<T>>,
-    { isNeeded, isUrgent }: LoadOptions,
+    { isNeeded, isUrgent, isValid }: LoadOptions<T>,
   ): Promise<Loaded<T> | undefined> {
     // An exception, such as a failed connection, counts as no answer.
     const ask = async () =>
-      isNeeded() ? request(AbortSignal.timeout(LIST_MS)).catch(() => undefined) : undefined;
+      isNeeded() ? limited(LIST_MS, request).catch(() => undefined) : undefined;
     for (let attempt = 0; isNeeded(); attempt++) {
       const answer = await (isUrgent ? ask() : this.#inTurn(ask));
       if (!isNeeded()) return undefined;
-      if (answer?.data !== undefined) return { data: answer.data };
+      if (answer?.data !== undefined && isValid(answer.data)) return { data: answer.data };
       const status = answer?.response.status;
-      if (status === 403 || status === 404) return { code: answer?.error?.code ?? '' };
+      const code = answer?.error?.code;
+      // Only the service can say that a room is not available. A proxy says it during a restart.
+      if ((status === 403 || status === 404) && code && code !== UNEXPECTED) return { code };
       await this.pause(randomDelay(this.retryDelayMs, attempt));
     }
     return undefined;

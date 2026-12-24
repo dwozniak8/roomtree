@@ -48,10 +48,16 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 
 /** The messages of one room in the service. */
 function service() {
-  const messages: Message[] = [];
+  let messages: Message[] = [];
   let lastNumber = 0;
   const requests: string[] = [];
-  const state = { status: 200, code: 'service_unavailable', unread: [] as UnreadRoom[] };
+  const state = {
+    status: 200,
+    code: 'service_unavailable',
+    unread: [] as UnreadRoom[],
+    /** An answer that is not from the service. */
+    foreign: undefined as (() => Response) | undefined,
+  };
   let gate: Promise<void> = Promise.resolve();
   const change = (id: string, values: Partial<Message> = {}) => {
     lastNumber += 1;
@@ -70,6 +76,7 @@ function service() {
     const url = new URL(request.url);
     requests.push(url.pathname + url.search);
     const answer = () => {
+      if (state.foreign) return state.foreign();
       if (state.status !== 200) {
         return Response.json(
           { code: state.code },
@@ -103,7 +110,12 @@ function service() {
     return response;
   };
   return {
-    messages,
+    /** A backup from the moment of this number replaces everything. */
+    restore(number: number, history: Message[]) {
+      messages = history;
+      lastNumber = number;
+    },
+    all: () => [...messages],
     requests,
     state,
     change,
@@ -576,4 +588,236 @@ test('an unknown message is ignored, and an exception in a callback changes noth
   expect(room.messages).toHaveLength(1);
   expect(logged).toHaveBeenCalled();
   expect(states).toEqual(['connected']);
+});
+
+const html = (status: number) => () =>
+  new Response('404 page not found', { status, headers: { 'content-type': 'text/plain' } });
+const json = (body: unknown) => () => Response.json(body);
+const bad: [string, () => Response][] = [
+  ['404 of a proxy', html(404)],
+  ['403 of a proxy', html(403)],
+  ['404 without a code', () => Response.json({}, { status: 404 })],
+  ['200 without a list', json({})],
+  ['200 with null', json(null)],
+  ['200 with a list of nothing', json({ items: [null], nextCursor: null, lastNumber: 1 })],
+  ['200 without the latest number', json({ items: [{ id: 'x', number: 1 }], nextCursor: null })],
+  ['200 with a cursor that leads nowhere', json({ items: [], nextCursor: '0', lastNumber: 1 })],
+  ['200 without content', () => new Response('', { status: 200 })],
+];
+test.each(bad)('%s closes no room and stops nothing', async (_, foreign) => {
+  const chat = service();
+  const unread: number[] = [];
+  const { shown, closed, room } = await inRoom(chat, {
+    onUnread: (rooms) => unread.push(rooms.length),
+  });
+  chat.change('a');
+  chat.state.foreign = foreign;
+  chat.state.unread = [{ roomId: ROOM, unreadCount: 1, mentionCount: 0, lastNumber: 1 }];
+  const requests = chat.requests.length;
+  socket().get({ type: 'resync', roomId: null });
+  await vi.advanceTimersByTimeAsync(60_000);
+  // With growing pauses, for the room and the counts.
+  expect(chat.requests.length - requests).toBeGreaterThan(5);
+  expect(chat.requests.length - requests).toBeLessThan(20);
+  expect(closed).toEqual([]);
+  // The first list has to survive this too.
+  const { live, states } = connect(chat);
+  const first: string[] = [];
+  live.openRoom('r3', { onMessages: (list) => first.push(list.map(({ text }) => text).join()) });
+  await settle();
+  expect(first).toEqual([]);
+  expect(states).toEqual([]);
+  chat.state.foreign = undefined;
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(shown.at(-1)).toBe('a');
+  expect(first.at(-1)).toBe('a');
+  expect(unread.at(-1)).toBe(1);
+  expect(room.messages).toHaveLength(1);
+});
+
+test('older messages are only taken from a valid list', async () => {
+  const chat = service();
+  for (const id of ['a', 'b', 'c', 'd']) chat.change(id);
+  const { room, shown } = await inRoom(chat);
+  chat.state.foreign = json({});
+  await expect(room.loadOlder()).rejects.toThrow('unexpected_response');
+  chat.state.foreign = undefined;
+  await room.loadOlder();
+  expect(shown.at(-1)).toBe('a b c d');
+});
+
+test('a token that never comes delays the lists, but does not stop them', async () => {
+  const chat = service();
+  for (const id of ['a', 'b', 'c', 'd']) chat.change(id);
+  let hangs = false;
+  const token = () => (hangs ? new Promise<string>(() => {}) : 'token');
+  const { room, shown } = await inRoom(chat, { token });
+  hangs = true;
+  chat.change('e');
+  socket().get({ type: 'resync', roomId: ROOM });
+  const older = room.loadOlder().catch((error: Error) => error);
+  await vi.advanceTimersByTimeAsync(29_000);
+  hangs = false;
+  expect(shown.at(-1)).toBe('b c d');
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(shown.at(-1)).toBe('b c d e');
+  expect(await older).toBeInstanceOf(Error);
+  await room.loadOlder();
+  expect(shown.at(-1)).toBe('a b c d e');
+});
+
+test('a token that never comes does not end the renewal, nor the attempts to connect', async () => {
+  const chat = service();
+  let hangs = false;
+  let calls = 0;
+  const token = () => {
+    calls += 1;
+    return hangs ? new Promise<string>(() => {}) : 'token';
+  };
+  connect(chat, { token });
+  await settle();
+  socket().accept(60);
+  hangs = true;
+  await vi.advanceTimersByTimeAsync(30_500);
+  expect(calls).toBe(2);
+  hangs = false;
+  await vi.advanceTimersByTimeAsync(9_000);
+  socket().get({ type: 'pong' });
+  await vi.advanceTimersByTimeAsync(7_000);
+  expect(socket().types()).toContain('authenticate');
+  expect(calls).toBe(3);
+  hangs = true;
+  socket().onclose?.({ code: 1006, reason: '' });
+  await vi.advanceTimersByTimeAsync(4_000);
+  hangs = false;
+  await vi.advanceTimersByTimeAsync(30_000 + 8_000);
+  expect(sockets).toHaveLength(2);
+});
+
+test('after a backup was restored, it has what the service has', async () => {
+  const chat = service();
+  for (const id of ['a', 'b']) chat.change(id);
+  const history = chat.all();
+  chat.change('a', { text: 'edited' });
+  chat.change('c');
+  const { live, room, shown } = await inRoom(chat);
+  const second: string[] = [];
+  live.openRoom(ROOM, {
+    onMessages: (list) => second.push(list.map(({ text }) => text).join(' ')),
+  });
+  await settle();
+  expect(shown.at(-1)).toBe('edited b c');
+  chat.restore(2, history);
+  // The connection lives on: only the one to the database was lost.
+  let requests = chat.requests.length;
+  socket().get({ type: 'resync', roomId: null });
+  await vi.advanceTimersByTimeAsync(2_000 + 2_000);
+  expect(shown.at(-1)).toBe('a b');
+  expect(second.at(-1)).toBe('a b');
+  expect(chat.requests.length - requests).toBeLessThan(6);
+  // The service has to send the numbers again that it has sent before.
+  expect(socket().sent.at(-1)).toEqual({ type: 'open', roomId: ROOM });
+  socket().get({ type: 'opened', roomId: ROOM, lastNumber: 2 });
+  socket().get(chat.change('d'));
+  await settle();
+  expect(shown.at(-1)).toBe('a b d');
+  expect(second.at(-1)).toBe('a b d');
+
+  // Now the connection was lost as well.
+  socket().onclose?.({ code: 1012, reason: 'restarting' });
+  chat.restore(1, history.slice(0, 1));
+  await vi.advanceTimersByTimeAsync(8_000);
+  socket().accept();
+  requests = chat.requests.length;
+  socket().get({ type: 'opened', roomId: ROOM, lastNumber: 1 });
+  await vi.advanceTimersByTimeAsync(4_000);
+  socket().get({ type: 'opened', roomId: ROOM, lastNumber: 1 });
+  await settle();
+  expect(shown.at(-1)).toBe('a');
+  expect(second.at(-1)).toBe('a');
+  expect(room.hasOlder).toBe(false);
+  expect(chat.requests.length - requests).toBeLessThan(6);
+});
+
+test('two databases that disagree do not make it ask without a pause', async () => {
+  const chat = service();
+  chat.change('a');
+  await inRoom(chat);
+  const requests = chat.requests.length;
+  // One replica says that there is more than the lists of the other one have.
+  const answer = () => {
+    const opens = socket().sent.filter(({ type }) => type === 'open').length;
+    if (opens === answered) return;
+    answered = opens;
+    socket().get({ type: 'opened', roomId: ROOM, lastNumber: 9 });
+  };
+  let answered = 0;
+  for (let i = 0; i < 1_200; i++) {
+    answer();
+    if (i % 50 === 0) socket().get({ type: 'pong' });
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(chat.requests.length - requests).toBeLessThan(30);
+});
+
+test('a list that is older than a change which arrived meanwhile is no restored backup', async () => {
+  const chat = service();
+  chat.change('a');
+  const { shown } = await inRoom(chat);
+  const opens = socket().types().length;
+  const release = chat.hold();
+  socket().get({ type: 'resync', roomId: ROOM });
+  await settle();
+  socket().get(chat.change('b'));
+  socket().get(chat.change('c'));
+  release();
+  await settle();
+  expect(shown.at(-1)).toBe('a b c');
+  expect(socket().types()).toHaveLength(opens);
+});
+
+test('only reasons of the service are passed on', async () => {
+  const chat = service();
+  const { states } = connect(chat);
+  await settle();
+  socket().onclose?.({ code: 1006, reason: 'Received network error or non-101 status code.' });
+  await vi.advanceTimersByTimeAsync(4_000);
+  socket().onclose?.({ code: 1001, reason: 'a proxy goes away' });
+  await vi.advanceTimersByTimeAsync(8_000);
+  socket().onclose?.({ code: 1013, reason: 'service_unavailable' });
+  expect(states).toEqual(['disconnected', 'disconnected service_unavailable']);
+});
+
+const jwt = (sub: string, roomId = 'acme', more = {}) =>
+  `x.${Buffer.from(JSON.stringify({ sub, roomId, ...more })).toString('base64url')}.x`;
+test.each([
+  ['person', jwt('ben')],
+  ['space', jwt('Zoë ÿ', 'other')],
+])('a token of another %s ends it before anything is mixed', async (_, other) => {
+  const chat = service();
+  let current = jwt('Zoë ÿ');
+  const seen: (string | null)[] = [];
+  const { live, states, shown } = await inRoom(chat, {
+    token: () => current,
+    fetch: (request) => {
+      seen.push(request.headers.get('authorization'));
+      return chat.fetch(request);
+    },
+  });
+  const count = shown.length;
+  // The same person with a newer token.
+  current = jwt('Zoë ÿ', 'acme', { iat: 5 });
+  socket().get({ type: 'resync', roomId: ROOM });
+  await settle();
+  expect(seen).toHaveLength(2);
+  current = other;
+  chat.change('a');
+  socket().get({ type: 'resync', roomId: ROOM });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(states).toEqual(['connected', 'stopped different_identity']);
+  expect(live.state).toBe('stopped');
+  expect(seen).toHaveLength(2);
+  expect(shown).toHaveLength(count);
+  expect(sockets).toHaveLength(1);
+  expect(socket().isClosed).toBe(true);
 });

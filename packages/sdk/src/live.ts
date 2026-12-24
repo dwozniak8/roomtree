@@ -4,7 +4,7 @@ import { createTypedClient } from './client.js';
 import type { ClientMessage, ServerMessage } from './live-protocol.js';
 import { type LiveRoom, type LiveRoomOptions, Room } from './live-room.js';
 import { Unread } from './live-unread.js';
-import { randomDelay, Work } from './live-work.js';
+import { limited, randomDelay, Work } from './live-work.js';
 
 /**
  * - `connecting`: for the first time
@@ -30,7 +30,8 @@ export interface LiveOptions {
   /**
    * Returns a user token from your backend. It is called for every request and connection, and about
    * 45 seconds before the token of the connection expires. Cache the token, but renew it before
-   * its last minute.
+   * its last minute. A token of another person or space ends the connection: call `close()` and
+   * open a new one when somebody else signs in.
    */
   token: () => string | Promise<string>;
   /**
@@ -67,6 +68,8 @@ const GOOD_MS = 10_000;
 /** Services accept a token for another 30 seconds after it has expired. */
 const RENEW_BEFORE_MS = 45_000;
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
+/** The codes whose reason comes from the service. With others, it can be a text of the network. */
+const SERVICE_CODES = [1012, 1013, 4400, 4401, 4403, 4408];
 /** The user is disabled or deleted, or the token has changed to another user or space. */
 const REFUSED = 4403;
 /** The token is not accepted, for example because your server has a new key. */
@@ -74,16 +77,39 @@ const TOKEN_REFUSED = 4401;
 
 /** Opens a live connection to chat, and opens it again whenever it is lost. */
 export function connectChat(options: LiveOptions): LiveChat {
-  const { baseUrl, token, onState, onUnread, retryDelayMs = 2_000 } = options;
+  const { baseUrl, onState, onUnread, retryDelayMs = 2_000 } = options;
   const chat = createTypedClient<paths>({ baseUrl, token, fetch: options.fetch });
   const work = new Work(retryDelayMs);
   const rooms = new Map<string, Set<Room>>();
   const unread = onUnread && new Unread(chat, work, onUnread, () => state !== 'stopped');
+  /** Where the numbers stood when the service was asked to open a room. It answers in order. */
+  const asked = new Map<string, Map<Room, number>[]>();
+  let identity: string | undefined;
   let state: LiveState = 'connecting';
   let failures = 0;
   let lastCode = 0;
   let connection: Connection | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+
+  /** Rooms and counts of two people must never get into one another. */
+  async function token(): Promise<string> {
+    const next = await options.token();
+    if (state === 'stopped') throw new Error('The connection is closed');
+    const own = identityOf(next);
+    if (own !== undefined && identity !== undefined && own !== identity) {
+      stop('different_identity');
+      throw new Error('The token is of another person or space');
+    }
+    identity ??= own;
+    return next;
+  }
+
+  function askToOpen(roomId: string): void {
+    if (!connection) return;
+    const known = [...(rooms.get(roomId) ?? [])].map((room) => [room, room.lastKnown] as const);
+    if (!connection.send({ type: 'open', roomId })) return;
+    asked.set(roomId, [...(asked.get(roomId) ?? []), new Map(known)]);
+  }
 
   function setState(next: LiveState, reason = ''): void {
     if (state === next && !reason) return;
@@ -94,10 +120,11 @@ export function connectChat(options: LiveOptions): LiveChat {
   function connect(): void {
     clearTimeout(retry);
     const started = Date.now();
-    connection = openConnection(options, {
+    asked.clear();
+    connection = openConnection(options, token, {
       onReady() {
         setState('connected');
-        for (const roomId of rooms.keys()) connection?.send({ type: 'open', roomId });
+        for (const roomId of rooms.keys()) askToOpen(roomId);
         unread?.load();
         work.hurry();
       },
@@ -128,9 +155,12 @@ export function connectChat(options: LiveOptions): LiveChat {
       if (roomId === null) void resyncAll();
       else for (const room of rooms.get(roomId) ?? []) room.resync();
     } else if ('roomId' in message) {
+      const isAnswer = message.type === 'opened' || message.type === 'refused';
+      const known = isAnswer ? asked.get(message.roomId)?.shift() : undefined;
       for (const room of [...(rooms.get(message.roomId) ?? [])]) {
-        if (message.type === 'opened') room.opened(message.lastNumber);
-        else if (message.type === 'change') room.change(message.number, message.message);
+        if (message.type === 'opened') {
+          room.opened(message.lastNumber, known?.get(room) ?? 0);
+        } else if (message.type === 'change') room.change(message.number, message.message);
         else if (message.type === 'refused') room.end(message.code);
         else if (message.type === 'closed') room.end('room_not_found');
       }
@@ -173,15 +203,16 @@ export function connectChat(options: LiveOptions): LiveChat {
     openRoom(roomId, roomOptions) {
       if (state === 'stopped') throw new Error('The connection is closed');
       const id = roomId.toLowerCase();
-      const room = new Room(id, chat, work, roomOptions, () => {
+      const onEnd = () => {
         const own = rooms.get(id);
         own?.delete(room);
         if (own?.size) return;
         rooms.delete(id);
         connection?.send({ type: 'close', roomId: id });
-      });
+      };
+      const room = new Room(id, chat, work, roomOptions, onEnd, () => askToOpen(id));
       rooms.set(id, (rooms.get(id) ?? new Set()).add(room));
-      connection?.send({ type: 'open', roomId: id });
+      askToOpen(id);
       // Without waiting for the connection, so that there is something to read.
       room.load();
       return room;
@@ -193,8 +224,8 @@ export function connectChat(options: LiveOptions): LiveChat {
 type Listen = (type: 'online', listener: () => void) => void;
 
 interface Connection {
-  /** Does nothing before the connection is ready. */
-  send(message: ClientMessage): void;
+  /** Does nothing before the connection is ready. Returns whether it was. */
+  send(message: ClientMessage): boolean;
   /** Asks whether it still works. */
   check(): void;
   /** Ends it without calling `onEnd`. */
@@ -209,7 +240,11 @@ interface Handlers {
 }
 
 /** One connection, from the token to its end. */
-function openConnection(options: LiveOptions, handlers: Handlers): Connection {
+function openConnection(
+  options: LiveOptions,
+  getToken: () => Promise<string>,
+  handlers: Handlers,
+): Connection {
   const Socket =
     options.WebSocket ?? (globalThis as { WebSocket?: LiveOptions['WebSocket'] }).WebSocket;
   if (!Socket) throw new Error('There is no WebSocket here. Pass one in the options.');
@@ -243,7 +278,7 @@ function openConnection(options: LiveOptions, handlers: Handlers): Connection {
   }
 
   async function authenticate(): Promise<void> {
-    const token = await options.token();
+    const token = await limited(ANSWER_MS, getToken);
     if (!isEnded) write({ type: 'authenticate', token });
   }
 
@@ -273,6 +308,7 @@ function openConnection(options: LiveOptions, handlers: Handlers): Connection {
       return;
     }
     const leftMs = message.expiresIn * 1000;
+    if (!Number.isFinite(leftMs)) throw new Error('The answer is not from the service');
     renewIn(Math.max(leftMs - RENEW_BEFORE_MS, leftMs / 2, 1_000));
     expectSomething();
     if (isReady) return;
@@ -282,7 +318,7 @@ function openConnection(options: LiveOptions, handlers: Handlers): Connection {
 
   async function start(create: NonNullable<LiveOptions['WebSocket']>): Promise<void> {
     // Before the socket: the service only waits for a short time.
-    const token = await options.token();
+    const token = await getToken();
     if (isEnded) return;
     socket = new create(addressOf(options.baseUrl));
     socket.onopen = () => write({ type: 'authenticate', token });
@@ -293,12 +329,27 @@ function openConnection(options: LiveOptions, handlers: Handlers): Connection {
         fail();
       }
     };
-    socket.onclose = ({ code, reason }) => fail(code, reason);
+    socket.onclose = ({ code, reason }) => fail(code, SERVICE_CODES.includes(code) ? reason : '');
     socket.onerror = () => {};
   }
   start(Socket).catch(() => fail());
 
-  return { send: (message) => isReady && write(message), check, end };
+  const send = (message: ClientMessage) => {
+    if (isReady && !isEnded) write(message);
+    return isReady && !isEnded;
+  };
+  return { send, check, end };
+}
+
+/** Whom a token is for, only to compare it. Undefined when that cannot be read from it. */
+function identityOf(token: string): string | undefined {
+  try {
+    const base64 = token.split('.')[1]?.replaceAll('-', '+').replaceAll('_', '/') ?? '';
+    const { sub, roomId } = JSON.parse(atob(base64));
+    return typeof sub === 'string' ? JSON.stringify([sub, roomId]) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function addressOf(baseUrl: string): string {

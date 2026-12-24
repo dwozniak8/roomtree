@@ -1,7 +1,7 @@
 import type { Client } from 'openapi-fetch';
 import { notify } from './callback.js';
 import type { Message, paths } from './chat-schema.js';
-import type { Work } from './live-work.js';
+import { isObject, LIST_MS, limited, randomDelay, UNEXPECTED, type Work } from './live-work.js';
 
 export interface LiveRoomOptions {
   /**
@@ -31,6 +31,33 @@ export interface LiveRoom {
 
 const PAGE = 50;
 const PAGE_OF_CHANGES = 200;
+/** When the service goes back more often than this, the pauses grow. */
+const FORGET_RESETS_MS = 5 * 60_000;
+
+interface Query {
+  limit: number;
+  cursor?: number;
+  changedAfter?: number;
+}
+
+/** Whether this is a page of messages that leads on, and not the answer of something else. */
+function isPage(data: unknown, { cursor, changedAfter }: Query): boolean {
+  if (!isObject(data) || !Array.isArray(data.items) || !Number.isInteger(data.lastNumber)) {
+    return false;
+  }
+  const isMessage = (item: unknown) =>
+    isObject(item) &&
+    typeof item.id === 'string' &&
+    Number.isInteger(item.number) &&
+    Number.isInteger(item.changeNumber);
+  if (!data.items.every(isMessage)) return false;
+  if (data.nextCursor === null) return true;
+  const next = Number(data.nextCursor);
+  if (!data.items.length || !Number.isInteger(next)) return false;
+  return changedAfter === undefined
+    ? next < (cursor ?? Number.POSITIVE_INFINITY)
+    : next > changedAfter;
+}
 
 /**
  * The messages of one room. Two things are known about its changes: lists had everything up to
@@ -46,6 +73,10 @@ export class Room implements LiveRoom {
   #synced: number | undefined;
   #liveFrom = 0;
   #liveTo = 0;
+  /** Rises when everything is loaded again. What was asked before that does not count any more. */
+  #generation = 0;
+  #resets = 0;
+  #resetAt = 0;
   /** Changes may be missing although the numbers do not say so. */
   #isDoubtful = false;
   #isLoading = false;
@@ -58,10 +89,21 @@ export class Room implements LiveRoom {
     private readonly work: Work,
     private readonly options: LiveRoomOptions,
     private readonly onEnd: (room: Room) => void,
+    /** Asks the service to open the room again. */
+    private readonly onReset: () => void,
   ) {}
 
-  /** The service sends every change after `lastNumber` from now on. */
-  opened(lastNumber: number): void {
+  /** The latest change that is known here. The numbers of the service never go back. */
+  get lastKnown(): number {
+    return Math.max(this.#synced ?? 0, this.#liveTo);
+  }
+
+  /**
+   * The service sends every change after `lastNumber` from now on. `known` was the latest change
+   * here when the service was asked.
+   */
+  opened(lastNumber: number, known: number): void {
+    if (lastNumber < known) this.#reset();
     this.#liveFrom = lastNumber;
     this.#liveTo = lastNumber;
     this.load();
@@ -90,6 +132,7 @@ export class Room implements LiveRoom {
   close(): void {
     if (this.#isClosed) return;
     this.#isClosed = true;
+    this.hasOlder = false;
     this.onEnd(this);
   }
 
@@ -106,7 +149,17 @@ export class Room implements LiveRoom {
     if (this.#isLoading) return;
     this.#isLoading = true;
     const run = async () => {
-      while (!this.#isClosed && this.#isBehind()) await this.#loadPage();
+      for (let failures = 0; !this.#isClosed && this.#isBehind(); ) {
+        const before = { synced: this.#synced ?? -1, generation: this.#generation };
+        await this.#loadPage();
+        const isSame = this.#generation === before.generation;
+        if (isSame && (this.#synced ?? -1) > before.synced) failures = 0;
+        else if (!this.#isClosed && this.#isBehind()) {
+          // Whatever the service answers, it is never asked again and again without a pause.
+          const attempt = Math.max(failures++, this.#resets - 1);
+          await this.work.pause(randomDelay(this.work.retryDelayMs, attempt));
+        }
+      }
       this.#isLoading = false;
     };
     void run();
@@ -119,14 +172,34 @@ export class Room implements LiveRoom {
     return false;
   }
 
+  /**
+   * The service has less than what is known here: its database was restored from a backup. Its
+   * numbers will be used again for other changes, so nothing from before can be kept.
+   */
+  #reset(): void {
+    this.#generation += 1;
+    this.#resets = Date.now() - this.#resetAt < FORGET_RESETS_MS ? this.#resets + 1 : 1;
+    this.#resetAt = Date.now();
+    this.#known.clear();
+    this.#oldest = undefined;
+    this.#synced = undefined;
+    this.#liveFrom = 0;
+    this.#liveTo = 0;
+    this.hasOlder = false;
+    // The service leaves out the numbers that it has sent already.
+    this.onReset();
+  }
+
   async #loadPage(): Promise<void> {
+    const [known, generation] = [this.lastKnown, this.#generation];
     const isFirst = this.#synced === undefined;
     this.#isDoubtful = false;
     const query = isFirst
       ? { limit: PAGE }
       : { limit: PAGE_OF_CHANGES, changedAfter: this.#synced as number };
     const loaded = await this.work.load((signal) => this.#list(query, signal), {
-      isNeeded: () => !this.#isClosed,
+      isNeeded: () => !this.#isClosed && this.#generation === generation,
+      isValid: (data) => isPage(data, query),
       // Someone waits for the first messages.
       isUrgent: isFirst,
     });
@@ -136,6 +209,10 @@ export class Room implements LiveRoom {
       return;
     }
     const { items, nextCursor, lastNumber } = loaded.data;
+    if (lastNumber < known) {
+      this.#reset();
+      return;
+    }
     const isNew = this.#keep(items);
     if (isFirst) this.#setOldest(items, nextCursor);
     if (isFirst || nextCursor === null) {
@@ -149,23 +226,21 @@ export class Room implements LiveRoom {
   }
 
   async #loadOlder(): Promise<void> {
-    const oldest = this.#oldest;
+    const [oldest, generation] = [this.#oldest, this.#generation];
     if (oldest === undefined || !this.hasOlder || this.#isClosed) return;
-    const { data, error } = await this.#list({ limit: PAGE, cursor: oldest }, undefined);
-    if (this.#isClosed) return;
-    if (!data) throw new Error(error?.code);
+    const query = { limit: PAGE, cursor: oldest };
+    const { data, error } = await limited(LIST_MS, (signal) => this.#list(query, signal));
+    if (this.#isClosed || this.#generation !== generation) return;
+    if (!data || !isPage(data, query)) throw new Error(error?.code ?? UNEXPECTED);
     this.#keep(data.items);
     this.#setOldest(data.items, data.nextCursor);
     this.#show();
   }
 
-  #list(
-    query: { limit: number; cursor?: number; changedAfter?: number },
-    signal: AbortSignal | undefined,
-  ) {
+  #list(query: Query, signal: AbortSignal) {
     return this.chat.GET('/v1/rooms/{id}/messages', {
       params: { path: { id: this.roomId }, query },
-      ...(signal && { signal }),
+      signal,
     });
   }
 

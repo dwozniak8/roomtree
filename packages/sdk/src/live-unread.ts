@@ -1,7 +1,18 @@
 import type { Client } from 'openapi-fetch';
 import { notify } from './callback.js';
 import type { paths, UnreadRoom } from './chat-schema.js';
-import type { Work } from './live-work.js';
+import { isObject, type Work } from './live-work.js';
+
+/** Whether this is a page of counts that leads on, and not the answer of something else. */
+function isPage(data: unknown, cursor: string | undefined): boolean {
+  if (!isObject(data) || !Array.isArray(data.items)) return false;
+  const isRoom = (item: unknown) =>
+    isObject(item) && typeof item.roomId === 'string' && Number.isInteger(item.unreadCount);
+  if (!data.items.every(isRoom)) return false;
+  const { nextCursor } = data;
+  if (nextCursor === null) return true;
+  return typeof nextCursor === 'string' && data.items.length > 0 && nextCursor !== cursor;
+}
 
 /** The rooms with something unread: a list from the service, and what came over the connection. */
 export class Unread {
@@ -51,7 +62,11 @@ export class Unread {
       const query = { limit: 200, ...(cursor && { cursor }) };
       const loaded = await this.work.load(
         (signal) => this.chat.GET('/v1/unread', { params: { query }, signal }),
-        { isNeeded: this.isNeeded, isUrgent: false },
+        {
+          isNeeded: this.isNeeded,
+          isUrgent: false,
+          isValid: (data) => isPage(data, cursor),
+        },
       );
       if (!loaded || 'code' in loaded) return;
       for (const room of loaded.data.items) rooms.set(room.roomId, room);
