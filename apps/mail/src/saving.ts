@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from '@roomtree/service-kit';
 import { driveOf } from './drive.js';
-import { type Mail, openMailbox, reopenMailbox } from './mailboxes.js';
+import { type Mail, reopenMailbox } from './mailboxes.js';
 import { getAttachment } from './messages.js';
+import { placesFor } from './places.js';
 import type { Sender } from './sending.js';
-
-/** How long the mail server can take to show how large an attachment is. */
-const MEASURE_MS = 45_000;
 
 interface Place {
   mailboxId: string;
@@ -30,25 +28,37 @@ export async function saveAttachment(
   log: Log,
 ): Promise<string> {
   const drive = driveOf(mail);
-  const mailbox = await openMailbox(mail, actor, mailboxId);
-  const load = () =>
-    getAttachment(mail, mailbox, messageId, partId, () => reopenMailbox(mail, actor, mailboxId));
+  const reopen = () => reopenMailbox(mail, actor, mailboxId);
+  const load = async () => {
+    const mailbox = await reopen();
+    return { mailbox, ...(await getAttachment(mail, mailbox, messageId, partId, reopen)) };
+  };
 
   // Drive wants to know the exact size first, and the mail server does not. So the attachment is
   // loaded twice, because keeping it in memory would need a limit of our own.
-  const { attachment, content } = await load();
+  const { mailbox, attachment, content } = await load();
+  const place = await mail.places[placesFor(attachment.size)].take(mailbox.id);
+  try {
+    const { size, sha256 } = await measure(content as AsyncIterable<Buffer>, drive.contentMs);
+    const { name, type: contentType } = attachment;
+    const file = { ...target, name, contentType, size, sha256 };
+    return await drive.save(token, file, (await load()).content, log);
+  } finally {
+    place.release();
+  }
+}
+
+async function measure(content: AsyncIterable<Buffer>, limitMs: number) {
   const hash = createHash('sha256');
   const startedAt = performance.now();
   let size = 0;
-  for await (const chunk of content as AsyncIterable<Buffer>) {
-    if (performance.now() - startedAt > MEASURE_MS) {
+  for await (const chunk of content) {
+    if (performance.now() - startedAt > limitMs) {
       const cause = new Error('Loading the attachment takes too long');
       throw new HttpError('mail_server_unavailable', { cause });
     }
     hash.update(chunk);
     size += chunk.length;
   }
-  const { name, type: contentType } = attachment;
-  const file = { ...target, name, contentType, size, sha256: hash.digest('hex') };
-  return drive.save(token, file, (await load()).content, log);
+  return { size, sha256: hash.digest('hex') };
 }

@@ -431,7 +431,8 @@ Whoever controls the running service can read every mailbox. Protect it like you
   feel. In a folder with 100,000 messages on docker-mailserver, a page of 50 took about 0.1 seconds and a search in
   the text 1.5 seconds, on an Apple M3.
 - Messages are prepared in separate threads with limits for time and memory, because a crafted one must not
-  stop the service. Give a replica 2 GB of memory: with eight messages of 25 MB opened at once, it used up to
-  1.6 GB, also while 24 messages with 18 MB of files each were forwarded, with 30 lists of 200 crafted
-  messages at once 0.7 GB, and otherwise about 150 MB. Of large messages, a replica sends four at once, and
-  others wait up to 30 seconds.
+  stop the service. Give a replica 2 GB of memory. With eight messages of 25 MB opened at once, it used up to 1.8 GB,
+  also while 24 messages with 18 MB of files each were sent and 24 such attachments saved. With 30 lists of 200
+  crafted messages at once it used 0.7 GB, and otherwise about 150 MB.
+- A replica sends or saves four large messages or attachments at once, and at most two for one mailbox. Others wait up
+  to 30 seconds and then get [`service_unavailable`](errors.md#service_unavailable).

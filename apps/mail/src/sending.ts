@@ -9,12 +9,11 @@ import { decodePosition, encodeReference, isMessageId, type Position } from './i
 import { type Mail, type Mailbox, openToChange, reopenToChange, type User } from './mailboxes.js';
 import { locate, openAt, openFolders, readAttachment } from './messages.js';
 import type { Header, Person } from './parse.js';
+import { placesFor } from './places.js';
 import { sends } from './schema.js';
 import { MAX_SEND_MS, type Outcome, tooLarge } from './smtp.js';
 import type { Attachment, Structure } from './structure.js';
 
-/** Above this size, only a few messages are in memory at once. */
-const LARGE_BYTES = 1024 * 1024;
 /** How long after saving the `clientId` a message can still be handed over. */
 const HANDOVER_MS = 60_000;
 /** After this time, a message that is still being sent has lost its replica. */
@@ -102,7 +101,7 @@ export async function sendMessage(
   // Before anything is loaded, because this one can never fit.
   if (size > maxMessageBytes) throw tooLarge(maxMessageBytes);
 
-  const place = await mail.places[size > LARGE_BYTES ? 'large' : 'small'].take(mailbox.id);
+  const place = await mail.places[placesFor(size)].take(mailbox.id);
   try {
     const messageId = `<${randomUUID()}@${mailbox.address.split('@').at(-1)}>`;
     const composed = await compose(

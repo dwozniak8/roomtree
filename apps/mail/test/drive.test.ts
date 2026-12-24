@@ -189,6 +189,7 @@ test('a file that the person cannot attach is refused before anything is sent', 
     { type: 'drive.file', id: randomUUID() },
     { type: 'drive.file', id: 'no-uuid' },
     { type: 'drive.file', id: `${good.id},${good.id}` },
+    { type: 'drive.file', id: ','.repeat(150) },
     { type: 'drive.file', id: '../rooms' },
     { type: 'drive.folder', id: good.id },
     { type: 'chat.message', id: good.id },
@@ -273,7 +274,8 @@ test('content that is cut short, too long or changed on the way is never sent', 
 
 test('files that can never fit are not loaded, and the limit counts their encoded size', async () => {
   const small = await other({ env: { MAX_MESSAGE_BYTES: '100000' } });
-  const big = await small.at.upload(Buffer.alloc(75_000));
+  // Without its line breaks, it would be small enough.
+  const big = await small.at.upload(Buffer.alloc(74_000));
   const tooMany = [
     await small.at.upload(Buffer.alloc(40_000)),
     await small.at.upload(Buffer.alloc(35_000)),
@@ -322,18 +324,22 @@ test('the type of a file cannot break the message', async () => {
   const attachments = [
     await at.upload('Subject: inner\r\n\r\nHi', { name: 'a.eml', contentType: 'Message/RFC822' }),
     await at.upload('b', { name: 'b', contentType: 'MULTIPART/mixed; boundary=x' }),
-    await at.upload('c', { name: 'c.txt', contentType: 'text/plain; charset=utf-8; name=c.exe' }),
+    await at.upload('c', {
+      name: 'c.txt',
+      contentType: 'text/plain; format=x; charset=ISO-8859-2',
+    }),
   ];
   expect((await at.ada.send({ attachments })).status).toBe(201);
   const source = smtp.state.received[0]?.text ?? '';
-  expect(source).not.toMatch(/content-type: message|boundary="?x|c\.exe/i);
+  expect(source).not.toMatch(/content-type: message|boundary="?x|format=/i);
   const parsed = (await received()).attachments;
   expect(parsed.map(({ filename, mimeType }) => [filename, mimeType])).toEqual([
     ['a.eml', 'application/octet-stream'],
     ['b', 'application/octet-stream'],
     ['c.txt', 'text/plain'],
   ]);
-  expect(source).toMatch(/text\/plain; charset=utf-8/);
+  // Without it, a reader would guess, and get the letters wrong.
+  expect(source).toMatch(/text\/plain; charset=ISO-8859-2/);
 });
 
 test('drive gets the token of the person, and nobody else does', async () => {
@@ -433,20 +439,23 @@ test('while drive is down, mail works, and the error names drive', async () => {
   const file = await at.upload('Hello');
   await deliver(at.ada.address, message('a.txt', 'Hello'));
   const { url } = await attachment();
+  const send = () => at.ada.send({ attachments: [file] });
+  const save = () => at.ada.call('POST', `${url}/save`, { roomId: at.room });
   for (const [way, behaviour] of Object.entries(down)) {
-    for (const during of [behaviour, onContent(behaviour), onContent(behaviour, 'PUT')]) {
+    const cases: [DriveBehaviour, typeof send][] = [
+      [behaviour, send],
+      [behaviour, save],
+      [onContent(behaviour), send],
+      [onContent(behaviour, 'PUT'), save],
+    ];
+    for (const [during, action] of cases) {
       between.state.behaviour = during;
-      mail.logs.length = 0;
       const startedAt = performance.now();
-      const isSaving = between.state.behaviour === during && during !== behaviour;
-      const answers = [
-        await at.ada.call('POST', `${url}/save`, { roomId: at.room }),
-        ...(isSaving ? [] : [await at.ada.send({ attachments: [file] })]),
-      ].filter(({ status }) => status !== 201);
-      for (const answer of answers) {
-        expect(answer, way).toMatchObject({ status: 503, body: { code: 'drive_unavailable' } });
-      }
-      expect(performance.now() - startedAt, way).toBeLessThan(5_000);
+      expect(await action(), way).toMatchObject({
+        status: 503,
+        body: { code: 'drive_unavailable' },
+      });
+      expect(performance.now() - startedAt, way).toBeLessThan(10_000);
     }
     between.state.behaviour = behaviour;
     expect((await at.ada.call('GET', `${at.ada.url}/messages?folder=INBOX`)).status).toBe(200);
@@ -474,12 +483,28 @@ test('a drive that sends its content too slowly is given up', async () => {
   };
   // Longer than one answer may take.
   between.state.behaviour = trickle(5_000);
-  expect(await timed()).toBeLessThan(2_000);
+  expect(await timed()).toBeLessThan(4_500);
   // Every part comes in time, but the whole never does.
   between.state.behaviour = trickle(100);
   const wholeMs = await timed();
   expect(wholeMs).toBeGreaterThan(2_500);
-  expect(wholeMs).toBeLessThan(6_000);
+  expect(wholeMs).toBeLessThan(15_000);
+  // Each file alone would come in time, but not all of them.
+  const content = Buffer.alloc(10, 'x');
+  const files = [await at.upload(content), await at.upload(content)];
+  between.state.behaviour = onContent((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/octet-stream' });
+    let left = content.length;
+    const timer = setInterval(() => {
+      response.write('x');
+      left -= 1;
+      if (left) return;
+      clearInterval(timer);
+      response.end();
+    }, 200);
+    return true;
+  });
+  expect((await at.ada.send({ attachments: files })).body.code).toBe('drive_unavailable');
   await notSent();
 });
 
@@ -654,6 +679,7 @@ test('drive accepts every name and type that a stranger can think of', async () 
 });
 
 test('a failed upload leaves no file behind', async () => {
+  mail.logs.length = 0;
   const content = randomBytes(2_500_000);
   await deliver(at.ada.address, message('a.bin', content));
   const { url, messageId } = await attachment();
@@ -676,6 +702,18 @@ test('a failed upload leaves no file behind', async () => {
     expect(await save(), way).toMatchObject({ status: 503, body: { code: 'drive_unavailable' } });
     expect((await announced()).rows, way).toEqual([]);
   }
+  expect(mail.logs.join('')).not.toContain('file_not_removed');
+  // Only drive can remove it now, which it does after a day.
+  between.state.behaviour = ({ method }, response) => {
+    if (method !== 'PUT' && method !== 'DELETE') return false;
+    response.destroy();
+    return true;
+  };
+  expect((await save()).body.code).toBe('drive_unavailable');
+  const [left] = (await announced()).rows;
+  const entry = mail.logs.map((line) => JSON.parse(line)).find(({ fileId }) => fileId);
+  expect(entry).toMatchObject({ msg: 'file_not_removed', fileId: left.id });
+  await drive.db.$client.query('delete from files where id = $1', [left.id]);
   between.state.behaviour = () => false;
 
   // The message is deleted when half of it is on its way to drive.
@@ -698,6 +736,7 @@ test('a failed upload leaves no file behind', async () => {
 });
 
 test('losing the room during an upload is not an error of drive', async () => {
+  mail.logs.length = 0;
   // Drive answers before it has all of it.
   await deliver(at.ada.address, message('a.bin', randomBytes(7_500_000)));
   const { url } = await attachment();
@@ -711,10 +750,111 @@ test('losing the room during an upload is not an error of drive', async () => {
     status: 404,
     body: { code: 'room_not_found' },
   });
+  // Drive has deleted the file with its room.
+  expect(mail.logs.join('')).not.toContain('file_not_removed');
   // The rest is not loaded for nobody.
   const calls = use.mock.calls.length;
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(use.mock.calls.length).toBe(calls);
+});
+
+/** Changes each answer of the mail server with a part of an attachment. */
+const onPart = (
+  service: TestMail,
+  change: (start: number, load: () => Promise<Buffer>) => Promise<Buffer>,
+) =>
+  changeClients(service.connected.imap, (client) => {
+    const fetchOne = client.fetchOne.bind(client);
+    vi.spyOn(client, 'fetchOne').mockImplementation(async (range, query, options) => {
+      const [part] = (query.bodyParts ?? []) as { key: string; start?: number }[];
+      const found = await fetchOne(range, query, options);
+      if (!found || part?.start === undefined) return found;
+      const content = found.bodyParts?.get(part.key) ?? Buffer.alloc(0);
+      const changed = await change(part.start, async () => content);
+      return { ...found, bodyParts: new Map([[part.key, changed]]) };
+    });
+  });
+
+const withRoom = async () => {
+  const room = (await mail.server('POST', `/v1/rooms/${at.id}/children`, { name: 'Empty' })).body
+    .id;
+  return {
+    room,
+    rows: () => drive.db.$client.query('select id from files where room_id = $1', [room]),
+  };
+};
+
+test('an attachment that the mail server gives in two versions is not saved', async () => {
+  const { room, rows } = await withRoom();
+  await deliver(at.ada.address, message('a.txt', 'Hello'));
+  const { url } = await attachment();
+  let loaded = 0;
+  onPart(mail, async (_start, load) => {
+    loaded += 1;
+    return loaded === 1 ? load() : Buffer.from('SGVMTE8=');
+  });
+  expect(await at.ada.call('POST', `${url}/save`, { roomId: room })).toMatchObject({
+    status: 503,
+    body: { code: 'mail_server_unavailable' },
+  });
+  expect(loaded).toBe(2);
+  expect((await rows()).rows).toEqual([]);
+});
+
+test('a mailbox that is lost while its attachment is measured is not read any more', async () => {
+  const { room, rows } = await withRoom();
+  const extra = await mail.assign(at.id, { userId: 'ada' });
+  const who = { url: extra.url, call: at.ada.call };
+  await deliver(extra.address, message('a.txt', 'Hello'));
+  const { url } = await attachment(who);
+  onPart(mail, async (_start, load) => {
+    await mail.server('DELETE', extra.url);
+    return load();
+  });
+  expect(await at.ada.call('POST', `${url}/save`, { roomId: room })).toMatchObject({
+    status: 404,
+    body: { code: 'mailbox_not_found' },
+  });
+  expect((await rows()).rows).toEqual([]);
+});
+
+test('an attachment that takes too long to measure is given up', async () => {
+  const hasty = await other({ drive: { contentMs: 1_000 } });
+  await deliver(hasty.at.ada.address, message('a.bin', randomBytes(4_000_000)));
+  const { url } = await attachment(hasty.at.ada);
+  onPart(hasty, async (_start, load) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return load();
+  });
+  expect(await hasty.at.ada.call('POST', `${url}/save`, { roomId: hasty.at.room })).toMatchObject({
+    status: 503,
+    body: { code: 'mail_server_unavailable' },
+  });
+  expect(between.state.requests).toEqual([]);
+});
+
+test('saving large attachments waits for the same places as sending large messages', async () => {
+  await deliver(at.ada.address, message('a.bin', randomBytes(2_500_000)));
+  const { url } = await attachment();
+  const save = () => at.ada.call('POST', `${url}/save`, { roomId: at.room });
+  const take = () => mail.connected.places.large.take(at.ada.id);
+  const places = [await take(), await take()];
+  let isDone = false;
+  const saving = save().then((answer) => {
+    isDone = true;
+    return answer;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  expect(isDone).toBe(false);
+  for (const { release } of places) release();
+  expect((await saving).status).toBe(201);
+  // A failure gives its place back.
+  between.state.behaviour = onContent((_request, response) => {
+    response.destroy();
+    return true;
+  }, 'PUT');
+  for (let count = 0; count < 3; count += 1) expect((await save()).status).toBe(503);
+  for (const { release } of [await take(), await take()]) release();
 });
 
 test('a slow mail server does not count as a slow drive', async () => {

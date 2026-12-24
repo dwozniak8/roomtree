@@ -7,7 +7,10 @@ import { createReader, type Reader } from './reader.js';
 import { createSecrets, type Secrets } from './secrets.js';
 import { createSmtp, type Smtp, type SmtpSettings } from './smtp.js';
 
-/** A message has its place from when its attachments are loaded until its copy is saved. */
+/**
+ * A message has its place from when its attachments are loaded until its copy is saved, and an
+ * attachment while it is copied to drive.
+ */
 const PLACES = { perMailbox: 2, waitMs: 30_000 };
 
 /** What mail needs besides its databases. */
@@ -15,7 +18,7 @@ export interface Connected {
   imap: Imap;
   reader: Reader;
   smtp: Smtp;
-  /** For sending, by the size of the message. */
+  /** For sending and saving, by the size. */
   places: { small: Places; large: Places };
   secrets: Secrets;
   maxMessageBytes: number;

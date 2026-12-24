@@ -35,6 +35,8 @@ interface Log {
 
 /** Drive, as the person whose token it gets. Drive checks what they can do. */
 export interface Drive {
+  /** How long the content of a request can take, in each direction. */
+  contentMs: number;
   /** Throws `attachment_unavailable` unless the person can load every file. */
   find(token: string, references: Reference[]): Promise<File[]>;
   /** The content of files. Each is loaded when somebody reads it, and fails unless it is complete. */
@@ -68,13 +70,16 @@ type Codes = Partial<Record<string, ErrorCode>>;
 const WHILE_SAVING: Codes = {
   // The room was deleted during the upload, or the person has lost it.
   file_not_found: 'room_not_found',
+  // The mail server gives another content than when it was measured.
+  size_mismatch: 'mail_server_unavailable',
+  checksum_mismatch: 'mail_server_unavailable',
 };
 
 /**
  * Calls the public API of drive. Every request goes to `url`: a redirect is an error, and the
  * addresses in the responses are not used, because the token would go there too.
  */
-export function createDrive({ url, answerMs = 15_000, contentMs = 60_000 }: DriveSettings): Drive {
+export function createDrive({ url, answerMs = 15_000, contentMs = 40_000 }: DriveSettings): Drive {
   const clientOf = (token: string) => createClient({ baseUrl: url, token: () => token });
 
   /** Makes a request whose answer is data. */
@@ -133,6 +138,8 @@ export function createDrive({ url, answerMs = 15_000, contentMs = 60_000 }: Driv
   }
 
   return {
+    contentMs,
+
     async find(token, references) {
       const ids = references.map(({ type, id }) => (type === DRIVE_FILE && isUuid(id) ? id : ''));
       const known = ids.filter(Boolean);
@@ -178,7 +185,6 @@ export function createDrive({ url, answerMs = 15_000, contentMs = 60_000 }: Driv
       let problem: unknown;
       // Drive has to be patient while the next part is loading, and mail only after that.
       async function* parts() {
-        stop();
         try {
           for await (const part of content) {
             start();
