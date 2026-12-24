@@ -3,7 +3,6 @@
 import { createServer } from 'node:http';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import sirv from 'sirv';
-import { assignMailboxes } from './mailboxes.js';
 
 // The example page. Your own frontend has its own way to be served.
 const servePage = sirv('page', { etag: true, maxAge: 0 });
@@ -59,11 +58,6 @@ async function route(request, response, url) {
   }
   if (pathname === '/token') {
     send(response, 400, 'Use /token?user=ada&room=acme&role=member\n');
-    return;
-  }
-  if (pathname === '/mailboxes' && request.method === 'POST') {
-    await assignMailboxes();
-    send(response, 204);
     return;
   }
   servePage(request, response, () => send(response, 404, 'Not found\n'));
