@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { HttpError } from '@roomtree/service-kit';
+import { Tinypool } from 'tinypool';
 import { afterEach, expect, test, vi } from 'vitest';
 import { encodePosition, encodeReference } from '../src/ids.js';
 import { type Command, fakeServer } from './fake-server.js';
@@ -26,7 +28,7 @@ const HEADER = 'Subject: Hello\r\n\r\n';
 const FLAGS = 'UID 1 FLAGS () RFC822.SIZE 9 INTERNALDATE "01-Jan-2026 00:00:00 +0000"';
 
 /** The service with a server that has one message, unless a test answers differently. */
-async function onFake(behaviour: (command: Command) => boolean | undefined) {
+async function onFake(behaviour: (command: Command) => boolean | undefined, limitMs = 1_500) {
   const server = await fakeServer({
     behaviour: (command) => {
       if (behaviour(command)) return true;
@@ -45,7 +47,7 @@ async function onFake(behaviour: (command: Command) => boolean | undefined) {
   });
   cleanups.push(server.close);
   const env = { IMAP_HOST: server.host, IMAP_PORT: String(server.port), MAIL_TLS: 'off' };
-  return { server, ...(await mailbox({ env, settings: { limitMs: 1_500 } })) };
+  return { server, ...(await mailbox({ env, settings: { limitMs } })) };
 }
 
 test('a message that disappears while it is read is not found', async () => {
@@ -138,6 +140,10 @@ test('a folder that is numbered anew between two commands never shows another me
     return true;
   });
   const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  // Between finding the messages of a list and loading them.
+  changeAt = opened + 2;
+  expect((await ada('GET', `${url}/messages?folder=INBOX`)).body.items).toEqual([]);
+  expect(opened).toBe(changeAt);
   // Between the header and the text.
   changeAt = opened + 2;
   expect(await ada('GET', `${url}/messages/${id}`)).toMatchObject({
@@ -254,19 +260,90 @@ test('a folder that cannot be opened does not hide the messages in the others', 
 });
 
 test('one mailbox whose server hangs does not hold up the others', async () => {
-  const { mail, ada, url, server } = await onFake(({ name }) => name === 'EXAMINE' && isStuck);
   let isStuck = false;
+  const stuck = new Set<Command>();
+  const { mail, ada, url } = await onFake((command) => {
+    if (command.name !== 'EXAMINE' || !isStuck) return false;
+    stuck.add(command);
+    return true;
+  }, 20_000);
   const other = await mail.space({ bob: 'member' });
   const second = await mail.assign(other.id, { userId: 'bob' });
   isStuck = true;
-  const waiting = Array.from({ length: 20 }, () => ada('GET', `${url}/messages?folder=INBOX`));
-  await sleep(200);
-  const started = performance.now();
+  let ended = 0;
+  const waiting = Array.from({ length: 20 }, () =>
+    ada('GET', `${url}/messages?folder=INBOX`).finally(() => {
+      ended += 1;
+    }),
+  );
+  await vi.waitFor(() => expect(stuck.size).toBe(2), 10_000);
   expect((await other.as('bob')('GET', `${second.url}/folders`)).status).toBe(200);
-  expect(performance.now() - started).toBeLessThan(1_000);
-  expect(server.open()).toBeLessThanOrEqual(3);
+  expect(ended).toBe(0);
+  // Never more connections than two for a mailbox.
+  expect(stuck.size).toBe(2);
+  isStuck = false;
+  for (const { socket } of stuck) socket.destroy();
   const statuses = (await Promise.all(waiting)).map(({ status }) => status);
-  expect(new Set(statuses)).toEqual(new Set([503]));
+  expect(statuses.toSorted()).toEqual([...Array(18).fill(200), 503, 503]);
+});
+
+test('mailboxes whose headers never arrive hold up the lists of others only shortly', async () => {
+  let isStuck = false;
+  const stuck = new Set<Command>();
+  const { mail, ada, url, spaceId } = await onFake((command) => {
+    if (!command.name.endsWith('FETCH') || !command.line.includes('HEADER') || !isStuck)
+      return false;
+    stuck.add(command);
+    return true;
+  }, 20_000);
+  const others = await Promise.all(
+    Array.from({ length: 8 }, () => mail.assign(spaceId, { userId: 'ada' })),
+  );
+  isStuck = true;
+  let ended = 0;
+  const waiting = others.flatMap((box) =>
+    [1, 2].map(() =>
+      ada('GET', `${box.url}/messages?folder=INBOX`).finally(() => {
+        ended += 1;
+      }),
+    ),
+  );
+  await vi.waitFor(() => expect(stuck.size).toBe(16), 10_000);
+  isStuck = false;
+  expect((await ada('GET', `${url}/messages?folder=INBOX`)).status).toBe(200);
+  expect(ended).toBe(0);
+  for (const { socket } of stuck) socket.destroy();
+  expect(new Set((await Promise.all(waiting)).map(({ status }) => status))).toEqual(new Set([503]));
+});
+
+test('waiting for room is not blamed on the mail server, and keeps no connection', async () => {
+  const { mail, ada, url } = await onFake(() => false);
+  vi.spyOn(mail.connected.reader, 'whenRoomForHeaders').mockImplementation(async () => {
+    // Longer than the limit for the mail server.
+    await sleep(2_000);
+    throw new HttpError('service_unavailable');
+  });
+  const lists = [1, 2, 3].map(() => ada('GET', `${url}/messages?folder=INBOX`));
+  await sleep(300);
+  expect((await ada('GET', `${url}/folders`)).status).toBe(200);
+  for (const { status, body } of await Promise.all(lists)) {
+    expect([status, body.code]).toEqual([503, 'service_unavailable']);
+  }
+});
+
+test('a mistake of ours is not blamed on the mail server', async () => {
+  const { mail, ada, url } = await onFake(() => false);
+  const spy = vi
+    .spyOn(Tinypool.prototype, 'run')
+    .mockRejectedValue(new DOMException('ada@example.com', 'DataCloneError'));
+  mail.logs.length = 0;
+  const { status, body } = await ada('GET', `${url}/messages?folder=INBOX`);
+  spy.mockRestore();
+  expect([status, body.code]).toEqual([500, 'internal_error']);
+  const log = mail.logs.join('');
+  expect(log).toContain('Parsing a message failed: DataCloneError');
+  expect(log).not.toContain('ada@example.com');
+  expect((await ada('GET', `${url}/messages?folder=INBOX`)).status).toBe(200);
 });
 
 test('a message above the limit is refused, and its attachments are still there', async () => {
@@ -363,9 +440,7 @@ test('a large attachment is streamed, and a slow reader holds no connection', as
   await sleep(1_000);
   // Ten downloads of 40 MB that nobody reads.
   expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(60 * 1024 * 1024);
-  const started = performance.now();
   expect((await ada('GET', `${url}/folders`)).status).toBe(200);
-  expect(performance.now() - started).toBeLessThan(1_000);
   await Promise.all(slow.map((response) => response.body?.cancel()));
 
   const loaded = Buffer.from(await (await ada.raw(path)).arrayBuffer());

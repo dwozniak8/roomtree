@@ -1,4 +1,5 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, expect, test } from 'vitest';
 import { createReader, HEADER_BYTES } from '../src/reader.js';
 
@@ -120,24 +121,90 @@ test('fields beyond the part of a header that is loaded are not shown as missing
   expect(read?.incomplete).toEqual(['from', 'replyTo', 'to', 'cc', 'bcc']);
 });
 
-test('few headers are loaded at once, and too many requests are refused', async () => {
+test('several authors are never shown as one', async () => {
+  for (const lines of [
+    ['From: a@b.c, d@e.f'],
+    ['From: a@b.c', 'From: d@e.f'],
+    ['From: Team: a@b.c;, d@e.f'],
+  ]) {
+    expect((await header(...lines))?.incomplete, lines.join()).toEqual(['from']);
+  }
+  expect((await header('From: "B, A" <a@b.c>'))?.incomplete).toEqual([]);
+});
+
+const parse = async () => 'done';
+
+test('few pages are in memory at once, and too many requests are refused', async () => {
   const crowded = createReader({ queue: 20 });
   let running = 0;
   let most = 0;
-  const work = async () => {
+  const load = async () => {
     running += 1;
     most = Math.max(most, running);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await sleep(20);
+  };
+  const parse = async () => {
+    await sleep(20);
     running -= 1;
   };
   const results = await Promise.allSettled(
-    Array.from({ length: 50 }, () => crowded.whenRoomForHeaders(work)),
+    Array.from({ length: 50 }, (_, index) =>
+      crowded.whenRoomForHeaders(String(index), load, parse),
+    ),
   );
   expect(most).toBe(16);
   const refused = results.filter(({ status }) => status === 'rejected');
   expect(refused).toHaveLength(50 - 16 - 20);
   expect(refused[0]).toMatchObject({ reason: { code: 'service_unavailable' } });
   await crowded.close();
+});
+
+test('a page that is slow to arrive makes room, but one that is parsed does not', async () => {
+  const patient = createReader({ slowMs: 100 });
+  const { promise: hang, resolve: release } = Promise.withResolvers<void>();
+  const slow = Array.from({ length: 16 }, (_, index) =>
+    patient.whenRoomForHeaders(`slow ${index}`, () => hang, parse),
+  );
+  expect(await patient.whenRoomForHeaders('other', async () => {}, parse)).toBe('done');
+  release();
+  expect(await Promise.all(slow)).toEqual(Array(16).fill('done'));
+
+  const { promise: work, resolve: finish } = Promise.withResolvers<string>();
+  const busy = Array.from({ length: 16 }, (_, index) =>
+    patient.whenRoomForHeaders(
+      `busy ${index}`,
+      async () => {},
+      () => work,
+    ),
+  );
+  let isDone = false;
+  const next = patient
+    .whenRoomForHeaders('other', async () => {}, parse)
+    .then(() => {
+      isDone = true;
+    });
+  await sleep(300);
+  expect(isDone).toBe(false);
+  finish('done');
+  await Promise.all([...busy, next]);
+  await patient.close();
+});
+
+test('one mailbox cannot take every place, and nobody waits forever', async () => {
+  const strict = createReader({ waitMs: 200, slowMs: 60_000 });
+  const { promise: hang, resolve: release } = Promise.withResolvers<void>();
+  const greedy = Array.from({ length: 20 }, () =>
+    strict.whenRoomForHeaders('greedy', () => hang, parse).catch(({ code }) => code),
+  );
+  expect(await strict.whenRoomForHeaders('other', async () => {}, parse)).toBe('done');
+  await sleep(300);
+  release();
+  const outcomes = await Promise.all(greedy);
+  expect(outcomes.filter((outcome) => outcome === 'done')).toHaveLength(2);
+  expect(outcomes.filter((outcome) => outcome === 'service_unavailable')).toHaveLength(18);
+  // Those that gave up do no work later.
+  expect(await strict.whenRoomForHeaders('greedy', async () => {}, parse)).toBe('done');
+  await strict.close();
 });
 
 const MB = 1024 * 1024;
