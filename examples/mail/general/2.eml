@@ -1,0 +1,31 @@
+From: Tom Berg <tom@example.org>
+To: General <general@example.test>
+Subject: The new desks
+Message-ID: <desks@example.org>
+Date: Thu, 08 Jan 2026 08:30:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="related"
+
+--related
+Content-Type: text/html; charset=utf-8
+
+<p>Hello,</p>
+<p>this is where <b>the new desks</b> go:</p>
+<p><img src="cid:desks@example.org" alt="Three desks in a row" width="240" height="120"></p>
+<p>Tom, <a href="https://example.org/">Berg Furniture</a></p>
+
+--related
+Content-Type: image/png; name="desks.png"
+Content-ID: <desks@example.org>
+Content-Disposition: inline; filename="desks.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAPAAAAB4CAIAAABD1OhwAAABf0lEQVR42u3SQQ2AMBBFwT1DuGAM
+A8jEDQZ6q4RigTSh2ZJJnoHdP7Fuu/SbwgsEtAS0NBh0qU2aLqAFtAS0BLQEtIAGWkBLQEtAS0AL
+aKAFtAS0BLQEtIAGWkBLQEtAS0ALaAloCWgJaAloAS0BLQEtAS19DXo589Z3UbsibZ0bHXfagAYa
+aKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmig
+gQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEG
+GmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpo
+oIEGGmgpV0ALaAloCWgJaAENtICWgJaAloAW0EALaAloCWgJaAENtICWgJaAloAW0BLQEtAS0BLQ
+AloCWgJaAlp6A1qaPaAFtAS0NKAHQMA6/N4fs38AAAAASUVORK5CYII=
+--related--

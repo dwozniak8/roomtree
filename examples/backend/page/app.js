@@ -1,13 +1,14 @@
 // The example page. Start reading here: `openPerson` signs someone in and `openRoom` shows a room.
 import { byId, el } from './dom.js';
 import { refreshFiles, saveExamples } from './files.js';
+import { closeMessage, refreshMail } from './mail.js';
 import { refreshMessages, sendMessage } from './messages.js';
 import { people, prepareRooms, savePerson, withoutCopies } from './people.js';
 import { clearRequests } from './requests.js';
 import { dataOf, explain, openSession, tokenPath } from './session.js';
 
 const SECONDS_BETWEEN_NEWS = 3;
-const TABS = ['chat', 'drive'];
+const TABS = ['chat', 'drive', 'mail'];
 
 /** What is on the screen: a session, its rooms and one room. `isOver` stops work for an old view. */
 let view = { isOver: true };
@@ -19,6 +20,7 @@ function replaceView(next) {
   view = { isOver: false, ...next };
   byId('messages').replaceChildren();
   byId('files').replaceChildren();
+  closeMessage();
   for (const status of document.querySelectorAll('[role=status]')) status.replaceChildren();
   return view;
 }
@@ -148,9 +150,10 @@ async function refresh() {
   const mine = view;
   try {
     if (tab === 'chat') await refreshMessages(mine);
-    else await refreshFiles(mine, showInChat);
+    if (tab === 'drive') await refreshFiles(mine, showInChat);
+    if (tab === 'mail') await refreshMail(mine);
   } finally {
-    // Chat can count while drive is not available.
+    // Chat can count while another service is not available.
     if (!mine.isOver) await refreshUnread(mine);
   }
 }
@@ -181,7 +184,8 @@ for (const [index, name] of TABS.entries()) {
   button.addEventListener('click', () => open(name));
   button.addEventListener('keydown', ({ key }) => {
     if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
-    const next = TABS[(index + 1) % TABS.length];
+    const step = key === 'ArrowRight' ? 1 : TABS.length - 1;
+    const next = TABS[(index + step) % TABS.length];
     byId(`${next}-tab`).focus();
     open(next);
   });

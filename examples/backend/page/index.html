@@ -3,10 +3,11 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width">
-    <!-- Only our own scripts, and images from drive. The hash is that of the import map below. -->
+    <!-- Only our own scripts, and images from drive and in emails, which also have styles. The hash is
+         that of the import map below. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; font-src 'self'; img-src 'self' http://localhost:3702; connect-src 'self' http://localhost:3701 http://localhost:3702; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data: http://localhost:3702; connect-src 'self' http://localhost:3701 http://localhost:3702 http://localhost:3703; base-uri 'none'; form-action 'none'"
     >
     <title>Roomtree example</title>
     <link rel="icon" href="logo.svg">
@@ -19,7 +20,7 @@
       <div class="brand">
         <img src="logo.svg" alt="" width="30" height="30">
         <h1>Roomtree example</h1>
-        <p>Chat and Drive, seen by four people. Everything here runs on your computer.</p>
+        <p>Chat, Drive and Mail, seen by four people. Everything here runs on your computer.</p>
       </div>
       <section class="server" aria-labelledby="server-title">
         <div>
@@ -78,6 +79,7 @@
           <div role="tablist" aria-label="Services">
             <button type="button" role="tab" id="chat-tab" aria-controls="chat">Chat</button>
             <button type="button" role="tab" id="drive-tab" aria-controls="drive">Drive</button>
+            <button type="button" role="tab" id="mail-tab" aria-controls="mail">Mail</button>
           </div>
         </div>
         <p id="work-status" class="status" role="status"></p>
@@ -107,6 +109,23 @@
           <div data-requests="save"></div>
           <ul id="files" aria-label="Files"></ul>
           <div data-requests="files"></div>
+        </section>
+        <section role="tabpanel" id="mail" aria-labelledby="mail-tab" hidden>
+          <p class="note">
+            The server of this page has given Ada a mailbox, and another one to General, which everyone
+            in that room can read. You read real messages from a mail server on your computer.
+          </p>
+          <ul id="mailboxes" aria-label="Messages"></ul>
+          <div data-requests="mail"></div>
+          <article id="mail-message" aria-labelledby="mail-subject" hidden>
+            <h3 id="mail-subject" tabindex="-1">No message yet</h3>
+            <p id="mail-from"></p>
+            <p id="mail-note" class="note"></p>
+            <div id="mail-content"></div>
+            <ul id="mail-attachments" aria-label="Attachments"></ul>
+          </article>
+          <p id="mail-status" class="status" role="status"></p>
+          <div data-requests="mail-message"></div>
         </section>
       </div>
     </main>

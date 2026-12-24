@@ -53,6 +53,26 @@ test('chat works while drive is stopped, and the files come later', async () => 
   }
 });
 
+test('chat works while the mail server is stopped, and the mail comes later', async () => {
+  const page = await open('Ada');
+  await openRoom(page, 'General');
+  await tab(page, 'Mail').click();
+  const letter = page.getByRole('button', { name: /Order 1042/ });
+  await letter.waitFor();
+  try {
+    compose('stop', 'mail-server');
+    await page.reload();
+    await tab(page, 'Mail').click();
+    await page.getByText('(mail_server_unavailable)').waitFor({ timeout: 40_000 });
+    await tab(page, 'Chat').click();
+    await write(page, unique('Without mail'));
+  } finally {
+    compose('start', 'mail-server');
+  }
+  await tab(page, 'Mail').click();
+  await letter.waitFor({ timeout: 40_000 });
+});
+
 test('messages are visible without the list of members', async () => {
   const text = unique('No names');
   const page = await open('Ada');

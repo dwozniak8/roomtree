@@ -1,0 +1,21 @@
+From: Nora Lind <nora@example.org>
+To: Office <office@example.test>
+Subject: Signed contract
+Message-ID: <contract@example.org>
+Date: Fri, 09 Jan 2026 14:20:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed"
+
+--mixed
+Content-Type: text/html; charset=utf-8
+
+<p onclick="alert(1)">Here is the signed contract.</p>
+<img src="https://example.org/tracker.png">
+
+--mixed
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="contract.txt"
+Content-Transfer-Encoding: base64
+
+U2lnbmVkIGJ5IE5vcmEK
+--mixed--
