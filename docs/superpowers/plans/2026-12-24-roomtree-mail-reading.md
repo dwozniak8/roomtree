@@ -26,7 +26,7 @@ A folder with 100,000 messages, through the service: first page 0.1 s, next page
 - **Packages:** ImapFlow, PostalMime and sanitize-html as designed; `tarn` for the connections of a mailbox, `tinypool` for the threads, `libbase64` and `libqp` to decode attachments as a stream. `generic-pool` repeats failed logins, and `piscina` brings a native package.
 - **Messages are parsed in other threads,** with 10 seconds and 512 MB each. A crafted message ends its thread and gives `message_too_large`. Lists and messages have separate threads.
 - **Every request asks `core` first.** Connections are kept for each mailbox and never shared. A new password closes the old connections.
-- **A refused password is not tried again for a minute,** so that the mail server does not block the address of the service.
+- **A refused password is tried again after 5 seconds, then after twice as long each time, up to 5 minutes,** so that the mail server does not block the address of the service. The first pause is short because docker-mailserver refuses the right password, with `AUTHENTICATIONFAILED`, for 2 to 3 seconds while it reads its accounts again.
 - **A personal mailbox also needs a role in some room of its space.** Otherwise a member who was removed everywhere would keep it.
 - **Port 993 means TLS from the start, every other port means STARTTLS.** Without it, no password is sent.
 - **Only the code of an IMAP error is logged.** Its text comes from the server and can contain addresses.
@@ -46,8 +46,11 @@ A folder with 100,000 messages, through the service: first page 0.1 s, next page
   too. The thread that parses a header applies them, and `incomplete` names the fields that are longer. Before,
   200 emails with 60 KB of recipients each made an answer of 62 MB, and five lists at once ended a service
   with 2 GB. The limit of characters was added because 100 long names still made 11 MB.
-- **At most 16 pages of 50 headers are in memory,** for all requests. A longer list loads them one after
-  another, so other people get their turn. Beyond 100 waiting pages, the answer is `service_unavailable`.
+- **At most 16 pages of 50 headers are in memory,** for all requests, and 2 of one mailbox. A longer list loads
+  them one after another, so other people get their turn. A page that the mail server has not sent after 2
+  seconds gives its place away, so a slow server does not hold up everyone. More than 100 waiting pages, or
+  one that waits for more than 20 seconds, give `service_unavailable`. Waiting uses no connection.
+- **`incomplete` has `from` when an email has several authors,** because the parser returns only the first.
 - **Attachments have the same kind of limit:** a `Content-ID` above 255 characters is left out, and a message
   with more than 1,000 attachments gives `message_too_large`.
 - **`GET /v1/messages` skips folders that are gone or closed** (`NONEXISTENT`, `NOPERM`). When a folder cannot be
@@ -63,12 +66,14 @@ Measured with 2 GB of memory and 200 emails with 60 KB of recipients in each mai
 
 | Lists at once            | Slowest list | Memory at most | Folders of someone else | Their own list |
 | ------------------------ | ------------ | -------------- | ----------------------- | -------------- |
-| 5, of one mailbox        | 4.2 s        | 503 MB         | 24 ms                   | 0.3 s          |
-| 5, of 5 mailboxes        | 3.6 s        | 545 MB         | 15 ms                   | 0.7 s          |
-| 30, of one mailbox       | 22 s         | 535 MB         | 69 ms                   | 0.3 s          |
-| 30, of 15 mailboxes      | 21 s         | 664 MB         | 31 ms                   | 5 s            |
+| 5, of one mailbox        | 3.9 s        | 508 MB         | 24 ms                   | 0.4 s          |
+| 5, of 5 mailboxes        | 3.9 s        | 573 MB         | 60 ms                   | 0.7 s          |
+| 30, of one mailbox       | 24 s         | 560 MB         | 44 ms                   | 0.4 s          |
+| 30, of 15 mailboxes      | 23 s         | 649 MB         | 108 ms                  | 5.4 s          |
 
-With 150 lists at once, 121 got `mail_server_unavailable` after 30 seconds, and the service kept running.
+With 150 lists at once, 63 were refused, almost all of them with `service_unavailable`, and the others took up to 78
+seconds. Memory stayed below 800 MB and the service kept running. A few got `mail_server_unavailable`, because
+the test used more connections for one account than Dovecot allows.
 
 ## Left for later
 
