@@ -37,6 +37,10 @@ test('an attachment has limits', () => {
   expect(accepts(many(20))).toBe(true);
   expect(accepts(many(21))).toBe(false);
   expect(accepts([...many(2), { id: '1', type }])).toBe(false);
+  const id = 'a3bb189e-8bf9-4c4b-9c5b-1f2e3d4c5b6a';
+  expect(accepts([id, id.toUpperCase()].map((id) => ({ type, id })))).toBe(false);
+  // In another application these can be two things.
+  expect(accepts(['aB', 'ab'].map((id) => ({ type, id })))).toBe(true);
 });
 
 test('IDs are separated by commas, at most 100', () => {
