@@ -27,6 +27,10 @@ This starts PostgreSQL, prepares its databases and runs four servers:
   yours. It signs user tokens. Its `/token` route signs a token for anyone who asks, so it is an
   example only and must not be deployed.
 
+**To look around first, open <http://localhost:3710> in a browser.** The example page lets you play four
+people who use chat and drive, and shows the HTTP request behind every action. The steps below do the
+same by hand.
+
 ## 2. Get a token
 
 Your backend decides who the user is, which room they start in and what role they have there.
