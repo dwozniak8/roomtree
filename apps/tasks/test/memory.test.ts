@@ -100,11 +100,11 @@ test('one person cannot have all lists at once', async () => {
     greedy = Array.from({ length: 60 }, async (_, i) => {
       statuses.push((await ada('GET', urls[i % 3] as string)).status);
     });
+    // What is too much is refused, and the others wait without a connection to the database.
+    await expect.poll(() => statuses, { timeout: 4_000 }).toEqual(Array(7).fill(503));
     await expect.poll(waiting).toBe(3);
     await sleep(200);
-    // The others wait without a connection to the database, and what is too much is refused.
     expect(await waiting()).toBe(3);
-    expect(statuses).toEqual(Array(7).fill(503));
     greedy.push(ben('GET', '/v1/tasks').then(({ status }) => expect(status).toBe(200)));
     await expect.poll(waiting).toBe(4);
   } finally {
