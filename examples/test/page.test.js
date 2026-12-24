@@ -94,9 +94,70 @@ test('a file from Drive goes to the chat, and gives nobody access', async () => 
   expect(await ada.getByRole('log').innerText()).not.toContain('budget.csv');
 });
 
+const letters = (page) => page.getByRole('list', { name: 'Messages' });
+const letter = (page, name) => letters(page).getByRole('button', { name });
+
+test('Ada reads her mailbox and the shared one, and Cleo only the shared one', async () => {
+  const page = await open('Ada');
+  await openRoom(page, 'General');
+  await tab(page, 'Mail').click();
+  await letter(page, /Your offer/).click();
+  await page.getByRole('article').getByText('I will answer by Friday').waitFor();
+  await letter(page, /The new desks/).click();
+  const image = page.frameLocator('iframe').getByAltText('Three desks in a row');
+  await image.waitFor();
+  await expect.poll(() => image.evaluate((one) => one.naturalWidth)).toBe(240);
+
+  await letter(page, /Order 1042/).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download order-1042.csv' }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('order-1042.csv');
+  expect(await readFile(await download.path(), 'utf8')).toBe('item,count\npaper,20\npens,50\n');
+
+  await become(page, 'Cleo');
+  await letter(page, /Order 1042/).waitFor();
+  expect(await letters(page).innerText()).not.toMatch(/offer|won|ada@/i);
+  await become(page, 'Dan');
+  await page.getByText('No mailbox for this person').waitFor();
+});
+
+test('an email that attacks its reader does nothing', async () => {
+  const page = await open('Ada');
+  const asked = [];
+  page.on('request', (request) => asked.push(request.url()));
+  await tab(page, 'Mail').click();
+  await letter(page, /You have won!/).click();
+  const text = page.frameLocator('iframe');
+  await text.getByText('Mail has removed everything dangerous').waitFor();
+  // Its harmless styles stay.
+  const color = await text.locator('h1').evaluate((title) => getComputedStyle(title).color);
+  expect(color).toBe('rgb(176, 0, 32)');
+  expect(
+    await text.locator('script, form, input, img, [onclick], [href^=javascript]').count(),
+  ).toBe(0);
+  await page.getByText('Mail has removed an image from the internet').waitFor();
+  expect(await page.title()).toBe('Roomtree example');
+  expect(asked.filter((url) => url.includes('example.net'))).toEqual([]);
+
+  // The frame would stop an attack that mail does not know.
+  await page.locator('iframe').evaluate((frame) => {
+    frame.srcdoc = `<p>Frame</p><script>parent.document.title = 'attacked'</script>
+      <img src="x" onerror="parent.document.title = 'attacked'">
+      <img src="https://example.net/tracker.png">`;
+  });
+  await text.getByText('Frame').waitFor();
+  await page.waitForTimeout(300);
+  expect(await page.title()).toBe('Roomtree example');
+  // The browser has reported what it stopped.
+  const stopped = problems.splice(0).join();
+  expect(stopped).toContain('Blocked script execution');
+  expect(stopped).toMatch(/tracker\.png' violates .* The action has been blocked/);
+});
+
 test('visitors cannot add files of their own', async () => {
   const page = await open('Ada');
-  for (const name of ['Chat', 'Drive']) {
+  for (const name of ['Chat', 'Drive', 'Mail']) {
     await tab(page, name).click();
     expect(await page.locator('input[type=file], [contenteditable]').count()).toBe(0);
     const isTaken = await page.evaluate(() => {
@@ -210,7 +271,7 @@ test('the page works on a phone and with a keyboard', async () => {
   await page.keyboard.type(text);
   await page.keyboard.press('Enter');
   await message(page, text).waitFor();
-  for (const name of ['Chat', 'Drive']) {
+  for (const name of ['Chat', 'Drive', 'Mail']) {
     await tab(page, name).click();
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(width).toBeLessThanOrEqual(390);

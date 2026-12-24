@@ -38,7 +38,12 @@ export function showRequests(place, personName) {
       const answered = record(request.method, request.url, body);
       try {
         const response = await fetch(request);
-        answered(response.status, await response.clone().text());
+        const isFile = response.headers.get('content-type') === 'application/octet-stream';
+        const answer = await response.clone().arrayBuffer();
+        answered(
+          response.status,
+          isFile ? `(${answer.byteLength} bytes)` : new TextDecoder().decode(answer),
+        );
         return response;
       } catch (error) {
         answered('no answer', '');
