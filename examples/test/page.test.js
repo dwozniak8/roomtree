@@ -1,63 +1,19 @@
 // Plays the story of the example page in a browser. Start the example first:
 //   docker compose -f examples/compose.yaml up --build --wait
 import { readFile } from 'node:fs/promises';
-import { chromium } from 'playwright-core';
-import { afterAll, afterEach, beforeAll, expect, test } from 'vitest';
-
-const PAGE = 'http://localhost:3710/';
-const TIMEOUT = 10_000;
-
-let browser;
-/** Errors in the console, and requests that leave this computer. Both must stay empty. */
-const problems = [];
-
-beforeAll(async () => {
-  // Uses the Chrome that is installed, as on the runners of GitHub, instead of downloading one.
-  browser = await chromium.launch({ channel: 'chrome' });
-});
-afterAll(() => browser?.close());
-afterEach(() => expect(problems.splice(0)).toEqual([]));
-
-/** Opens the page in a window of its own, as one of the four people. */
-async function open(name, { prepare, ...options } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...options });
-  context.setDefaultTimeout(TIMEOUT);
-  const page = await context.newPage();
-  page.on('pageerror', (error) => problems.push(String(error)));
-  page.on('console', (message) => {
-    // Chrome logs every refused request, also those that the page expects and explains.
-    const isExpected = message.text().includes('status of 403');
-    if (message.type() === 'error' && !isExpected) problems.push(message.text());
-  });
-  page.on('request', (request) => {
-    const { protocol, hostname } = new URL(request.url());
-    if (protocol.startsWith('http') && hostname !== 'localhost') problems.push(request.url());
-  });
-  await prepare?.(page);
-  await page.goto(PAGE);
-  if (name) await become(page, name);
-  return page;
-}
-
-async function become(page, name) {
-  await page.getByRole('radio', { name }).check({ force: true });
-  await page.getByText(`"name": "${name}"`).waitFor();
-}
-const room = (page, name) => page.getByRole('button', { name: new RegExp(`^${name}`) });
-const tab = (page, name) => page.getByRole('tab', { name });
-const message = (page, text) =>
-  page.getByRole('log').getByRole('listitem').filter({ hasText: text });
-const unique = (text) => `${text} ${Math.random().toString(36).slice(2)}`;
-
-async function openRoom(page, name) {
-  await room(page, name).click();
-  await page.getByRole('heading', { level: 2, name }).waitFor();
-}
-async function write(page, text) {
-  await page.getByRole('textbox', { name: /^Message/ }).fill(text);
-  await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await message(page, text).waitFor();
-}
+import { expect, test } from 'vitest';
+import {
+  become,
+  isShown,
+  message,
+  open,
+  openRoom,
+  problems,
+  room,
+  tab,
+  unique,
+  write,
+} from './browser.js';
 
 test('the token and the rooms of each person are visible', async () => {
   const page = await open('Ada');
@@ -138,13 +94,6 @@ test('a file from Drive goes to the chat, and gives nobody access', async () => 
   expect(await ada.getByRole('log').innerText()).not.toContain('budget.csv');
 });
 
-const isShown = async (item) => {
-  await item.locator('img').waitFor();
-  await expect
-    .poll(() => item.locator('img').evaluate((image) => image.naturalWidth), { timeout: TIMEOUT })
-    .toBeGreaterThan(100);
-};
-
 test('visitors cannot add files of their own', async () => {
   const page = await open('Ada');
   for (const name of ['Chat', 'Drive']) {
@@ -183,6 +132,32 @@ test('text of other people is never read as HTML', async () => {
   await page.getByRole('radio', { name: '<b>Eve' }).waitFor({ state: 'attached' });
 });
 
+test('the policy of the page stops scripts and requests to other addresses', async () => {
+  const page = await open('Dan');
+  const stopped = await page.evaluate(async () => {
+    const directives = [];
+    document.addEventListener('securitypolicyviolation', ({ effectiveDirective }) => {
+      directives.push(effectiveDirective);
+    });
+    // The dashboard is an address that exists, but the page does not need it.
+    const other = 'http://localhost:3700/health/live';
+    await fetch(other).catch(() => {});
+    document.body.append(
+      Object.assign(document.createElement('script'), { textContent: 'window.hasRun = true' }),
+      Object.assign(new Image(), { src: other }),
+      Object.assign(document.createElement('iframe'), { src: other }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { directives: directives.sort(), hasRun: window.hasRun };
+  });
+  expect(stopped).toEqual({
+    directives: ['connect-src', 'frame-src', 'img-src', 'script-src-elem'],
+    hasRun: undefined,
+  });
+  // The browser has reported each of them.
+  problems.length = 0;
+});
+
 test('a choice made while the rooms are prepared is kept', async () => {
   let finish;
   const isFinished = new Promise((resolve) => {
@@ -199,6 +174,14 @@ test('a choice made while the rooms are prepared is kept', async () => {
   finish();
   await room(page, 'Management').waitFor();
   expect(await page.getByLabel('Role').inputValue()).toBe('viewer');
+});
+
+test('a name of spaces is refused with a message', async () => {
+  const page = await open('Dan');
+  await page.getByRole('textbox', { name: 'Name' }).fill('  ');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('Enter a name and a room').waitFor();
+  await page.getByRole('radio', { name: 'Dan' }).waitFor({ state: 'attached' });
 });
 
 test('a refused action is explained', async () => {

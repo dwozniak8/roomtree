@@ -2,7 +2,7 @@
 import { byId, el } from './dom.js';
 import { refreshFiles, saveExamples } from './files.js';
 import { refreshMessages, sendMessage } from './messages.js';
-import { people, prepareRooms, savePerson } from './people.js';
+import { people, prepareRooms, savePerson, withoutCopies } from './people.js';
 import { clearRequests } from './requests.js';
 import { dataOf, explain, openSession, tokenPath } from './session.js';
 
@@ -23,12 +23,14 @@ function replaceView(next) {
   return view;
 }
 
+const pause = () => new Promise((resolve) => setTimeout(resolve, SECONDS_BETWEEN_NEWS * 1000));
+
 /** Runs an action, and shows its error next to it. Returns whether it succeeded. */
 async function run(status, action) {
   const mine = view;
-  status.textContent = '';
   try {
     await action();
+    if (!mine.isOver) status.textContent = '';
     return !mine.isOver;
   } catch (error) {
     if (!mine.isOver) status.textContent = explain(error);
@@ -57,8 +59,8 @@ async function openPerson(index) {
   for (const [name, value] of Object.entries(person)) byId('person').elements[name].value = value;
   byId('token-request').textContent = `GET ${tokenPath(person)}`;
   byId('token-claims').textContent = '';
-  await run(byId('person-status'), async () => {
-    await roomsAreReady;
+  const signIn = async () => {
+    await prepareOnce();
     const session = await openSession(person);
     if (mine.isOver) return;
     byId('token-claims').textContent = JSON.stringify(session.claims, null, 2);
@@ -69,7 +71,9 @@ async function openPerson(index) {
     const last = rooms.find(({ id }) => id === lastRoomId);
     const room = last ?? rooms.find(({ parentId }) => parentId) ?? rooms[0];
     if (room) openRoom(session, rooms, room);
-  });
+  };
+  // The services may still be starting.
+  while (!(await run(byId('person-status'), signIn)) && !mine.isOver) await pause();
 }
 
 /** Rooms form a tree. This page shows its two top levels. */
@@ -80,7 +84,7 @@ async function loadRooms(session) {
   const levels = top.map(async (room) => {
     const params = { path: { id: room.id }, query };
     const { items } = await dataOf(chat.GET('/v1/rooms/{id}/children', { params }));
-    return [room, ...items];
+    return [room, ...withoutCopies(items)];
   });
   return (await Promise.all(levels)).flat();
 }
@@ -101,9 +105,10 @@ function roomItem(session, rooms, room) {
 
 /** Chat counts to 100. */
 function showUnread(button, room, count) {
-  const text = count ? `${count > 99 ? '99+' : count} unread` : '';
+  const text = count > 99 ? '99+' : String(count || '');
   button.lastChild.textContent = text;
-  button.ariaLabel = [room.name, room.isPrivate && 'private', text].filter(Boolean).join(', ');
+  const label = [room.name, room.isPrivate && 'private', text && `${text} unread`];
+  button.ariaLabel = label.filter(Boolean).join(', ');
 }
 
 async function refreshUnread(mine) {
@@ -135,15 +140,19 @@ function openRoom(session, rooms, room) {
 async function followNews(mine) {
   while (!mine.isOver) {
     if (!document.hidden) await run(byId('work-status'), refresh);
-    await new Promise((resolve) => setTimeout(resolve, SECONDS_BETWEEN_NEWS * 1000));
+    await pause();
   }
 }
 
 async function refresh() {
   const mine = view;
-  if (tab === 'chat') await refreshMessages(mine, true);
-  else await refreshFiles(mine, showInChat);
-  if (!mine.isOver) await refreshUnread(mine);
+  try {
+    if (tab === 'chat') await refreshMessages(mine);
+    else await refreshFiles(mine, showInChat);
+  } finally {
+    // Chat can count while drive is not available.
+    if (!mine.isOver) await refreshUnread(mine);
+  }
 }
 
 function showInChat(room) {
@@ -182,7 +191,10 @@ byId('person').addEventListener('submit', (event) => {
   event.preventDefault();
   const fields = Object.fromEntries(new FormData(event.target));
   const person = { ...fields, name: fields.name.trim(), room: fields.room.trim() };
-  if (!person.name || !person.room) return;
+  if (!person.name || !person.room) {
+    byId('person-status').textContent = 'Enter a name and a room';
+    return;
+  }
   savePerson(personIndex, person);
   showPeople();
   void openPerson(personIndex);
@@ -220,7 +232,16 @@ byId('save-files').addEventListener('click', async ({ target }) => {
   target.disabled = false;
 });
 
-const roomsAreReady = prepareRooms();
+/** Prepares the rooms once, or again after a failure. */
+let preparing;
+function prepareOnce() {
+  preparing ??= prepareRooms().catch((error) => {
+    preparing = undefined;
+    throw error;
+  });
+  return preparing;
+}
+
 showPeople();
 openTab(tab);
 await openPerson(personIndex);

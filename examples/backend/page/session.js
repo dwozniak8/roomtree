@@ -39,7 +39,16 @@ export async function openSession(person) {
     claims: current.claims,
     /** Clients for one action, whose requests are shown in the place with this name. */
     start(place) {
-      const { record, fetch } = showRequests(place, person.name);
+      const { record, fetch: send } = showRequests(place, person.name);
+      /** A service refuses a token when your server has changed its key. One new token is enough. */
+      const fetch = async (request) => {
+        const again = request.clone();
+        const response = await send(request);
+        if (response.status !== 401) return response;
+        current = await getToken(person);
+        again.headers.set('authorization', `Bearer ${current.token}`);
+        return send(again);
+      };
       return {
         chat: createChat({ baseUrl: CHAT, token, fetch }),
         drive: createDrive({ baseUrl: DRIVE, token, fetch }),
