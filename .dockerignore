@@ -2,7 +2,8 @@
 **/dist
 **/.env*
 .git
-docs
+docs/*
+!docs/logo.svg
 .superpowers
 .claude
 **/coverage
