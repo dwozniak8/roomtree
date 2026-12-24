@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 type KitErrorCode =
   | 'ambiguous_credentials'
+  | 'attachment_not_found'
   | 'author_not_allowed'
   | 'bad_request'
   | 'checksum_mismatch'
@@ -22,9 +23,15 @@ type KitErrorCode =
   | 'invalid_range'
   | 'invalid_server_key'
   | 'invalid_token'
+  | 'mail_server_unavailable'
+  | 'mailbox_address_taken'
+  | 'mailbox_login_failed'
+  | 'mailbox_not_found'
+  | 'mailbox_unavailable'
   | 'mention_without_access'
   | 'message_deleted'
   | 'message_not_found'
+  | 'message_too_large'
   | 'not_file_uploader'
   | 'not_message_author'
   | 'payload_too_large'
@@ -41,6 +48,7 @@ export type ErrorCode = CoreErrorCode | KitErrorCode;
 /** Every error a client can receive. A new code in `core` does not compile until it is here. */
 export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   ambiguous_credentials: { status: 400, title: 'Send either a user token or a server key' },
+  attachment_not_found: { status: 404, title: 'The message has no such attachment' },
   author_not_allowed: { status: 403, title: 'Only the server key can set an author' },
   bad_request: { status: 400, title: 'The request is malformed' },
   checksum_mismatch: { status: 422, title: 'The content does not match the announced checksum' },
@@ -68,10 +76,16 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   invalid_range: { status: 416, title: 'The requested range is outside the file' },
   invalid_server_key: { status: 401, title: 'The server key is not valid' },
   invalid_token: { status: 401, title: 'The user token is not valid' },
+  mail_server_unavailable: { status: 503, title: 'The mail server does not answer as it should' },
+  mailbox_address_taken: { status: 409, title: 'The address already belongs to a mailbox' },
+  mailbox_login_failed: { status: 422, title: 'The mail server refuses the username or password' },
+  mailbox_not_found: { status: 404, title: 'The mailbox does not exist or is not accessible' },
+  mailbox_unavailable: { status: 503, title: 'The stored password of the mailbox does not work' },
   membership_not_found: { status: 404, title: 'This person is not a direct member of the room' },
   mention_without_access: { status: 422, title: 'A mentioned person has no access to the room' },
   message_deleted: { status: 409, title: 'The message has been deleted' },
   message_not_found: { status: 404, title: 'The message does not exist or is not accessible' },
+  message_too_large: { status: 422, title: 'The message is too large to be displayed' },
   metadata_too_large: { status: 422, title: 'Metadata exceeds 16 KB' },
   not_file_uploader: {
     status: 403,
