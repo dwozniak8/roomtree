@@ -27,7 +27,8 @@ Then open <http://localhost:3710>.
 3. As Cleo, open General. The message is there, but the file is unavailable: it belongs to a room that
    she cannot see.
 
-The page uploads only its own two files. Under every action, it shows the HTTP request and the answer.
+The page uploads only its own two files. Next to what you do, it shows the HTTP requests and the answers.
+It leaves out the small ones in the background, such as for names and for marking messages as read.
 
 To remove everything again:
 

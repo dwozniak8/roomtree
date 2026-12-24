@@ -28,8 +28,8 @@ This starts PostgreSQL, prepares its databases and runs four servers:
   example only and must not be deployed.
 
 **To look around first, open <http://localhost:3710> in a browser.** The example page lets you play four
-people who use chat and drive, and shows the HTTP request behind every action. The steps below do the
-same by hand.
+people who use chat and drive, and shows the HTTP requests of what they do. The steps below do the same
+by hand.
 
 ## 2. Get a token
 
