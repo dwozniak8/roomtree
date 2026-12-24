@@ -85,6 +85,9 @@ export function createStorage(
     }
   }
 
+  const findBucket = () =>
+    answer((abortSignal) => client.send(new HeadBucketCommand({ Bucket }), { abortSignal }));
+
   async function createBucket(): Promise<void> {
     try {
       await answer((abortSignal) =>
@@ -92,7 +95,15 @@ export function createStorage(
       );
     } catch (error) {
       // Another replica was faster.
-      if (error instanceof Error && error.name === 'BucketAlreadyOwnedByYou') return;
+      if (nameOf(error) === 'BucketAlreadyOwnedByYou') return;
+      // This can be someone else's bucket, or one that a replica is creating at this moment.
+      if (nameOf(error) === 'BucketAlreadyExists') {
+        const isUsable = await findBucket().then(
+          () => true,
+          () => false,
+        );
+        if (isUsable) return;
+      }
       throw new StartupError(
         `The bucket "${Bucket}" does not exist and could not be created (${nameOf(error)}). ` +
           'Create it, or check S3_BUCKET and the permissions of the credentials.',
@@ -103,9 +114,7 @@ export function createStorage(
   return {
     async prepare() {
       try {
-        await answer((abortSignal) =>
-          client.send(new HeadBucketCommand({ Bucket }), { abortSignal }),
-        );
+        await findBucket();
       } catch (error) {
         const status = statusOf(error);
         if (status === 404) return createBucket();
