@@ -17,6 +17,7 @@ import { memberRoutes } from './routes/members.js';
 import { roomRoutes } from './routes/rooms.js';
 import { spaceRoutes } from './routes/spaces.js';
 import { userRoutes } from './routes/users.js';
+import { createUpgrades } from './upgrades.js';
 
 /**
  * A connection on which nothing moves for this long is closed, in either direction. Longer than any
@@ -40,7 +41,9 @@ export interface AppOptions {
 /** Creates the HTTP server with all common routes, without starting it. */
 export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const { name, config, logStream } = options;
+  const upgrades = createUpgrades(config.corsOrigins);
   const app = Fastify({
+    http: { shouldUpgradeCallback: upgrades.isUpgrade },
     logger: {
       level: config.logLevel,
       base: { service: name },
@@ -57,6 +60,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     routerOptions: { maxParamLength: 255 * 9 },
     frameworkErrors: handleError,
   });
+  upgrades.addTo(app);
   try {
     await setUp(app, options);
   } catch (error) {

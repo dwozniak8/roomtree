@@ -279,6 +279,12 @@ Status 403. Only the author can edit a message. Only the author or an admin of t
 
 **What to do:** Hide these actions for other people. Your backend can edit and delete any message with the server key.
 
+## origin_not_allowed
+
+Status 403. A browser tried to open a live connection from a page whose origin is not in `CORS_ORIGINS`.
+
+**What to do:** Add the origin of your frontend, such as `https://app.example.com`, to `CORS_ORIGINS` of the service.
+
 ## payload_too_large
 
 Status 413. The request body is larger than the service accepts.
@@ -350,6 +356,12 @@ Status 403. The room in `roomId` does not exist or was deleted, and the token ca
 Status 422. A task can have at most 100 attachments. The entry in `errors` states the limit.
 
 **What to do:** Detach something first, or create another task.
+
+## too_many_open_rooms
+
+Status 422. Only in `refused` on a [live connection](chat.md#live-messages), which can have 50 open rooms.
+
+**What to do:** Close the rooms that are no longer on the screen.
 
 ## unsupported_media_type
 

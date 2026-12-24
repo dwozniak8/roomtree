@@ -45,6 +45,7 @@ test('a valid token gives its claims, and null counts as missing', async () => {
     name: 'Ada',
     roomId: 'acme',
     iat: expect.any(Number),
+    exp: expect.any(Number),
     role: 'member',
   });
 });

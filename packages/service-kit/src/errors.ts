@@ -42,6 +42,7 @@ type KitErrorCode =
   | 'not_file_uploader'
   | 'not_message_author'
   | 'payload_too_large'
+  | 'origin_not_allowed'
   | 'route_not_found'
   | 'service_unavailable'
   | 'size_mismatch'
@@ -49,6 +50,7 @@ type KitErrorCode =
   | 'task_not_found'
   | 'token_expired'
   | 'too_many_attachments'
+  | 'too_many_open_rooms'
   | 'unsupported_media_type'
   | 'validation_failed';
 
@@ -108,6 +110,7 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
     title: 'Only the uploader or an admin can do this to the file',
   },
   not_message_author: { status: 403, title: 'Only the author can do this to the message' },
+  origin_not_allowed: { status: 403, title: 'This service does not accept this origin' },
   payload_too_large: { status: 413, title: 'The request body is too large' },
   room_not_found: { status: 404, title: 'The room does not exist or is not accessible' },
   route_not_found: { status: 404, title: 'There is no such route' },
@@ -120,6 +123,7 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   token_expired: { status: 401, title: 'The user token has expired' },
   token_room_not_found: { status: 403, title: 'The room in the token does not exist' },
   too_many_attachments: { status: 422, title: 'The task would have too many attachments' },
+  too_many_open_rooms: { status: 422, title: 'This connection has too many open rooms' },
   unsupported_media_type: { status: 415, title: 'Send the request body as application/json' },
   user_deleted: { status: 403, title: 'The user has been deleted' },
   user_disabled: { status: 403, title: 'The user is disabled' },
@@ -205,17 +209,16 @@ export function handleNotFound(_request: FastifyRequest, reply: FastifyReply) {
   return sendProblem(reply, 'route_not_found');
 }
 
-function sendProblem(reply: FastifyReply, code: ErrorCode, errors?: FieldErrors) {
+export function problemOf(code: ErrorCode, requestId: string) {
   const { status, title } = ERRORS[code];
+  return { type: `urn:roomtree:error:${code}`, title, status, code, requestId };
+}
+
+function sendProblem(reply: FastifyReply, code: ErrorCode, errors?: FieldErrors) {
+  const problem = problemOf(code, reply.request.id);
+  const { status } = problem;
   if (status === 401) reply.header('www-authenticate', 'Bearer');
-  const body = {
-    type: `urn:roomtree:error:${code}`,
-    title,
-    status,
-    code,
-    requestId: reply.request.id,
-    ...(errors && { errors }),
-  };
+  const body = { ...problem, ...(errors && { errors }) };
   // Serialized here, so that no response schema of the route applies to it.
   return reply
     .code(status)
