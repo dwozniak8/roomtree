@@ -237,7 +237,7 @@ byId('save-files').addEventListener('click', async ({ target }) => {
   target.disabled = false;
 });
 
-prepareForm(explain, (mine) => run(byId('work-status'), () => refreshMail(mine)));
+prepareForm((mine) => run(byId('work-status'), () => refreshMail(mine)));
 
 /** Prepares the rooms once, or again after a failure. */
 let preparing;

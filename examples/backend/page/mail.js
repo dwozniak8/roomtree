@@ -257,8 +257,41 @@ function frame(html) {
   return iframe;
 }
 
+function attachmentItem(view, message, { id: partId, name }) {
+  const path = { id: message.mailboxId, messageId: message.id, partId };
+  // Drive decides who can add files. This only leaves out what it would refuse.
+  const rooms = view.rooms.filter(({ role }) => role !== 'viewer');
+  const actions = rooms.length ? [saveActions(view, rooms, path, name)] : [];
+  return el('li', {}, downloadButton(view, path, name), ...actions);
+}
+
+/** Mail gives the attachment to drive, so it does not pass through this page. */
+function saveActions(view, rooms, path, name) {
+  const options = rooms.map((room) => el('option', { value: room.id, textContent: room.name }));
+  const target = el('select', {}, ...options);
+  target.value = (rooms.find(({ id }) => id === view.room.id) ?? rooms[0]).id;
+  const button = el('button', { type: 'button', textContent: 'Save', ariaLabel: `Save ${name}` });
+  button.addEventListener('click', async () => {
+    const room = rooms.find(({ id }) => id === target.value);
+    // Saving twice would make two files.
+    button.disabled = true;
+    await act(view, async () => {
+      const { mail } = view.session.start('mail-message');
+      await dataOf(
+        mail.POST('/v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}/save', {
+          params: { path },
+          body: { roomId: room.id },
+        }),
+      );
+      if (!view.isOver) byId('mail-status').textContent = `Saved ${name} in ${room.name}`;
+    });
+    button.disabled = false;
+  });
+  return el('div', { className: 'actions' }, el('label', {}, 'Save to ', target), button);
+}
+
 /** The request needs the token, so a plain link is not enough. */
-function attachmentItem(view, { mailboxId: id, id: messageId }, { id: partId, name }) {
+function downloadButton(view, path, name) {
   const button = el('button', {
     type: 'button',
     className: 'link',
@@ -271,7 +304,7 @@ function attachmentItem(view, { mailboxId: id, id: messageId }, { id: partId, na
         view.session
           .start('')
           .mail.GET('/v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}', {
-            params: { path: { id, messageId, partId } },
+            params: { path },
             parseAs: 'blob',
           }),
       );
@@ -283,5 +316,5 @@ function attachmentItem(view, { mailboxId: id, id: messageId }, { id: partId, na
       status.textContent = explain(error);
     }
   });
-  return el('li', {}, button);
+  return button;
 }
