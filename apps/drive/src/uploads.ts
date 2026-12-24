@@ -4,7 +4,8 @@ import type { Actor } from '@roomtree/core';
 import { HttpError } from '@roomtree/service-kit';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { discardObject } from './cleanup.js';
-import { assertStillMember, authorizeUploader, type Drive, type File } from './files.js';
+import { authorizeUploader, type Drive, type File } from './files.js';
+import { authorizeAgain, hideRoom, inRoom } from './rooms.js';
 import { files, now, objects } from './schema.js';
 import { receive } from './transfer.js';
 
@@ -39,8 +40,10 @@ export async function uploadContent(
   );
   try {
     if (file.sha256 !== null && file.sha256 !== sha256) throw new HttpError('checksum_mismatch');
-    await assertStillMember(drive, actor, file.roomId);
-    return await finish(drive, id, objectId, sha256);
+    await authorizeAgain(drive.core, actor, file.roomId, 'member').catch((error) => {
+      throw hideRoom(error, 'file_not_found');
+    });
+    return await finish(drive, file, objectId, sha256);
   } catch (error) {
     // Only speeds up the cleanup, so a failure here must not hide the first one.
     await discardObject(db, objectId).catch(() => {});
@@ -49,8 +52,13 @@ export async function uploadContent(
 }
 
 /** Connects the object to its file. From then on, others see the file. */
-async function finish({ db }: Drive, id: string, objectId: string, sha256: string): Promise<File> {
-  return db.transaction(async (tx) => {
+async function finish(
+  { db }: Drive,
+  { id, roomId }: File,
+  objectId: string,
+  sha256: string,
+): Promise<File> {
+  return inRoom(db, roomId, async (tx) => {
     const [current] = await tx
       .select({ uploadedAt: files.uploadedAt })
       .from(files)

@@ -248,6 +248,167 @@ test('a folder that is deleted while a file moves into it takes the file with it
   await expectConsistent();
 });
 
+test('a file that is uploaded while its folder is being deleted leaves nothing behind', async () => {
+  const { room, as, folder, announce } = await setUp();
+  const ada = as('ada');
+  const target = await folder(ada, 'a');
+  const [first, second] = [
+    (await announce(ada, { folderId: target })).body.id,
+    (await announce(ada, { folderId: target })).body.id,
+  ];
+  let deleted: Promise<{ status: number }> | undefined;
+  await drive.db.transaction(async (tx) => {
+    // Holds the deletion back after it has started, so that the upload is newer than its start.
+    await tx.execute(sql`select id from files where id = ${first} for update`);
+    deleted = ada('DELETE', `/v1/folders/${target}`);
+    await sleep(200);
+    expect((await drive.send(ada, second, 'x')).status).toBe(200);
+  });
+  expect((await deleted)?.status).toBe(204);
+  expect((await ada('GET', `/v1/rooms/${room}/files`)).body.items).toEqual([]);
+  await expectConsistent();
+});
+
+/** Holds the lock of a room, as a large deletion does, until `during` has ended. */
+const whileLocked = <T>(room: string, during: () => Promise<T>) =>
+  drive.db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${room}, 0))`);
+    return during();
+  });
+
+test('requests that wait for one room leave connections for the others', async () => {
+  const { id: space, room, as, folder } = await setUp({ ada: 'admin' });
+  const ada = as('ada');
+  const id = await folder(ada, 'a');
+  const files = await Promise.all(names(4).map((name) => drive.upload(ada, room, name)));
+  const other = (await drive.server('POST', `/v1/rooms/${space}/children`, { name: 'B' })).body.id;
+  const statuses = await whileLocked(room, async () => {
+    const waiting = Array.from({ length: 40 }, (_, index) => {
+      const change = [
+        () => ada('POST', `/v1/rooms/${room}/files`, { name: 'x', size: 1, folderPath: ['b'] }),
+        () => ada('POST', `/v1/rooms/${room}/folders`, { name: `c${index}` }),
+        () => ada('PATCH', `/v1/files/${files[index % 4]?.id}`, { folderId: id }),
+        () => ada('DELETE', `/v1/folders/${id}`),
+      ][index % 4] as () => Promise<{ status: number }>;
+      return change();
+    });
+    await sleep(300);
+    const start = performance.now();
+    const answers = await Promise.all([
+      drive.server('GET', '/health/ready'),
+      ada('GET', `/v1/rooms/${other}/files`),
+      ada('GET', `/v1/rooms/${room}/folders`),
+      ada('POST', `/v1/rooms/${other}/files`, { name: 'x', size: 1, folderPath: ['a'] }),
+    ]);
+    expect(answers.map(({ status }) => status)).toEqual([200, 200, 200, 201]);
+    expect(performance.now() - start).toBeLessThan(1_000);
+    const all = (await Promise.all(waiting)).map(({ status }) => status);
+    // They give up together, and not one group after another.
+    expect(performance.now() - start).toBeLessThan(8_000);
+    return all;
+  });
+  expect(new Set(statuses)).toEqual(new Set([503]));
+  expect((await ada('POST', `/v1/rooms/${room}/folders`, { name: 'later' })).status).toBe(201);
+});
+
+test('requests that wait for a file that is locked leave connections for the others', async () => {
+  const { room, as, announce } = await setUp({ ada: 'admin' });
+  const ada = as('ada');
+  const { id } = (await announce(ada)).body;
+  await drive.db.transaction(async (tx) => {
+    await tx.execute(sql`select id from files where id = ${id} for update`);
+    const waiting = Array.from({ length: 30 }, (_, index) =>
+      [
+        () => ada('PATCH', `/v1/files/${id}`, { name: 'y' }),
+        () => ada('DELETE', `/v1/files/${id}`),
+        () => drive.send(ada, id, 'x'),
+      ][index % 3]?.(),
+    );
+    await sleep(500);
+    const start = performance.now();
+    expect((await ada('GET', `/v1/rooms/${room}/files`)).status).toBe(200);
+    expect(performance.now() - start).toBeLessThan(1_000);
+    const statuses = (await Promise.all(waiting)).map((response) => response?.status);
+    expect(new Set(statuses)).toEqual(new Set([503]));
+  });
+  await expectConsistent();
+});
+
+test('a role is checked again after waiting for the room', async () => {
+  const at = await setUp({ ada: 'member', ben: 'member' });
+  const { id: space, room, as, create, folder, announce, folders } = at;
+  const [ada, ben] = [as('ada'), as('ben')];
+  const mine = await folder(ada, 'mine');
+  const bens = await folder(ben, 'bens');
+  const file = await drive.upload(ada, room, 'x');
+  const attempt = () => [
+    ada('PATCH', `/v1/folders/${mine}`, { name: 'new' }),
+    ada('DELETE', `/v1/folders/${mine}`),
+    create(ada, 'x'),
+    announce(ada),
+    announce(ada, { folderPath: ['mine'] }),
+    ada('PATCH', `/v1/files/${file.id}`, { folderId: mine }),
+  ];
+  const codes = async (requests: Promise<{ body?: { code: string } }>[]) =>
+    (await Promise.all(requests)).map(({ body }) => body?.code);
+  const lockedOut = async (change: () => Promise<unknown>) => {
+    let requests: ReturnType<typeof attempt> = [];
+    await whileLocked(room, async () => {
+      requests = attempt();
+      await sleep(300);
+      await change();
+    });
+    return codes(requests);
+  };
+
+  const demoted = await lockedOut(() =>
+    drive.server('PUT', `/v1/rooms/${space}/members/ada`, { role: 'viewer' }),
+  );
+  expect(demoted).toEqual(Array(6).fill('insufficient_role'));
+  await drive.server('PUT', `/v1/rooms/${space}/members/ada`, { role: 'member' });
+  const removed = await lockedOut(() => drive.server('DELETE', `/v1/rooms/${space}/members/ada`));
+  const [folderGone, roomGone] = ['folder_not_found', 'room_not_found'];
+  const gone = [folderGone, folderGone, roomGone, roomGone, roomGone, 'file_not_found'];
+  expect(removed).toEqual(gone);
+  await drive.server('PUT', `/v1/rooms/${space}/members/ada`, { role: 'member' });
+  const disable = (disabled: boolean) =>
+    drive.server('PUT', '/v1/users/ada', { name: 'ada', disabled });
+  expect(await lockedOut(() => disable(true))).toEqual(gone);
+  await disable(false);
+  expect(await lockedOut(() => drive.server('DELETE', '/v1/users/ada'))).toEqual(gone);
+
+  expect(paths(await folders())).toEqual(['bens', 'mine']);
+  // An admin who is only a member now may no longer delete the files of others.
+  await announce(as('ben'), { folderId: bens });
+  await drive.server('PUT', `/v1/users/eve`, { name: 'eve' });
+  await drive.server('PUT', `/v1/rooms/${space}/members/eve`, { role: 'admin' });
+  let refused: Promise<unknown>[] = [];
+  await whileLocked(room, async () => {
+    const eve = as('eve');
+    refused = [
+      eve('DELETE', `/v1/folders/${bens}`),
+      eve('PATCH', `/v1/folders/${bens}`, { name: 'x' }),
+    ];
+    await sleep(300);
+    await drive.server('PUT', `/v1/rooms/${space}/members/eve`, { role: 'member' });
+  });
+  expect(await Promise.all(refused)).toMatchObject([
+    problem(403, 'not_file_uploader'),
+    problem(403, 'insufficient_role'),
+  ]);
+});
+
+test('an ID in capital letters leads to the same lock', async () => {
+  const { room, create, as } = await setUp();
+  let created: Promise<unknown> | undefined;
+  await whileLocked(room, async () => {
+    created = as('ada')('POST', `/v1/rooms/${room.toUpperCase()}/folders`, { name: 'a' });
+    expect(await Promise.race([created, sleep(300, 'waits')])).toBe('waits');
+  });
+  expect(await created).toMatchObject({ status: 201, body: { roomId: room } });
+  expect((await create(as('ada'), 'a')).status).toBe(409);
+});
+
 test('a path is found or created, below a folder or the top', async () => {
   const { room, as, folder, folders, announce } = await setUp();
   const ada = as('ada');
@@ -394,9 +555,7 @@ test('the folders of a deleted room are deleted, and nothing new can appear', as
   const ada = as('ada');
   await folder(ada, 'a');
   await drive.upload(ada, room, 'x', { folderPath: ['a', 'b'] });
-  await drive.db.execute(sql`
-    insert into room_state values (${room}, now())
-    on conflict (room_id) do update set deleted_at = now()`);
+  await drive.db.execute(sql`insert into deleted_rooms values (${room})`);
   // Core still has the room, as for a request that checked its access just before the deletion.
   const refused = problem(404, 'room_not_found');
   expect(await ada('POST', `/v1/rooms/${room}/folders`, { name: 'x' })).toMatchObject(refused);

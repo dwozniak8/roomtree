@@ -86,11 +86,10 @@ export const files = pgTable(
   ],
 );
 
-/** Locked by everything that depends on the folders of a room, see `lockRoom`. */
-export const roomState = pgTable('room_state', {
+/** Rooms that core has deleted. They stop files and folders that were already on their way. */
+export const deletedRooms = pgTable('deleted_rooms', {
   roomId: uuid('room_id').primaryKey(),
-  /** Set when core has deleted the room. It stops uploads that were already on their way. */
-  deletedAt: timestamptz('deleted_at'),
+  deletedAt: timestamptz('deleted_at').notNull().default(now),
 });
 
 /** The sizes of all files of a space, with those that still wait for their content. */

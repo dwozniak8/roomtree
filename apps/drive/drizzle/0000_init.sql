@@ -1,3 +1,8 @@
+CREATE TABLE "deleted_rooms" (
+	"room_id" uuid PRIMARY KEY NOT NULL,
+	"deleted_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "files" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"room_id" uuid NOT NULL,
@@ -30,11 +35,6 @@ CREATE TABLE "folders" (
 CREATE TABLE "objects" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"delete_after" timestamp with time zone
-);
---> statement-breakpoint
-CREATE TABLE "room_state" (
-	"room_id" uuid PRIMARY KEY NOT NULL,
-	"deleted_at" timestamp with time zone
 );
 --> statement-breakpoint
 CREATE TABLE "space_usage" (

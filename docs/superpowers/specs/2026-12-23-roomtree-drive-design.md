@@ -65,7 +65,7 @@ frontend ──(HTTP: JSON and bytes)──► drive replica ──► core data
 - `apps/drive` depends on `service-kit` and `core`. It has its own database, set in `DATABASE_URL`.
 - Every request checks roles in `core`. The drive database stores no roles.
 - Drive streams bytes. It never holds a whole file in memory or on its own disk.
-- One module talks to the storage. It uses only `HeadBucket`, `CreateBucket`, `PutObject`, `GetObject` and `DeleteObject`, because S3-compatible products differ most in everything beyond that. It is built on `@aws-sdk/client-s3`, the only new dependency.
+- One module talks to the storage. It uses only `HeadBucket`, `CreateBucket`, `PutObject`, `GetObject` and `DeleteObject`, because S3-compatible products differ most in everything beyond that. It is built on `@aws-sdk/client-s3`. The only other new dependency is `p-limit`, for the changes that wait in one room.
 - The storage needs no public address, certificate, CORS rules, bucket policies or lifecycle rules.
 
 **Why not presigned URLs.** They would take the bytes off drive. In return, every installation would need a second public address with TLS and CORS, and a link would keep working after its holder lost access. Presigned `PUT` cannot be replaced with presigned `POST` everywhere: Cloudflare R2, for example, does not support it. If the traffic ever becomes too much for drive, downloads can redirect to the storage without a change to the API.
@@ -87,7 +87,7 @@ frontend ──(HTTP: JSON and bytes)──► drive replica ──► core data
 | `folders` | `id` (UUID), `room_id`, `parent_id` (empty at the top of the room), `name`, `created_by`, `created_at`, `updated_at` |
 | `files` | `id` (UUID), `room_id`, `space_id`, `folder_id` (empty at the top of the room), `uploader_id`, `name`, `content_type`, `size`, `sha256`, `metadata`, `object_id`, `created_at`, `updated_at`, `uploaded_at` |
 | `objects` | `id` (UUID, also the key in the storage), `delete_after` |
-| `room_state` | `room_id` (primary key), `deleted_at` |
+| `deleted_rooms` | `room_id` (primary key), `deleted_at` |
 | `space_usage` | `space_id` (primary key), `used_bytes` |
 
 - A file belongs to exactly one room, and its room never changes. Access to the file is access to the room.
@@ -105,7 +105,9 @@ A folder organises the files of one room. It has no permissions of its own: whoe
 - Folder names are unique within their parent, compared exactly, so a path always leads to one folder. `folder_name_taken` reports a conflict.
 - File names are not unique. Two people can upload `notes.pdf` to one folder, and pasted images are often all called `image.png`.
 - Folders can be nested 32 levels deep.
-- Creating, moving and deleting folders locks the room's row in `room_state`. Adding a file, or moving one, takes a shared lock on it. Two moves at once therefore cannot make a folder its own ancestor, and no file can land in a folder that is being deleted.
+- Creating, moving and deleting folders takes a lock on the room, an advisory lock of PostgreSQL. Adding a file, or moving one, takes the same lock as a shared one. Two moves at once therefore cannot make a folder its own ancestor, and no file can land in a folder that is being deleted.
+- After waiting for the lock, a request checks the role again.
+- The changes in one room use at most 4 of the 10 database connections of a replica. A change that has waited 5 seconds for others is answered with `503 service_unavailable`.
 
 | Endpoint | Action | Who |
 |---|---|---|
@@ -221,7 +223,7 @@ Drive reads the `core` events with the consumer that `core` already provides.
 
 | Event | Action |
 |---|---|
-| `room.deleted` | mark `room_state` as deleted and delete the room's files and folders as above |
+| `room.deleted` | lock the room, add it to `deleted_rooms`, and delete its files and folders as above |
 | `user.deleted` | nothing: the files stay with their room, and `uploaderId` no longer has a profile, as with chat messages |
 
 - Handling an event only changes the database. An unavailable storage therefore does not hold up later events.

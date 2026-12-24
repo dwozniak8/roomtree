@@ -220,7 +220,7 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room.
 
 **What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
 

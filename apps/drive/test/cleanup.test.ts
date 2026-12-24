@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { HttpError } from '@roomtree/service-kit';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { cleanUp } from '../src/cleanup.js';
+import { cleanUp, handleCoreEvent } from '../src/cleanup.js';
 import { recording, type TestDrive, testDrive } from './helpers.js';
 
 const { signal } = new AbortController();
@@ -156,9 +157,60 @@ test('the files of a deleted user stay with their room', async () => {
 test('a deleted room refuses a file that was already on its way', async () => {
   const { room, as } = await drive.space({ ada: 'member' });
   // Core still has the room, as for a request that checked its access just before the deletion.
-  await drive.db.execute(sql`insert into room_state values (${room}, now())`);
+  await drive.db.execute(sql`insert into deleted_rooms values (${room})`);
   expect(await as('ada')('POST', `/v1/rooms/${room}/files`, { name: 'x', size: 1 })).toMatchObject({
     status: 404,
     body: { code: 'room_not_found' },
   });
+});
+
+/** Handles the deletion of a room that core still has, as for requests that are a moment ahead. */
+const deleteRoom = (roomId: string, spaceId: string) =>
+  handleCoreEvent({ id: 1n, type: 'room.deleted', payload: { roomId, spaceId } }, drive.db);
+
+async function expectNothingLeft(room: string) {
+  const { rows } = await drive.db.execute(sql`
+    select id from files where room_id = ${room}
+    union all select id from folders where room_id = ${room}`);
+  expect(rows).toEqual([]);
+  const { expected, rows: known, stored, wrongUsage } = await drive.check(keys);
+  expect([known, stored, wrongUsage]).toEqual([expected, expected, []]);
+}
+
+test('an upload that ends while its room is being deleted leaves nothing behind', async () => {
+  const { id: space, room, as } = await drive.space({ ada: 'member' });
+  const ada = as('ada');
+  const announce = async () =>
+    (await ada('POST', `/v1/rooms/${room}/files`, { name: 'x', size: 1 })).body.id;
+  const [first, second] = [await announce(), await announce()];
+  let deletion: Promise<void> | undefined;
+  await drive.db.transaction(async (tx) => {
+    await tx.execute(sql`select id from files where id = ${first} for update`);
+    deletion = deleteRoom(room, space);
+    await sleep(200);
+    expect((await drive.send(ada, second, 'x')).status).toBe(200);
+  });
+  await deletion;
+  await expectNothingLeft(room);
+});
+
+test('a file and folders that are just being added are deleted with their room', async () => {
+  const { id: space, room, as } = await drive.space({ ada: 'member' });
+  const add = (input: object) =>
+    as('ada')('POST', `/v1/rooms/${room}/files`, { name: 'x', size: 1, ...input });
+  await add({});
+  let added: Promise<{ status: number }>[] = [];
+  let deletion: Promise<void> | undefined;
+  await drive.db.transaction(async (tx) => {
+    // Holds the files back after they have found that the room still exists.
+    await tx.execute(sql`select from space_usage where space_id = ${space} for update`);
+    added = [add({}), add({})];
+    await sleep(200);
+    deletion = deleteRoom(room, space);
+    await sleep(200);
+  });
+  expect((await Promise.all(added)).map(({ status }) => status)).toEqual([201, 201]);
+  await deletion;
+  await expectNothingLeft(room);
+  expect((await add({ folderPath: ['a'] })).status).toBe(404);
 });

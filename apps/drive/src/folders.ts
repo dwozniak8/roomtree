@@ -11,7 +11,7 @@ import { HttpError } from '@roomtree/service-kit';
 import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { removeFiles } from './removal.js';
-import { hideRoom, lockRoom } from './rooms.js';
+import { authorizeAgain, hideRoom, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, folders, now } from './schema.js';
 
 /** A folder at the top of the room is on level 1. */
@@ -31,15 +31,24 @@ export interface Place {
   folderPath?: string[] | undefined;
 }
 
+interface FolderAccess {
+  folder: Folder;
+  role: Role | null;
+}
+
 const notFound = () => new HttpError('folder_not_found');
 
 /** Loads a folder and the actor's role in its room. No access looks like no folder. */
-async function authorizeFolder({ core, db }: Databases, actor: Actor, id: string) {
+async function authorizeFolder(
+  { core, db }: { core: Db; db: Db },
+  actor: Actor,
+  id: string,
+): Promise<FolderAccess> {
   if (!isUuid(id)) throw notFound();
   const [folder] = await db.select().from(folders).where(eq(folders.id, id));
   if (!folder) throw notFound();
   try {
-    const { role } = await authorize(core, actor, folder.roomId, 'viewer');
+    const { role } = await authorizeAgain(core, actor, folder.roomId, 'viewer');
     return { folder, role };
   } catch (error) {
     throw hideRoom(error, 'folder_not_found');
@@ -108,25 +117,28 @@ async function follow(tx: Db, roomId: string, parentId: string | null, path: str
  * disappear. If folders have to be created, that happens in the same transaction.
  */
 export async function inFolder<T>(
-  db: Database,
+  { core, db }: Databases,
   actor: Actor,
   roomId: string,
   { folderId: start = null, folderPath: path = [] }: Place,
   use: (tx: Db, folderId: string | null) => Promise<T>,
 ): Promise<T> {
-  // Most files of a directory find their folder, and do not have to wait for each other.
-  const existing = await db.transaction(async (tx) => {
-    await lockRoom(tx, roomId, 'share');
+  const lock = async (tx: Transaction, mode: 'share' | 'update') => {
+    await lockExistingRoom(tx, roomId, mode);
+    await authorizeAgain(core, actor, roomId, 'member');
     if (start !== null) await assertFolder(tx, roomId, start);
+  };
+  // Most files of a directory find their folder, and do not have to wait for each other.
+  const existing = await inRoom(db, roomId, async (tx) => {
+    await lock(tx, 'share');
     if (!path.length) return { result: await use(tx, start) };
     const { folderId, found } = await follow(tx, roomId, start, path);
     return found === path.length ? { result: await use(tx, folderId) } : undefined;
   });
   if (existing) return existing.result;
-  return db.transaction(async (tx) => {
+  return inRoom(db, roomId, async (tx) => {
     // A new transaction, because this lock cannot follow the one above.
-    await lockRoom(tx, roomId, 'update');
-    if (start !== null) await assertFolder(tx, roomId, start);
+    await lock(tx, 'update');
     let { folderId, found } = await follow(tx, roomId, start, path);
     const missing = path.slice(found);
     if (missing.length) await assertDepth(tx, folderId, missing.length);
@@ -161,8 +173,9 @@ export async function createFolder(
   { name, parentId = null }: { name: string; parentId?: string | null | undefined },
 ): Promise<Folder> {
   await authorize(core, actor, roomId, 'member');
-  return db.transaction(async (tx) => {
-    await lockRoom(tx, roomId, 'update');
+  return inRoom(db, roomId, async (tx) => {
+    await lockExistingRoom(tx, roomId, 'update');
+    await authorizeAgain(core, actor, roomId, 'member');
     if (parentId !== null) await assertFolder(tx, roomId, parentId);
     await assertDepth(tx, parentId, 1);
     return insertFolder(tx, actor, roomId, parentId, name);
@@ -196,15 +209,15 @@ export async function updateFolder(
   id: string,
   patch: { name?: string | undefined; parentId?: string | null | undefined },
 ): Promise<Folder> {
-  const { folder, role } = await authorizeFolder(databases, actor, id);
-  if (!isManager(actor, role)) {
+  const assertAllowed = ({ folder, role }: FolderAccess) => {
+    if (isManager(actor, role)) return;
     const isCreator = actor.kind === 'user' && folder.createdBy === actor.userId;
     if (!isCreator || role === 'viewer') throw new CoreError('insufficient_role');
-  }
-  return inRoomOf(databases.db, folder, async (tx, current) => {
+  };
+  return changeFolder(databases, actor, id, assertAllowed, async (tx, { folder: current }) => {
     const { name = current.name, parentId = current.parentId } = patch;
     if (parentId !== null && parentId !== current.parentId) {
-      await assertFolder(tx, folder.roomId, parentId);
+      await assertFolder(tx, current.roomId, parentId);
       const above = await idsAbove(tx, parentId);
       const { rows } = await tx.execute<{ levels: number }>(
         sql`${below(id)} select max(level) as levels from below`,
@@ -216,7 +229,7 @@ export async function updateFolder(
     const [namesake] = await tx
       .select({ id: folders.id })
       .from(folders)
-      .where(and(isIn(folder.roomId, parentId), eq(folders.name, name)));
+      .where(and(isIn(current.roomId, parentId), eq(folders.name, name)));
     if (namesake && namesake.id !== current.id) throw new HttpError('folder_name_taken');
     const [updated] = await tx
       .update(folders)
@@ -229,9 +242,10 @@ export async function updateFolder(
 
 /** Deletes a folder for good, with everything in it. */
 export async function deleteFolder(databases: Databases, actor: Actor, id: string): Promise<void> {
-  const { folder, role } = await authorizeFolder(databases, actor, id);
-  if (role === 'viewer') throw new CoreError('insufficient_role');
-  await inRoomOf(databases.db, folder, async (tx) => {
+  const assertAllowed = ({ role }: FolderAccess) => {
+    if (role === 'viewer') throw new CoreError('insufficient_role');
+  };
+  await changeFolder(databases, actor, id, assertAllowed, async (tx, { role }) => {
     const inside = sql`folder_id in (${below(id)} select id from below)`;
     if (actor.kind === 'user' && !isManager(actor, role)) {
       // Includes files that still wait for their content.
@@ -246,18 +260,23 @@ export async function deleteFolder(databases: Databases, actor: Actor, id: strin
 }
 
 /** Runs a change while no other folder of the room changes and no file is added to them. */
-function inRoomOf<T>(
-  db: Database,
-  { id, roomId }: Folder,
-  change: (tx: Db, current: Folder) => Promise<T>,
+async function changeFolder<T>(
+  { core, db }: Databases,
+  actor: Actor,
+  id: string,
+  assertAllowed: (access: FolderAccess) => void,
+  change: (tx: Transaction, access: FolderAccess) => Promise<T>,
 ): Promise<T> {
-  return db.transaction(async (tx) => {
-    await lockRoom(tx, roomId, 'update').catch((error) => {
+  const before = await authorizeFolder({ core, db }, actor, id);
+  assertAllowed(before);
+  const { roomId } = before.folder;
+  return inRoom(db, roomId, async (tx) => {
+    await lockExistingRoom(tx, roomId, 'update').catch((error) => {
       throw hideRoom(error, 'folder_not_found');
     });
-    // Another request may have changed or deleted it while this one was waiting.
-    const [current] = await tx.select().from(folders).where(eq(folders.id, id));
-    if (!current) throw notFound();
-    return change(tx, current);
+    // While this request was waiting, the folder or the role may have changed or disappeared.
+    const access = await authorizeFolder({ core, db: tx }, actor, id);
+    assertAllowed(access);
+    return change(tx, access);
   });
 }

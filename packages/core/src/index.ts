@@ -8,7 +8,13 @@ export {
   type Page,
   type PageRequest,
 } from './db.js';
-export { CoreError, type CoreErrorCode, isUnavailable, isUnstorableText } from './errors.js';
+export {
+  CoreError,
+  type CoreErrorCode,
+  hasPgCode,
+  isUnavailable,
+  isUnstorableText,
+} from './errors.js';
 export { type CoreEvent, consumeEvents, registerConsumer } from './events.js';
 export { type Identity, resolveIdentity, type TokenClaims } from './identity.js';
 export { accessibleRooms, directRooms, type UserAccess, usersWithAccess } from './lookup.js';
