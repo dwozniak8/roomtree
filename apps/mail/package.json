@@ -27,10 +27,10 @@
     "libqp": "3.0.2",
     "nodemailer": "11.1.0",
     "p-limit": "7.3.3",
+    "piscina": "5.4.0",
     "postal-mime": "4.3.0",
     "sanitize-html": "2.19.0",
     "tarn": "3.1.2",
-    "tinypool": "2.2.0",
     "uuid": "14.0.3",
     "zod": "4.6.7"
   },

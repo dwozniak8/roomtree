@@ -1,6 +1,6 @@
 import { HttpError } from '@roomtree/service-kit';
 import pLimit from 'p-limit';
-import { Tinypool } from 'tinypool';
+import { Piscina } from 'piscina';
 import type { Content, cleanOutgoing, Header, parseContent, parseHeaders } from './parse.js';
 import { busy, createPlaces } from './places.js';
 
@@ -25,6 +25,7 @@ const PAGES_PER_MAILBOX = 2;
 const SLOW_MS = 2_000;
 /** How long a page waits for its place. */
 const WAIT_MS = 20_000;
+const OUT_OF_MEMORY = 'ERR_WORKER_OUT_OF_MEMORY';
 
 /** For a header that nobody could read. */
 const UNREADABLE: Header = {
@@ -73,7 +74,7 @@ export function createReader({
   waitMs = WAIT_MS,
 } = {}): Reader {
   const file = import.meta.url.endsWith('.ts') ? './parse.ts' : './parse.js';
-  const pool = new Tinypool({
+  const pool = new Piscina({
     filename: new URL(file, import.meta.url).href,
     minThreads: 0,
     maxThreads: THREADS * 2,
@@ -81,6 +82,11 @@ export function createReader({
     resourceLimits: { maxOldGenerationSizeMb: heapMb },
     // The threads need no secrets.
     env: {},
+  });
+  pool.on('error', (error) => {
+    // The thread ran out of memory right at the time limit, so its message is refused already.
+    if ((error as { code?: unknown }).code === OUT_OF_MEMORY) return;
+    throw new Error(`A thread that parses messages failed: ${placeOf(error)}`);
   });
   const large = pLimit(LARGE_AT_ONCE);
   const pages = createPlaces({
@@ -103,9 +109,8 @@ export function createReader({
         return await pool.run(input, { name, signal: AbortSignal.timeout(limitMs) });
       } catch (error) {
         const { name: type, code } = error as Error & { code?: unknown };
-        if (type === 'AbortError' || code === 'ERR_WORKER_OUT_OF_MEMORY') return null;
-        // Its text can contain a part of the message.
-        throw new Error(`Parsing a message failed: ${type}`);
+        if (type === 'AbortError' || code === OUT_OF_MEMORY) return null;
+        throw new Error(`Parsing a message failed: ${placeOf(error)}`);
       }
     });
   }
@@ -143,4 +148,18 @@ export function createReader({
     },
     close: () => pool.destroy(),
   };
+}
+
+/** Its type and where it was thrown, without its text, which can contain a part of the message. */
+export function placeOf(error: unknown): string {
+  if (!(error instanceof Error)) return 'not an error';
+  const { name, message, stack = '' } = error;
+  const start = message ? `${name}: ${message}\n` : `${name}\n`;
+  // Otherwise nobody knows where the text ends.
+  if (!stack.startsWith(start)) return name;
+  const places = stack
+    .slice(start.length)
+    .split('\n')
+    .flatMap((line) => line.match(/[^/\\(\s]+:\d+:\d+(?=\)?$)/) ?? []);
+  return [name, ...places.slice(0, 3)].join(' at ');
 }

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { HttpError } from '@roomtree/service-kit';
-import { Tinypool } from 'tinypool';
+import { Piscina } from 'piscina';
 import { afterEach, expect, test, vi } from 'vitest';
 import { encodePosition, encodeReference } from '../src/ids.js';
 import { type Command, fakeServer } from './fake-server.js';
@@ -334,7 +334,7 @@ test('waiting for room is not blamed on the mail server, and keeps no connection
 test('a mistake of ours is not blamed on the mail server', async () => {
   const { mail, ada, url } = await onFake(() => false);
   const spy = vi
-    .spyOn(Tinypool.prototype, 'run')
+    .spyOn(Piscina.prototype, 'run')
     .mockRejectedValue(new DOMException('ada@example.com', 'DataCloneError'));
   mail.logs.length = 0;
   const { status, body } = await ada('GET', `${url}/messages?folder=INBOX`);

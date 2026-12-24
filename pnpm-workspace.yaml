@@ -8,3 +8,6 @@ ignoredBuiltDependencies:
   - esbuild
   - protobufjs
   - ssh2
+# Native code that is used only to change the priority of threads. The images have none.
+ignoredOptionalDependencies:
+  - "@napi-rs/nice"

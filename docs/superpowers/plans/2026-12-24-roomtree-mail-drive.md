@@ -75,6 +75,18 @@ The last row includes the cache of the system; the service itself used 1,820 MB 
 25 MB of text alone takes 1,607 MB of it. 24 of the 48 waited in vain and got `service_unavailable`. The slowest list
 of another person took 0.7 seconds, and none failed.
 
+## Found on the way: a message at the time limit broke the next one
+
+CI failed once in the test with crafted messages: a harmless message got `internal_error`. When the time limit stops
+a thread whose answer is already on its way, `tinypool` 2.2.0 gives the next message to that same thread, and it fails
+with "Terminating worker thread". Forced in a test, this happened to 17 of 20 messages. CI did not log the text of
+the error, so this is the likely cause and not a proven one; nothing else that was tried gave such an error.
+
+Now `piscina` is used, from which tinypool was made. It closes the connection to a thread before it stops it. It
+reports a thread that runs out of memory right at the time limit as an event, which would stop the service, so mail
+handles that. Its optional native package is left out. An error of the parser is now logged with its place in the
+code, still without its text.
+
 ## Limits that stay
 
 - If the connection breaks after drive has stored a file but before it has said so, mail deletes the file. If that
