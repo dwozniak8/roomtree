@@ -303,6 +303,8 @@ test('a message of more than a thousand parts is refused', async () => {
   const parts = (count: number) =>
     read('multipart/mixed; boundary=a', `${'--a\r\n\r\nx\r\n'.repeat(count)}--a--\r\n`);
   expect((await parts(500)).text).toContain('x');
+  // It takes long enough that its answer never comes before the pause.
+  const page = Buffer.from(`Content-Type: text/html\r\n\r\n${fill('<p>x</p>', MB / 2)}`);
   await expect(parts(2_000)).rejects.toMatchObject({ code: 'message_too_large' });
 });
 
@@ -342,7 +344,7 @@ test('a message that is ready right at the time limit does no harm to the next o
   for (let round = 0; round < 3; round++) {
     // Now a thread is ready.
     expect((await content()).text).toBe('hi\n');
-    const late = content();
+    const late = reader.content(page, false);
     await pauseUntilLate(limitMs);
     await expect(late).rejects.toMatchObject({ code: 'message_too_large' });
     expect((await content()).text).toBe('hi\n');
