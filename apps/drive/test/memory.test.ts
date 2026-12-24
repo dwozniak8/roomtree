@@ -45,7 +45,9 @@ const run = promisify(execFile);
 const memoryOf = async (pid: number) =>
   Number((await run('ps', ['-o', 'rss=', '-p', String(pid)])).stdout) / 1024;
 
-test('memory does not grow with the size of the files', { timeout: 3_600_000 }, async () => {
+test('memory does not grow with the size of the files', { timeout: 3_600_000 }, async ({
+  signal,
+}) => {
   await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve));
   const { variables, core, db, issuer } = await driveEnvironment({
     S3_ENDPOINT: `http://127.0.0.1:${(sink.address() as AddressInfo).port}`,
@@ -56,13 +58,19 @@ test('memory does not grow with the size of the files', { timeout: 3_600_000 }, 
   const main = fileURLToPath(new URL('../dist/main.js', import.meta.url));
   const child = spawn(process.execPath, [main], {
     env: variables,
-    stdio: ['ignore', 'pipe', 'inherit'],
+    // If it inherited an output, a server that outlives a cancelled run would keep Vitest waiting.
+    stdio: ['ignore', 'pipe', 'pipe'],
+    signal,
+    killSignal: 'SIGKILL',
   });
+  child.on('error', () => {});
   const pid = child.pid as number;
   let output = '';
-  child.stdout.on('data', (data) => {
-    output += data;
-  });
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (data) => {
+      output += data;
+    });
+  }
   let peak = 0;
   const watch = setInterval(() => {
     memoryOf(pid).then(
