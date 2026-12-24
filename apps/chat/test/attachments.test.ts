@@ -52,6 +52,26 @@ test('attachments are kept in order, replaced by an edit and erased by a deletio
   );
 });
 
+test('attachments left by a deletion of an older version are hidden, then erased', async () => {
+  const { room, as } = await chat.space({ ada: 'member' });
+  const ada = as('ada');
+  const url = `/v1/rooms/${room}/messages`;
+  const { id } = (await ada('POST', url, { text: 'x', attachments: [file] })).body;
+  const message = `/v1/messages/${id}`;
+  // During an update, a replica that does not know the column erases only the rest.
+  await chat.db.execute(sql`update messages set text = '', deleted_at = now() where id = ${id}`);
+  const before = (await ada('GET', url)).body;
+  expect(before.items).toMatchObject([{ attachments: [] }]);
+  expect((await ada('GET', message)).body.attachments).toEqual([]);
+  expect((await ada('GET', `/v1/messages?ids=${id}`)).body.items[0].attachments).toEqual([]);
+
+  expect(await ada('DELETE', message)).toMatchObject({ status: 204 });
+  const { rows } = await chat.db.execute(sql`select attachments from messages where id = ${id}`);
+  expect(rows).toEqual([{ attachments: [] }]);
+  // Nobody sees a difference, so it is not a change.
+  expect((await ada('GET', url)).body).toEqual(before);
+});
+
 test('a message without attachments has an empty list', async () => {
   const { room, as } = await chat.space({ ada: 'member' });
   const sent = await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });

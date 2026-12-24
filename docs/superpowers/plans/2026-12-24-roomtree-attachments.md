@@ -29,6 +29,7 @@ This is a record of what was built and decided, not a list of steps.
 - **Wrong attachments are `validation_failed`,** like every other wrong format. `empty_message` stays the answer to an edit that would leave nothing.
 - **`null` is not accepted for `attachments`.** `[]` removes them, as for `mentions`.
 - **Repeating a `clientId` returns the first message with its attachments,** even if the repeated request has others.
+- **A deleted message never shows attachments,** whatever is stored. While chat is updated, an older replica can delete a message without knowing the column. Deleting the message again erases the rest.
 - **The migration was added, not generated again.** Adding a column with a default is safe for a database that has messages already.
 
 ## Left for later
