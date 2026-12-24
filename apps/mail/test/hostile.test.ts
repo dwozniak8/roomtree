@@ -1,0 +1,242 @@
+import { randomBytes } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterEach, expect, test } from 'vitest';
+import { type Command, fakeServer } from './fake-server.js';
+import { deliver, outside, plain, type TestOptions, testMail } from './helpers.js';
+
+const cleanups: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const clean of cleanups.splice(0).reverse()) await clean();
+});
+
+async function mailbox(options?: TestOptions) {
+  const mail = await testMail(options);
+  cleanups.push(mail.close);
+  const space = await mail.space({ ada: 'member' });
+  return { mail, ada: space.as('ada'), ...(await mail.assign(space.id, { userId: 'ada' })) };
+}
+
+const HEADER = 'Subject: Hello\r\n\r\n';
+const FLAGS = 'UID 1 FLAGS () RFC822.SIZE 9 INTERNALDATE "01-Jan-2026 00:00:00 +0000"';
+
+/** The service with a server that has one message, unless a test answers differently. */
+async function onFake(behaviour: (command: Command) => boolean | undefined) {
+  const server = await fakeServer({
+    behaviour: (command) => {
+      if (behaviour(command)) return true;
+      const { name, line, send, tag } = command;
+      if (name !== 'FETCH' && name !== 'UID FETCH') return false;
+      if (line.includes('BODYSTRUCTURE')) {
+        send('* 1 FETCH (UID 1 BODYSTRUCTURE ("TEXT" "PLAIN" NIL NIL NIL "7BIT" 5 1))');
+      } else if (line.includes('HEADER')) {
+        send(`* 1 FETCH (${FLAGS} BODY[HEADER]<0> {${HEADER.length}}\r\n${HEADER})`);
+      } else {
+        send('* 1 FETCH (UID 1 BODY[1]<0> {5}\r\nHello)');
+      }
+      send(`${tag} OK Done`);
+      return true;
+    },
+  });
+  cleanups.push(server.close);
+  const env = { IMAP_HOST: server.host, IMAP_PORT: String(server.port), MAIL_TLS: 'off' };
+  return { server, ...(await mailbox({ env, settings: { limitMs: 1_500 } })) };
+}
+
+test('a message that disappears while it is read is not found', async () => {
+  let gone = '';
+  const { ada, url } = await onFake(({ line, name, send, tag }) => {
+    if (!gone || name !== 'UID FETCH' || !line.includes(gone)) return false;
+    send(`${tag} OK Nothing`);
+    return true;
+  });
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  expect(await ada('GET', `${url}/messages/${id}`)).toMatchObject({
+    status: 200,
+    body: { subject: 'Hello', text: 'Hello' },
+  });
+  for (gone of ['HEADER', 'BODYSTRUCTURE', 'BODY.PEEK[1]']) {
+    expect(await ada('GET', `${url}/messages/${id}`), gone).toMatchObject({
+      status: 404,
+      body: { code: 'message_not_found' },
+    });
+  }
+});
+
+test('a folder that is numbered anew between two commands never shows another message', async () => {
+  let opened = 0;
+  let changeAt = Number.POSITIVE_INFINITY;
+  const { ada, url } = await onFake(({ name, send, tag }) => {
+    if (name !== 'EXAMINE') return false;
+    opened += 1;
+    send('* 1 EXISTS');
+    send(`* OK [UIDVALIDITY ${opened >= changeAt ? 2 : 1}] `);
+    send(`${tag} OK Done`);
+    return true;
+  });
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  // Between the header and the text.
+  changeAt = opened + 2;
+  expect(await ada('GET', `${url}/messages/${id}`)).toMatchObject({
+    status: 404,
+    body: { code: 'message_not_found' },
+  });
+  expect(opened).toBe(changeAt);
+});
+
+test('a server that answers nonsense gets a clear error, and the next request works', async () => {
+  let answer: ((command: Command) => void) | undefined;
+  const { ada, url, server } = await onFake((command) => {
+    if (!answer || !['UID FETCH', 'FETCH'].includes(command.name)) return false;
+    answer(command);
+    return true;
+  });
+  const nonsense: Record<string, (command: Command) => void> = {
+    silence: () => {},
+    closed: ({ socket }) => socket.destroy(),
+    'half an answer': ({ send, socket }) => {
+      send('* 1 FETCH (UID 1 BODY[HEADER]<0> {100}\r\nSubj');
+      socket.end();
+    },
+    'an endless line': ({ socket }) => {
+      const more = () => {
+        while (!socket.destroyed && socket.write('x'.repeat(65_536)));
+      };
+      socket.on('drain', more);
+      more();
+    },
+    'an endless literal': ({ send }) => send('* 1 FETCH (UID 1 BODY[HEADER]<0> {99999999999}'),
+    refused: ({ send, tag }) => send(`${tag} BAD secret text`),
+  };
+  for (const [name, behaviour] of Object.entries(nonsense)) {
+    answer = behaviour;
+    const started = performance.now();
+    const { status, body } = await ada('GET', `${url}/messages?folder=INBOX`);
+    expect([status, body.code], name).toEqual([503, 'mail_server_unavailable']);
+    expect(performance.now() - started, name).toBeLessThan(4_000);
+    answer = undefined;
+    expect((await ada('GET', `${url}/messages?folder=INBOX`)).status, `after ${name}`).toBe(200);
+    expect(server.open(), name).toBeLessThanOrEqual(2);
+  }
+});
+
+test('one mailbox whose server hangs does not hold up the others', async () => {
+  const { mail, ada, url, server } = await onFake(({ name }) => name === 'EXAMINE' && isStuck);
+  let isStuck = false;
+  const other = await mail.space({ bob: 'member' });
+  const second = await mail.assign(other.id, { userId: 'bob' });
+  isStuck = true;
+  const waiting = Array.from({ length: 20 }, () => ada('GET', `${url}/messages?folder=INBOX`));
+  await sleep(200);
+  const started = performance.now();
+  expect((await other.as('bob')('GET', `${second.url}/folders`)).status).toBe(200);
+  expect(performance.now() - started).toBeLessThan(500);
+  expect(server.open()).toBeLessThanOrEqual(3);
+  const statuses = (await Promise.all(waiting)).map(({ status }) => status);
+  expect(new Set(statuses)).toEqual(new Set([503]));
+});
+
+test('a message above the limit is refused, and its attachments are still there', async () => {
+  const { ada, url, address } = await mailbox({ env: { MAX_MESSAGE_BYTES: '100000' } });
+  const big = 'x'.repeat(70);
+  await deliver(address, plain('Too much', `${big}\n`.repeat(2_000)));
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  expect(await ada('GET', `${url}/messages/${id}`)).toMatchObject({
+    status: 422,
+    body: { code: 'message_too_large' },
+  });
+  // The limit is for the text, not for what is attached to it.
+  await deliver(
+    address,
+    [
+      'Subject: Attached',
+      'Content-Type: multipart/mixed; boundary=a',
+      '',
+      '--a',
+      '',
+      'short',
+      '--a',
+      'Content-Disposition: attachment; filename=x.txt',
+      '',
+      `${big}\n`.repeat(2_000),
+      '--a--',
+    ].join('\n'),
+  );
+  const [attached] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  const { status, body } = await ada('GET', `${url}/messages/${attached.id}`);
+  expect([status, body.text, body.attachments.length]).toEqual([200, 'short', 1]);
+});
+
+test('thousands of parts and deep nesting are read or refused, never an error of ours', async () => {
+  const { ada, url, address } = await mailbox();
+  const parts = (count: number) =>
+    `Content-Type: multipart/mixed; boundary=a\n\n${'--a\n\nx\n'.repeat(count)}--a--\n`;
+  const nested = (depth: number) =>
+    Array.from(
+      { length: depth },
+      (_, n) => `Content-Type: multipart/mixed; boundary=b${n}\n\n--b${n}\n`,
+    ).join('');
+  const letters = (depth: number) => 'Content-Type: message/rfc822\n\n'.repeat(depth);
+  for (const message of [
+    parts(1_000),
+    parts(20_000),
+    nested(50),
+    nested(2_000),
+    letters(50),
+    letters(2_000),
+    '',
+    '\n\n\n',
+    'Content-Type: multipart/mixed\n\nno boundary',
+    'Content-Type: /;;=\n\nx',
+    `Subject: ${'x'.repeat(200_000)}\n\nlong header`,
+  ]) {
+    if (message === '') continue;
+    await deliver(address, message);
+    const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX&limit=1`)).body.items;
+    const started = performance.now();
+    const { status, body } = await ada('GET', `${url}/messages/${id}`);
+    const name = message.slice(0, 60);
+    expect(status === 200 || body.code === 'message_too_large', `${name}: ${status}`).toBe(true);
+    expect(performance.now() - started, name).toBeLessThan(10_000);
+  }
+}, 60_000);
+
+test('a large attachment is streamed, and a slow reader holds no connection', async () => {
+  const { mail, ada, url, address } = await mailbox();
+  const content = randomBytes(40 * 1024 * 1024);
+  const base64 = content.toString('base64').replace(/.{76}/g, '$&\r\n');
+  await deliver(
+    address,
+    Buffer.from(
+      `Content-Type: application/zip; name=a.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64}\r\n`,
+    ),
+  );
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  const path = `${url}/messages/${id}/attachments/1`;
+  const before = process.memoryUsage().arrayBuffers;
+  const slow = await Promise.all(Array.from({ length: 10 }, () => ada.raw(path)));
+  await sleep(1_000);
+  // Ten downloads of 40 MB that nobody reads.
+  expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(60 * 1024 * 1024);
+  const started = performance.now();
+  expect((await ada('GET', `${url}/folders`)).status).toBe(200);
+  expect(performance.now() - started).toBeLessThan(1_000);
+  await Promise.all(slow.map((response) => response.body?.cancel()));
+
+  const loaded = Buffer.from(await (await ada.raw(path)).arrayBuffer());
+  expect(loaded.equals(content)).toBe(true);
+  expect(mail.logs.some((line) => JSON.parse(line).level >= 50)).toBe(false);
+}, 60_000);
+
+test('a download ends broken, not short, when the message disappears', async () => {
+  const { ada, url, address } = await mailbox();
+  const text = `${'x'.repeat(70)}\n`.repeat(200_000);
+  await deliver(address, `Content-Type: text/plain; name=a.txt\n\n${text}`);
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  const response = await ada.raw(`${url}/messages/${id}/attachments/1`);
+  expect(response.status).toBe(200);
+  await outside(address, async (client) => {
+    await client.mailboxOpen('INBOX');
+    await client.messageDelete('1:*');
+  });
+  await expect(response.arrayBuffer()).rejects.toThrow();
+});
