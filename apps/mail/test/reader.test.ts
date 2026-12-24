@@ -286,7 +286,7 @@ test('a crafted message is refused or read in bounded time, and blocks nobody', 
     const started = performance.now();
     const outcome = await attack().then(
       () => 'read',
-      (error) => error.code,
+      (error) => error.code ?? String(error),
     );
     const ms = Math.round(performance.now() - started);
     expect(['read', 'message_too_large'], name).toContain(outcome);
