@@ -9,7 +9,7 @@ import {
   type RoomAccess,
   usersWithAccess,
 } from '@roomtree/core';
-import { HttpError, hideRoom, normalizeAttachment } from '@roomtree/service-kit';
+import { authorizeThing, HttpError, normalizeAttachment } from '@roomtree/service-kit';
 import { and, count, eq, or, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { lock } from './locks.js';
@@ -85,24 +85,31 @@ export type Task = Awaited<ReturnType<typeof selectTasks>>[number];
 const personOf = (actor: Actor) => (actor.kind === 'user' ? actor.userId : null);
 
 async function findTask(db: Db, id: string): Promise<Task> {
-  const [task] = isUuid(id) ? await selectTasks(db).where(eq(tasks.id, id)) : [];
+  const [task] = await selectTasks(db).where(eq(tasks.id, id));
   if (!task) throw new HttpError('task_not_found');
   return task;
 }
 
-/** Loads a task and checks the role in its room. No access looks like no task. */
+type Located = Pick<Task, 'id' | 'roomId' | 'authorId'>;
+
+/**
+ * Finds a task and checks the role in its room. No access looks like no task, also in the time it
+ * takes, so the content is not loaded yet.
+ */
 async function authorizeTask(
   { core, db }: Databases,
   actor: Actor,
   id: string,
   minimum: Role,
-): Promise<{ task: Task; room: RoomAccess }> {
-  const task = await findTask(db, id);
-  try {
-    return { task, room: await authorize(core, actor, task.roomId, minimum) };
-  } catch (error) {
-    throw hideRoom(error, 'task_not_found');
-  }
+): Promise<{ task: Located; room: RoomAccess }> {
+  if (!isUuid(id)) throw new HttpError('task_not_found');
+  const [task] = await db
+    .select({ id: tasks.id, roomId: tasks.roomId, authorId: tasks.authorId })
+    .from(tasks)
+    .where(eq(tasks.id, id));
+  const room = await authorizeThing(core, actor, task?.roomId, minimum, 'task_not_found');
+  if (!task) throw new HttpError('task_not_found');
+  return { task, room };
 }
 
 /** The answer does not say whether the person exists. Take the lock of the person first. */
@@ -154,7 +161,7 @@ export async function createTask(
     const { rowCount } = await tx
       .insert(tasks)
       .values({
-        ...{ id, roomId: room.id, spaceId: room.spaceId, authorId, clientId },
+        ...{ id, roomId: room.id, authorId, clientId },
         ...{ title, description, assigneeId, metadata },
       })
       .onConflictDoNothing();
@@ -163,7 +170,7 @@ export async function createTask(
       await tx.insert(attachments).values(
         input.attachments.map((reference) => ({
           ...normalizeAttachment(reference),
-          taskId: id,
+          ...{ taskId: id, roomId: room.id },
           addedBy: authorId,
         })),
       );
@@ -173,7 +180,8 @@ export async function createTask(
 }
 
 export async function getTask(dbs: Databases, actor: Actor, id: string): Promise<Task> {
-  return (await authorizeTask(dbs, actor, id, 'viewer')).task;
+  const { task } = await authorizeTask(dbs, actor, id, 'viewer');
+  return findTask(dbs.db, task.id);
 }
 
 /** Locks a task until the end of the transaction, so that changes to it follow one another. */
@@ -267,9 +275,10 @@ export async function attach(
       .from(attachments)
       .where(eq(attachments.taskId, task.id));
     if (!total || total.count >= MAX_ATTACHMENTS) throw tooMany();
-    await tx
-      .insert(attachments)
-      .values({ ...normalizeAttachment(reference), taskId: task.id, addedBy: personOf(actor) });
+    await tx.insert(attachments).values({
+      ...normalizeAttachment(reference),
+      ...{ taskId: task.id, roomId: task.roomId, addedBy: personOf(actor) },
+    });
     await touch(tx, task.id);
     return { task: await findTask(tx, task.id), created: true };
   });

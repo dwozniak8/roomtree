@@ -36,7 +36,9 @@ test('a deleted room takes its tasks with it, also in the rooms below', async ()
   for (const one of [room, below, other]) await ada('POST', `/v1/rooms/${one}/tasks`, task);
   await ada('DELETE', `/v1/rooms/${room}`);
   await tasks.handleEvents();
-  const left = await rows('select room_id from tasks where space_id = $1', [space]);
+  const left = await rows('select room_id from tasks where room_id = any($1)', [
+    [room, below, other],
+  ]);
   expect(left).toEqual([{ room_id: other }]);
   expect(await rows(`select 1 from attachments where id = 'cleanup'`, [])).toHaveLength(1);
   // The service handles an event again after a crash.
@@ -62,7 +64,7 @@ test('a deleted person is not assigned any more, and their tasks stay', async ()
 });
 
 test('a task that is being created when its room is deleted does not stay', async () => {
-  const { id: space, room, as } = await tasks.space({ ada: 'admin' });
+  const { room, as } = await tasks.space({ ada: 'admin' });
   const ada = as('ada');
   // Holds the requests between their checks and the end of their transactions.
   const blocker = await tasks.db.$client.connect();
@@ -79,11 +81,11 @@ test('a task that is being created when its room is deleted does not stay', asyn
   } finally {
     blocker.release();
   }
-  expect(await rows('select title from tasks where space_id = $1', [space])).toEqual([]);
+  expect(await rows('select title from tasks where room_id = $1', [room])).toEqual([]);
 });
 
 test('a room that is deleted before the write is noticed after the wait', async () => {
-  const { id: space, room, as } = await tasks.space({ ada: 'admin' });
+  const { room, as } = await tasks.space({ ada: 'admin' });
   const ada = as('ada');
   // The cleanup of the room has the lock, and the request has already passed its first check.
   const blocker = await tasks.db.$client.connect();
@@ -98,7 +100,7 @@ test('a room that is deleted before the write is noticed after the wait', async 
   } finally {
     blocker.release();
   }
-  expect(await rows('select title from tasks where space_id = $1', [space])).toEqual([]);
+  expect(await rows('select title from tasks where room_id = $1', [room])).toEqual([]);
 });
 
 test.each(['a new task', 'a change'])(

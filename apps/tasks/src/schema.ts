@@ -25,7 +25,6 @@ export const tasks = pgTable(
     id: uuid().primaryKey(),
     /** Never changes. */
     roomId: uuid('room_id').notNull(),
-    spaceId: uuid('space_id').notNull(),
     title: text().notNull(),
     description: text(),
     metadata: jsonb().$type<Record<string, unknown>>().notNull().default({}),
@@ -41,10 +40,11 @@ export const tasks = pgTable(
     doneBy: text('done_by'),
   },
   (t) => [
+    // Each starts with a room or includes it, so that a list never touches tasks of other rooms.
     index('tasks_room').on(t.roomId, t.id),
-    index('tasks_room_done').on(t.roomId, t.doneAt, t.id),
-    index('tasks_assignee').on(t.assigneeId, t.spaceId, t.state, t.id),
-    index('tasks_space').on(t.spaceId, t.id),
+    index('tasks_room_todo').on(t.roomId, t.id).where(sql`${t.state} = 'todo'`),
+    index('tasks_room_done').on(t.roomId, t.doneAt, t.id).where(sql`${t.state} = 'done'`),
+    index('tasks_assignee').on(t.assigneeId, t.roomId, t.id),
     // User IDs are never empty.
     uniqueIndex('tasks_client').on(t.roomId, sql`coalesce(${t.authorId}, '')`, t.clientId),
   ],
@@ -57,6 +57,8 @@ export const attachments = pgTable(
     taskId: uuid('task_id')
       .notNull()
       .references(() => tasks.id, { onDelete: 'cascade' }),
+    /** The room of the task, so that a search by thing never touches tasks of other rooms. */
+    roomId: uuid('room_id').notNull(),
     type: text().notNull(),
     /** A UUID is in lower case, so that the same thing is not attached twice. */
     id: text().notNull(),
@@ -65,6 +67,6 @@ export const attachments = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.taskId, t.type, t.id] }),
-    index('attachments_thing').on(t.type, t.id),
+    index('attachments_thing').on(t.type, t.id, t.roomId, t.taskId),
   ],
 );

@@ -7,11 +7,11 @@ import {
   type Page,
   type Role,
 } from '@roomtree/core';
-import { HttpError, hideRoom } from '@roomtree/service-kit';
+import { authorizeAgain, authorizeThing, HttpError, hideRoom } from '@roomtree/service-kit';
 import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { removeFiles } from './removal.js';
-import { authorizeAgain, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
+import { inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, folders, now } from './schema.js';
 
 /** A folder at the top of the room is on level 1. */
@@ -43,16 +43,20 @@ async function authorizeFolder(
   { core, db }: { core: Db; db: Db },
   actor: Actor,
   id: string,
+  check = authorize,
 ): Promise<FolderAccess> {
   if (!isUuid(id)) throw notFound();
   const [folder] = await db.select().from(folders).where(eq(folders.id, id));
+  const { role } = await authorizeThing(
+    core,
+    actor,
+    folder?.roomId,
+    'viewer',
+    'folder_not_found',
+    check,
+  );
   if (!folder) throw notFound();
-  try {
-    const { role } = await authorizeAgain(core, actor, folder.roomId, 'viewer');
-    return { folder, role };
-  } catch (error) {
-    throw hideRoom(error, 'folder_not_found');
-  }
+  return { folder, role };
 }
 
 const isManager = (actor: Actor, role: Role | null) => actor.kind === 'server' || role === 'admin';
@@ -275,7 +279,7 @@ async function changeFolder<T>(
       throw hideRoom(error, 'folder_not_found');
     });
     // While this request was waiting, the folder or the role may have changed or disappeared.
-    const access = await authorizeFolder({ core, db: tx }, actor, id);
+    const access = await authorizeFolder({ core, db: tx }, actor, id, authorizeAgain);
     assertAllowed(access);
     return change(tx, access);
   });

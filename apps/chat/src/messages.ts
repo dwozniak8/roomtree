@@ -14,7 +14,7 @@ import {
   type RoomAccess,
   usersWithAccess,
 } from '@roomtree/core';
-import { findReadable, HttpError, hideRoom } from '@roomtree/service-kit';
+import { authorizeThing, findReadable, HttpError, hideRoom } from '@roomtree/service-kit';
 import { and, asc, desc, eq, gt, inArray, lt, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { follow, followAsAuthor } from './following.js';
@@ -86,12 +86,11 @@ async function authorizeMessage(
   id: string,
   minimum: Role,
 ): Promise<{ message: Message; room: RoomAccess }> {
-  const message = await findMessage(db, id);
-  try {
-    return { message, room: await authorize(core, actor, message.roomId, minimum) };
-  } catch (error) {
-    throw hideRoom(error, 'message_not_found');
-  }
+  if (!isUuid(id)) throw new HttpError('message_not_found');
+  const [message] = await select(db).where(eq(messages.id, id));
+  const room = await authorizeThing(core, actor, message?.roomId, minimum, 'message_not_found');
+  if (!message) throw new HttpError('message_not_found');
+  return { message, room };
 }
 
 /** Those of `userIds` who can read the room, with the time they got a direct role in it. */
@@ -186,7 +185,15 @@ export async function getMessages(
   actor: Actor,
   ids: string[],
 ): Promise<Message[]> {
-  return findReadable(core, actor, ids, (known) => select(db).where(inArray(messages.id, known)));
+  const readable = await findReadable(core, actor, ids, (known) =>
+    db
+      .select({ id: messages.id, roomId: messages.roomId })
+      .from(messages)
+      .where(inArray(messages.id, known)),
+  );
+  if (!readable.length) return [];
+  const found = await select(db).where(inArray(messages.id, readable));
+  return readable.flatMap((id) => found.filter((message) => message.id === id));
 }
 
 /**

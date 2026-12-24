@@ -9,14 +9,20 @@ import {
   type Role,
   usersWithAccess,
 } from '@roomtree/core';
-import { findReadable, HttpError, hideRoom } from '@roomtree/service-kit';
+import {
+  authorizeAgain,
+  authorizeThing,
+  findReadable,
+  HttpError,
+  hideRoom,
+} from '@roomtree/service-kit';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import type { Connected } from './connect.js';
 import { assertFolder, inFolder, type Place } from './folders.js';
 import type { LinkClaims } from './links.js';
 import { removeFiles } from './removal.js';
-import { authorizeAgain, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
+import { inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, now, spaceUsage } from './schema.js';
 
 export interface Drive extends Connected {
@@ -57,14 +63,11 @@ const isVisible = (file: File, actor: Actor) =>
 
 /** Loads a file and the actor's role in its room. No access looks like no file. */
 async function authorizeFile({ core, db }: { core: Db; db: Db }, actor: Actor, id: string) {
-  const file = await findFile(db, id);
-  if (!file || !isVisible(file, actor)) throw notFound();
-  try {
-    const { role } = await authorize(core, actor, file.roomId, 'viewer');
-    return { file, role };
-  } catch (error) {
-    throw hideRoom(error, 'file_not_found');
-  }
+  const found = await findFile(db, id);
+  const file = found && isVisible(found, actor) ? found : undefined;
+  const { role } = await authorizeThing(core, actor, file?.roomId, 'viewer', 'file_not_found');
+  if (!file) throw notFound();
+  return { file, role };
 }
 
 /** Loads a file for its uploader, if they are still a member, or for the server. */
@@ -102,9 +105,7 @@ async function lockForChange(
   { id, roomId }: File,
 ): Promise<void> {
   await tx.select({ id: files.id }).from(files).where(eq(files.id, id)).for('update');
-  await authorizeAgain(core, actor, roomId, 'member').catch((error) => {
-    throw hideRoom(error, 'file_not_found');
-  });
+  await authorizeThing(core, actor, roomId, 'member', 'file_not_found', authorizeAgain);
   await authorizeChange({ core, db: tx }, actor, id);
 }
 
@@ -166,10 +167,13 @@ export async function getFile(drive: Drive, actor: Actor, id: string): Promise<F
 
 /** Those of the files that exist and are visible, in the order of `ids`. */
 export async function getFiles(drive: Drive, actor: Actor, ids: string[]): Promise<File[]> {
-  return findReadable(drive.core, actor, ids, async (known) => {
-    const rows = await drive.db.select().from(files).where(inArray(files.id, known));
-    return rows.filter((file) => isVisible(file, actor));
+  let found: File[] = [];
+  const readable = await findReadable(drive.core, actor, ids, async (known) => {
+    // A row is small, so loading a hidden one takes no time that could be noticed.
+    found = await drive.db.select().from(files).where(inArray(files.id, known));
+    return found.filter((file) => isVisible(file, actor));
   });
+  return readable.flatMap((id) => found.filter((file) => file.id === id));
 }
 
 /** The uploaded files of a room or of one folder, newest first. */

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recordQueries } from '@roomtree/testing';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type TestChat, testChat } from './helpers.js';
@@ -88,6 +89,20 @@ test('an author who became a viewer can no longer change their messages', async 
     await as('ada')('DELETE', message),
   ]) {
     expect(response).toMatchObject({ status: 403, body: { code: 'insufficient_role' } });
+  }
+});
+
+test('a hidden message takes the same queries as a missing one', async () => {
+  const { id: space, as } = await chat.space({ ada: 'member', bob: 'admin' });
+  const body = { name: 'Closed', isPrivate: true };
+  const closed = (await as('bob')('POST', `/v1/rooms/${space}/children`, body)).body.id;
+  const { id } = (await as('bob')('POST', `/v1/rooms/${closed}/messages`, { text: 'x' })).body;
+  for (const url of ['/v1/messages/', '/v1/messages?ids=']) {
+    const load = (one: string) =>
+      recordQueries({ core: chat.core, chat: chat.db }, () => as('ada')('GET', `${url}${one}`));
+    const [hidden, missing] = [await load(id), await load(randomUUID())];
+    // An answer that comes sooner would tell which of them exists.
+    expect(hidden.map(({ text }) => text)).toEqual(missing.map(({ text }) => text));
   }
 });
 

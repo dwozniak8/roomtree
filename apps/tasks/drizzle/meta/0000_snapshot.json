@@ -1,5 +1,5 @@
 {
-  "id": "25d1823f-d44d-4327-8d29-6c36b59aa5a4",
+  "id": "51a8105b-d79e-4f53-bff8-dc00268d3656",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -10,6 +10,12 @@
       "columns": {
         "task_id": {
           "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "room_id": {
+          "name": "room_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -52,6 +58,18 @@
             },
             {
               "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "room_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "task_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -105,12 +123,6 @@
         },
         "room_id": {
           "name": "room_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "space_id": {
-          "name": "space_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -209,6 +221,28 @@
           "method": "btree",
           "with": {}
         },
+        "tasks_room_todo": {
+          "name": "tasks_room_todo",
+          "columns": [
+            {
+              "expression": "room_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"tasks\".\"state\" = 'todo'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "tasks_room_done": {
           "name": "tasks_room_done",
           "columns": [
@@ -232,6 +266,7 @@
             }
           ],
           "isUnique": false,
+          "where": "\"tasks\".\"state\" = 'done'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -246,34 +281,7 @@
               "nulls": "last"
             },
             {
-              "expression": "space_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "tasks_space": {
-          "name": "tasks_space",
-          "columns": [
-            {
-              "expression": "space_id",
+              "expression": "room_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

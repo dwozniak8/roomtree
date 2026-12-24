@@ -1,6 +1,6 @@
-import { type Actor, accessibleRooms, authorize, type Database, type Page } from '@roomtree/core';
+import { type Actor, authorize, type Database, type Page, readableRooms } from '@roomtree/core';
 import { findReadable, HttpError, normalizeAttachment } from '@roomtree/service-kit';
-import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid } from 'uuid';
 import { attachments, tasks } from './schema.js';
 import { type Databases, type Reference, selectTasks, type Task } from './tasks.js';
@@ -27,27 +27,19 @@ export async function listRoomTasks(
   query: TaskQuery,
 ): Promise<Page<Task>> {
   const room = await authorize(core, actor, roomId, 'viewer');
-  return readPage(db, and(eq(tasks.roomId, room.id), filterOf(actor, query)), query);
+  return readPage(db, [room.id], actor, query);
 }
 
-/** Tasks from all rooms that the person can read now. */
+/**
+ * Tasks from all rooms that the person can read now. Core is asked first, and tasks are looked for
+ * only in the rooms it names: the time of an answer must not tell what is in the others.
+ */
 export async function listTasks(
   { core, db }: Databases,
   actor: User,
   query: TaskQuery,
 ): Promise<Page<Task>> {
-  const filter = and(eq(tasks.spaceId, actor.spaceId), filterOf(actor, query));
-  // Core knows who can read a room, and only this database knows which rooms are in question.
-  const found = await db.selectDistinct({ roomId: tasks.roomId }).from(tasks).where(filter);
-  const readable = await accessibleRooms(
-    core,
-    actor,
-    found.map(({ roomId }) => roomId),
-  );
-  if (!readable.length) return { items: [], nextCursor: null };
-  // One parameter, however many rooms there are.
-  const isReadable = sql`${tasks.roomId} = any(${sql.param(readable)}::uuid[])`;
-  return readPage(db, and(isReadable, filter), query);
+  return readPage(db, await readableRooms(core, actor), actor, query);
 }
 
 /** Those of the tasks that exist and are accessible, in the order of `ids`. */
@@ -56,13 +48,20 @@ export async function getTasks(
   actor: Actor,
   ids: string[],
 ): Promise<Task[]> {
-  return findReadable(core, actor, ids, (known) => selectTasks(db).where(inArray(tasks.id, known)));
+  const readable = await findReadable(core, actor, ids, (known) =>
+    db.select({ id: tasks.id, roomId: tasks.roomId }).from(tasks).where(inArray(tasks.id, known)),
+  );
+  if (!readable.length) return [];
+  return loadTasks(db, sql`select * from unnest(${sql.param(readable)}::uuid[]) with ordinality`);
 }
 
-function filterOf(
-  actor: Actor,
-  { state, assigneeId, attachment, cursor }: TaskQuery,
-): SQL | undefined {
+/** Loads tasks in a given order. `chosen` is a query for their IDs and ranks. */
+const loadTasks = (db: Database, chosen: SQL): Promise<Task[]> =>
+  selectTasks(db)
+    .innerJoin(sql`(${chosen}) as chosen(id, rank)`, sql`chosen.id = ${tasks.id}`)
+    .orderBy(sql`chosen.rank`);
+
+function filterOf(actor: Actor, { state, assigneeId, cursor }: TaskQuery): SQL | undefined {
   if (assigneeId === 'me' && actor.kind === 'server') {
     throw refuse('assigneeId', '`me` is the owner of a user token, and the server key has none');
   }
@@ -70,19 +69,8 @@ function filterOf(
   return and(
     state && eq(tasks.state, state),
     assignee === undefined ? undefined : eq(tasks.assigneeId, assignee),
-    attachment && hasOneOf(attachment.map(normalizeAttachment)),
     cursor === undefined ? undefined : isByTime(state) ? afterTime(cursor) : afterId(cursor),
   );
-}
-
-function hasOneOf(things: Reference[]): SQL {
-  const [types, ids] = [things.map(({ type }) => type), things.map(({ id }) => id)];
-  return sql`${tasks.id} in (
-    select ${attachments.taskId} from ${attachments}
-    where (${attachments.type}, ${attachments.id}) in (
-      select * from unnest(${sql.param(types)}::text[], ${sql.param(ids)}::text[])
-    )
-  )`;
 }
 
 const isByTime = (state: TaskQuery['state']) => state === 'done';
@@ -93,17 +81,64 @@ const isByTime = (state: TaskQuery['state']) => state === 'done';
  */
 async function readPage(
   db: Database,
-  condition: SQL | undefined,
-  { limit, state }: TaskQuery,
+  rooms: string[],
+  actor: Actor,
+  query: TaskQuery,
 ): Promise<Page<Task>> {
-  const rows = await selectTasks(db)
-    .where(condition)
-    .orderBy(...(isByTime(state) ? [desc(tasks.doneAt), desc(tasks.id)] : [desc(tasks.id)]))
-    .limit(limit + 1);
+  const { limit, state, attachment } = query;
+  const filter = filterOf(actor, query);
+  const order = isByTime(state)
+    ? sql`${tasks.doneAt} desc, ${tasks.id} desc`
+    : sql`${tasks.id} desc`;
+  const matching = attachment
+    ? withOneOf(attachment.map(normalizeAttachment), rooms, filter)
+    : newestOfEach(rooms, filter, order, limit + 1);
+  const rows = await loadTasks(
+    db,
+    sql`select ${tasks.id}, row_number() over (order by ${order})
+      from (${matching}) as tasks order by ${order} limit ${limit + 1}`,
+  );
   const items = rows.slice(0, limit);
   const last = items.at(-1);
   if (rows.length <= limit || !last) return { items, nextCursor: null };
   return { items, nextCursor: isByTime(state) ? `${last.doneAt?.getTime()}_${last.id}` : last.id };
+}
+
+// One parameter, however many there are.
+const uuids = (ids: string[]) => sql`${sql.param(ids)}::uuid[]`;
+
+/**
+ * The first tasks of every room, of which the page has the first of all. Reading each room alone
+ * keeps PostgreSQL from going through the tasks of all rooms in order and dropping the hidden ones.
+ */
+const newestOfEach = (rooms: string[], filter: SQL | undefined, order: SQL, count: number): SQL =>
+  sql`select found.* from unnest(${uuids(rooms)}) as readable(id) cross join lateral (
+    select ${tasks.id}, ${tasks.doneAt} from ${tasks}
+    where ${and(sql`${tasks.roomId} = readable.id`, filter)}
+    order by ${order} limit ${count}
+  ) as found`;
+
+/**
+ * The tasks of the rooms to which at least one of the things is attached. `offset 0` makes
+ * PostgreSQL look up one thing and one task after another. It could otherwise go through all
+ * attachments or tasks, also of hidden rooms.
+ */
+function withOneOf(things: Reference[], rooms: string[], filter: SQL | undefined): SQL {
+  const types = sql.param(things.map(({ type }) => type));
+  const ids = sql.param(things.map(({ id }) => id));
+  return sql`select matching.* from (
+    select distinct found.task_id
+    from unnest(${types}::text[], ${ids}::text[]) as thing(type, id) cross join lateral (
+      select ${attachments.taskId} from ${attachments}
+      where ${attachments.type} = thing.type and ${attachments.id} = thing.id
+        and ${attachments.roomId} = any(${uuids(rooms)})
+      offset 0
+    ) as found
+  ) as attached cross join lateral (
+    select ${tasks.id}, ${tasks.doneAt} from ${tasks}
+    where ${and(sql`${tasks.id} = attached.task_id`, filter)}
+    offset 0
+  ) as matching`;
 }
 
 const wrongCursor = () =>

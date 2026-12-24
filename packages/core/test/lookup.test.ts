@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Database } from '../src/db.js';
 import { resolveIdentity } from '../src/identity.js';
-import { accessibleRooms, directRooms, usersWithAccess } from '../src/lookup.js';
+import { accessibleRooms, directRooms, readableRooms, usersWithAccess } from '../src/lookup.js';
 import { putMember, removeMember } from '../src/members.js';
 import { createChild, createSpace, type Room } from '../src/rooms.js';
 import { deleteUser, putUser } from '../src/users.js';
@@ -74,6 +74,11 @@ test('only accessible rooms in the space of the token are found', async () => {
   await putMember(db, server, other.id, 'ada', 'admin');
   const ids = [child.id, closed.id, other.id];
   expect(await accessibleRooms(db, as('ada', space), ids)).toEqual([child.id]);
+  const readable = await readableRooms(db, as('ada', space));
+  expect(readable).toContain(child.id);
+  expect(readable).not.toContain(closed.id);
+  // Ada is an admin there, but her token is for this space.
+  expect(readable).not.toContain(other.id);
   // The server sees every room that exists.
   const missing = '019b0000-0000-7000-8000-000000000000';
   const found = await accessibleRooms(db, server, [...ids, missing]);

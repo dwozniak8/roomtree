@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Role } from '../src/access.js';
 import type { Database } from '../src/db.js';
+import { readableRooms } from '../src/lookup.js';
 import { putMember, removeMember } from '../src/members.js';
 import {
   createChild,
@@ -125,6 +126,12 @@ test('permissions match the reference model', { timeout: 180_000 }, async () => 
               .toSorted(),
           );
         }
+        expect((await readableRooms(db, actor)).toSorted()).toEqual(
+          rooms
+            .filter(visible)
+            .map((r) => r.id)
+            .toSorted(),
+        );
         const entries = await listEntryRooms(db, actor);
         expect(entries.items.map((entry) => entry.id).toSorted()).toEqual(
           rooms

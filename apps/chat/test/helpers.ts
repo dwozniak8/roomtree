@@ -101,6 +101,7 @@ export async function testChat() {
     /** The OpenAPI document as YAML. */
     document: () => app.swagger({ yaml: true }),
     baseUrl: `http://127.0.0.1:${port}`,
+    core,
     db,
     server,
     space,
