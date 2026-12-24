@@ -231,7 +231,7 @@ test.each([
   ['announce', problem(404, 'room_not_found'), 1],
   ['announce', problem(404, 'folder_not_found'), 1],
   ['announce', problem(503, 'service_unavailable'), 3],
-  ['send', problem(503, 'service_unavailable'), 3],
+  ['send', problem(403, 'insufficient_role'), 1],
 ] as const)('nothing more is tried after %s was answered with %o', async (at, answer, attempts) => {
   const tried: string[] = [];
   const { drive, stored } = await fakeDrive((step, path) => {
@@ -258,6 +258,23 @@ test.each([
     failedFiles: failed.length,
   });
 });
+
+test.each([408, 502, 503, 504])(
+  'content that always gets %i stops only its file',
+  async (status) => {
+    const { drive, stored } = await fakeDrive((step, path) =>
+      step === 'send' && path === 'd/0/0' ? problem(status, 'unexpected_response') : undefined,
+    );
+    const { uploaded, failed } = await drive.uploadDirectory({
+      roomId: 'r1',
+      files: many(30),
+      retries: 1,
+      retryDelayMs: 1,
+    });
+    expect(failed.map(({ path }) => path)).toEqual(['d/0/0']);
+    expect([uploaded.length, stored.size]).toEqual([29, 29]);
+  },
+);
 
 test('nothing more is tried after the connection was lost', async () => {
   const lost = new TypeError('fetch failed');

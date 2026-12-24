@@ -138,9 +138,15 @@ const canBeSent = (item: FileWithPath | FailedFile): item is FileWithPath =>
 
 const NO_ACCESS = ['room_not_found', 'folder_not_found'];
 
-/** Whether the other files would get this answer too. The temporary ones have been repeated. */
-const isAboutAll = ({ status, code }: Problem) =>
-  [401, 403, ...TEMPORARY].includes(status) || NO_ACCESS.includes(code);
+const isNoAccess = ({ status, code }: Problem) =>
+  status === 401 || status === 403 || NO_ACCESS.includes(code);
+
+/** Called while a file is uploaded. */
+export interface UploadSteps {
+  announced(): void;
+  /** Drive has the content, but its details are still to be loaded. */
+  stored(id: string): void;
+}
 
 /** The error of a file that was deleted or changed after it had been chosen. */
 async function readError(file: Blob): Promise<Error | undefined> {
@@ -154,7 +160,7 @@ async function readError(file: Blob): Promise<Error | undefined> {
 
 /** Sends every file with `send`, and collects what became of them. */
 export async function uploadDirectory(
-  send: (upload: Upload, onStored: (id: string) => void) => Promise<UploadResult>,
+  send: (upload: Upload, steps: UploadSteps) => Promise<UploadResult>,
   { files, onProgress, ...options }: DirectoryUpload,
 ): Promise<DirectoryResult> {
   const entries = [...files].map(withPath);
@@ -181,6 +187,7 @@ export async function uploadDirectory(
     };
     const folderPath = path.split('/');
     const name = folderPath.pop();
+    let isAnnounced = false;
     let storedId: string | undefined;
     let result: UploadResult | { data?: undefined; error: Error };
     try {
@@ -195,8 +202,13 @@ export async function uploadDirectory(
             report();
           },
         },
-        (id) => {
-          storedId = id;
+        {
+          announced: () => {
+            isAnnounced = true;
+          },
+          stored: (id) => {
+            storedId = id;
+          },
         },
       );
     } catch (error) {
@@ -214,7 +226,8 @@ export async function uploadDirectory(
         const ownError = name ? await readError(file) : error;
         if (ownError) error = ownError;
         else stopped ??= error;
-      } else if (isAboutAll(error)) {
+      } else if (isNoAccess(error) || (!isAnnounced && TEMPORARY.includes(error.status))) {
+        // A temporary answer to the content may be about this file, for example its size.
         stopped ??= error;
       }
       failed.push({ file, path, error });

@@ -107,8 +107,10 @@ element.addEventListener('drop', async (event) => {
 - `failed` has the `file`, its `path` and the `error`: the answer of drive, or an `Error` if there was
   none. Pass `failed` as `files` to try these again.
 - A problem of one file, such as its size, does not stop the others. The upload ends early when all others
-  would fail too: when access is gone, or when a file has used up its repetitions because drive could not
-  be reached. `failed` then also has the files that were not tried.
+  would fail too: when access is gone, or when a file has used up its repetitions because nothing
+  answered or because drive could not announce it. `failed` then also has the files that were not tried.
+- If the connection is lost just after drive has stored a file, and stays lost, the SDK cannot know that
+  the file is there. It is then in `failed`, and trying it again stores it a second time.
 - `uploadDirectory` does not throw, also when `signal` stops it.
 - A dropped file or directory that the browser cannot read is also in `failed`, without a `file`. From an
   `<input>`, browsers leave out such directories without an error.

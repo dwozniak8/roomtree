@@ -1,7 +1,12 @@
 import type { Client } from 'openapi-fetch';
 import { notify } from './callback.js';
 import { createTypedClient, type RoomtreeOptions } from './client.js';
-import { type DirectoryResult, type DirectoryUpload, uploadDirectory } from './directory.js';
+import {
+  type DirectoryResult,
+  type DirectoryUpload,
+  type UploadSteps,
+  uploadDirectory,
+} from './directory.js';
 import type { File, Problem, paths } from './drive-schema.js';
 import { sendContent, TEMPORARY } from './send.js';
 
@@ -69,8 +74,7 @@ export interface Drive extends Client<paths> {
 /** Creates a client for `drive`. It behaves like the one of `createRoomtree`. */
 export function createDrive(options: RoomtreeOptions): Drive {
   const client = createTypedClient<paths>(options);
-  const send = (upload: Upload, onStored?: (id: string) => void) =>
-    uploadFile(client, options, upload, onStored);
+  const send = (upload: Upload, steps?: UploadSteps) => uploadFile(client, options, upload, steps);
   return Object.assign(client, {
     uploadFile: (upload: Upload) => send(upload),
     uploadDirectory: (upload: DirectoryUpload) => uploadDirectory(send, upload),
@@ -81,8 +85,7 @@ async function uploadFile(
   client: Client<paths>,
   options: RoomtreeOptions,
   upload: Upload,
-  /** Called when drive has the content, but its details are still to be loaded. */
-  onStored?: (id: string) => void,
+  steps?: UploadSteps,
 ): Promise<UploadResult> {
   const { roomId, folderId, folderPath, file, name = file.name } = upload;
   const { sha256, metadata, onProgress, signal } = upload;
@@ -105,6 +108,7 @@ async function uploadFile(
   );
   if (!announced.data) return announced;
   const path = { id: announced.data.id };
+  steps?.announced();
   let result: UploadResult | undefined;
   let isStored = false;
   try {
@@ -117,7 +121,7 @@ async function uploadFile(
     // An earlier attempt succeeded, but its answer was lost.
     if (result.error?.code === 'file_already_uploaded') {
       isStored = true;
-      onStored?.(path.id);
+      steps?.stored(path.id);
       result = await repeat(upload, () => client.GET('/v1/files/{id}', { params: { path } }));
       return result;
     }
