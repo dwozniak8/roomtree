@@ -42,7 +42,7 @@ export async function open(name, { prepare, ...options } = {}) {
 
 export async function become(page, name) {
   await page.getByRole('radio', { name }).check({ force: true });
-  await page.getByText(`"name": "${name}"`).waitFor();
+  await page.locator('#token-claims', { hasText: `"name": "${name}"` }).waitFor();
 }
 export const room = (page, name) => page.getByRole('button', { name: new RegExp(`^${name}`) });
 export const tab = (page, name) => page.getByRole('tab', { name });

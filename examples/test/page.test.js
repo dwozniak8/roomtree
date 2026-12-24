@@ -187,6 +187,33 @@ test('an email whose answer is lost is not sent twice', async () => {
   expect(await letter(page, subject).count()).toBe(1);
 });
 
+test('an answer to an HTML email keeps what was typed as text', async () => {
+  const page = await open('Cleo');
+  await tab(page, 'Mail').click();
+  await letter(page, /^Tom Berg The new desks/)
+    .last()
+    .click();
+  await article(page).getByRole('button', { name: 'Answer' }).click();
+  const text = `${unique('Is 2 < 3 &')} <b>true</b>?`;
+  // Another request with the same `clientId` is still sending it, so the page asks again.
+  let isFirst = true;
+  await page.route(/\/v1\/mailboxes\/[^/]+\/messages$/, (route) => {
+    if (!isFirst) return route.continue();
+    isFirst = false;
+    const { clientId } = route.request().postDataJSON();
+    const json = { clientId, state: 'sending', reference: null, savedToSent: null, rejected: [] };
+    return route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
+  });
+  const subject = unique('Re: Furniture');
+  await sentTo(page, 'general@example.test', subject, text);
+  await page.getByText('An earlier request is still sending it').waitFor();
+  await page.getByText(/^Sent\./).waitFor();
+  await letter(page, subject).click();
+  const shown = page.frameLocator('iframe');
+  await shown.getByText(text).waitFor();
+  await shown.getByAltText('Three desks in a row').waitFor();
+});
+
 test('an email is flagged, moved, and deleted in two steps', async () => {
   const page = await open('Ada');
   await tab(page, 'Mail').click();
