@@ -39,8 +39,8 @@ Deleting a folder with 100,000 files took 0.5 s, and 0.75 s when they were in 5,
 
 - **The lock on a room is an advisory lock.** PostgreSQL lets new shared locks on a row pass a waiting exclusive one. With 40 clients uploading, one folder change waited for more than two minutes. Advisory locks are given out in order. The deletion of a room takes the lock too, so a lock on a row is not needed, and `deleted_rooms` has rows only for deleted rooms.
 - **Deleting files takes several statements in one transaction.** A single statement sees the database as it was at its start. An upload that ended meanwhile then left its content in the storage forever.
-- **The changes in one room use at most 4 of the 10 connections of a replica,** with `p-limit`, and wait at most about 5 seconds, with `lock_timeout`. Otherwise nine requests that waited for a large deletion stopped the whole replica.
-- **After waiting for a room, a request checks the role again,** and notices a person who was disabled or deleted.
+- **The changes in one room use at most 4 of the 10 connections of a replica,** with `p-limit`, and uploads that are being finished 2 more. They do not need the lock on the room, so a large deletion does not make them fail. All of them wait at most about 5 seconds, with `lock_timeout`. Otherwise nine requests that waited for a large deletion stopped the whole replica.
+- **After waiting for a room or a file, a request checks the role again,** and notices a person who was disabled or deleted.
 - **A path is first looked up with the shared lock.** Only if a folder is missing, a new transaction takes the exclusive one, looks again and creates it. Changing the lock within a transaction would let two of them wait for each other.
 - **Order of locks:** the room, files, objects, the used bytes of the space.
 - **`file-selector` is not used,** although it is popular. In a secure context it reads directories with `getAsFileSystemHandle`, where Chrome leaves out names such as `12:30.png`, `what?.txt` or `~a` without an error: 10 of 15 in our trial. The older `webkitGetAsEntry` gave all of them, and needs about 40 lines.
@@ -49,13 +49,13 @@ Deleting a folder with 100,000 files took 0.5 s, and 0.75 s when they were in 5,
 - **An unknown `folderId` in the list of files is `folder_not_found`,** not an empty list.
 - **A `member` can delete another person's folder** if it is empty or has only their own files, as the design says.
 - **`uploadDirectory` does not throw.** After an abort too, `failed` has everything that was not sent, and can be passed in again.
-- **`uploadDirectory` ends early when all other files would fail too:** when access is gone (401, 403, `room_not_found`, `folder_not_found`), or when a file has used up its repetitions because nothing answered or the answer was temporary, such as 503. If a file cannot be read, only that file fails.
-- **A file that is stored is never in `failed`,** because sending it again would store it twice. If its details could not be loaded, it is in `uploaded` with its ID and without `data`.
+- **`uploadDirectory` ends early when all other files would fail too:** when access is gone (401, 403, `room_not_found`, `folder_not_found`), when a file has used up its repetitions because nothing answered, or when announcing it still gets a temporary answer such as 503. A temporary answer to the content stops only that file, because it may be about its size. If a file cannot be read, only that file fails.
+- **A file that is known to be stored is not in `failed`,** because sending it again would store it twice. If its details could not be loaded, it is in `uploaded` with its ID and without `data`. If the connection is lost just after drive has stored a file, and stays lost, the client cannot know that. The file is then in `failed`, and trying it again stores it a second time.
 - **A dropped file or directory that cannot be read is reported like a failed upload,** and does not reject the drop.
 - **`filesFromEvent` leaves out `.DS_Store` and `Thumbs.db`.**
 - **Drive needs PostgreSQL 15 or newer,** for a unique constraint that treats two empty parents as equal.
 
 ## Left for later
 
-- Three rooms with large deletions at the same moment can still take all connections of a replica.
+- Two or three rooms with large deletions at the same moment can still take all connections of a replica.
 - Dropping was tested only in Chrome, not in Firefox or Safari.
