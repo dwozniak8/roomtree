@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { connect } from 'node:net';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { afterAll, beforeAll, expect, test } from 'vitest';
@@ -39,7 +40,7 @@ const upgrade = (path: string, headers: string[] = []) =>
     'connection: Upgrade, close',
     'upgrade: websocket',
     'sec-websocket-version: 13',
-    'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==',
+    `sec-websocket-key: ${randomBytes(16).toString('base64')}`,
     ...headers,
   ]);
 
