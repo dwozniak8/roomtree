@@ -79,13 +79,33 @@ of another person took 0.7 seconds, and none failed.
 
 CI failed once in the test with crafted messages: a harmless message got `internal_error`. When the time limit stops
 a thread whose answer is already on its way, `tinypool` 2.2.0 gives the next message to that same thread, and it fails
-with "Terminating worker thread". Forced in a test, this happened to 17 of 20 messages. CI did not log the text of
-the error, so this is the likely cause and not a proven one; nothing else that was tried gave such an error.
+with "Terminating worker thread". The review measured it with a free main thread, too: 27 of 487 following messages
+failed, and none of 590 with `piscina`. So the defect is proven. That it caused the failure in CI is not, because CI
+did not log the text of the error; nothing else that was tried gave such an error.
 
 Now `piscina` is used, from which tinypool was made. It closes the connection to a thread before it stops it. It
 reports a thread that runs out of memory right at the time limit as an event, which would stop the service, so mail
 handles that. Its optional native package is left out. An error of the parser is now logged with its place in the
 code, still without its text.
+
+## Found in the review: a time limit that stopped working
+
+Node.js passes the `signal` of a `Request` on to the body of its response only while the `Request` exists. The SDK
+gives `fetch` such a `Request`, and nobody held it after the headers had arrived. After the next garbage collection,
+the limits for the content of a file did nothing: a silent drive kept a request for five minutes, and one that sends a
+byte per second without a known end. Four of them took all places for large messages. Content that nobody wanted any
+more kept its connection for the same reason.
+
+- **The SDK** now holds the request for as long as somebody reads the response. This also repairs the `signal` of
+  every program in Node.js that downloads a file, and of `uploadFile` while the answer is loading.
+- **Mail** also ends the read itself at the limit, so a place becomes free whatever `fetch` does. This closes the
+  connection as well.
+
+Other signals are not affected: the storage of drive is called without `fetch`, and requests with JSON through the
+client hold their `Request` until the answer is complete.
+
+Two smaller findings: when the answer to announcing a file is lost, the log now says `file_may_be_left`; and the same
+file cannot be attached twice by writing its ID in upper case. This also holds in chat, because the rule is shared.
 
 ## Limits that stay
 

@@ -1,7 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { collectGarbage } from '@roomtree/testing';
 import PostalMime from 'postal-mime';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { sha256, type TestDrive, testDrive } from '../../drive/test/helpers.js';
+import { createDrive } from '../src/drive.js';
 import { sends } from '../src/schema.js';
 import { type DriveBehaviour, type FakeDrive, fakeDrive } from './fake-drive.js';
 import { fakeSmtp } from './fake-smtp.js';
@@ -208,6 +213,13 @@ test('a file that the person cannot attach is refused before anything is sent', 
   await notSent();
   expect((await at.ada.send({ attachments: [good, good] })).body.code).toBe('validation_failed');
   expect((await at.ada.send({ attachments: [{ path: '/etc/passwd' }] })).status).toBe(400);
+});
+
+test('the same file is not attached twice, however its ID is written', async () => {
+  const file = await at.upload('once');
+  const answer = await at.ada.send({ attachments: [file, { ...file, id: file.id.toUpperCase() }] });
+  expect(answer).toMatchObject({ status: 400 });
+  expect(JSON.stringify(answer.body.errors)).toContain('attached twice');
 });
 
 test('a reader of a room can attach its files', async () => {
@@ -508,6 +520,70 @@ test('a drive that sends its content too slowly is given up', async () => {
   await notSent();
 });
 
+test('a drive that does not finish is given up also after a garbage collection', async () => {
+  await mail.db.delete(sends);
+  let closed = 0;
+  /** The first byte, and then one more after each pause. */
+  const stall = (pauseMs: number) =>
+    onContent((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/octet-stream' }).write('x');
+      const timer = setInterval(() => response.write('x'), pauseMs);
+      response.on('close', () => {
+        closed += 1;
+        clearInterval(timer);
+      });
+      return true;
+    });
+  const file = await at.upload(Buffer.alloc(2 * MB));
+  const real = globalThis.fetch;
+  const ways: Record<string, typeof fetch> = {
+    'as it is': real,
+    // Whatever becomes of the signal, the place for a large message must be free again.
+    'without a signal': (input, init) =>
+      real(input instanceof Request ? new Request(input, { signal: null }) : input, init),
+  };
+  for (const [way, fetch] of Object.entries(ways)) {
+    for (const pauseMs of [60_000, 100]) {
+      const name = `${way}, ${pauseMs} ms`;
+      closed = 0;
+      between.state.behaviour = stall(pauseMs);
+      // Not with `vi.spyOn`, which would hold every request.
+      globalThis.fetch = fetch;
+      cleanups.push(async () => {
+        globalThis.fetch = real;
+      });
+      const startedAt = performance.now();
+      const answer = at.ada.send({ attachments: [file] });
+      await sleep(500);
+      await collectGarbage();
+      const waited = await Promise.race([answer, sleep(12_000, undefined, { ref: false })]);
+      expect(waited?.body.code, name).toBe('drive_unavailable');
+      expect(performance.now() - startedAt, name).toBeLessThan(12_000);
+      await vi.waitFor(() => expect(closed, name).toBe(1));
+    }
+  }
+  await notSent();
+}, 90_000);
+
+test('content that nobody wants any more gives its connection back', async () => {
+  let closed = false;
+  const file = await at.upload(Buffer.alloc(MB));
+  between.state.behaviour = onContent((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/octet-stream' }).write('x');
+    response.on('close', () => {
+      closed = true;
+    });
+    return true;
+  });
+  const client = createDrive({ url: between.url });
+  const token = (await at.inDrive('ada').headers()).authorization.replace('Bearer ', '');
+  const [content] = client.read(token, await client.find(token, [file]));
+  await once(content as Readable, 'readable');
+  await collectGarbage();
+  content?.destroy();
+  await vi.waitFor(() => expect(closed).toBe(true));
+});
+
 test('a token that expires on the way asks for a new one', async () => {
   await mail.db.delete(sends);
   const file = await at.upload('Hello');
@@ -714,7 +790,28 @@ test('a failed upload leaves no file behind', async () => {
   const entry = mail.logs.map((line) => JSON.parse(line)).find(({ fileId }) => fileId);
   expect(entry).toMatchObject({ msg: 'file_not_removed', fileId: left.id });
   await drive.db.$client.query('delete from files where id = $1', [left.id]);
+
+  // Without the answer, nobody knows the ID of the file, or whether there is one.
+  mail.logs.length = 0;
+  between.state.behaviour = ({ method }, response, forward) => {
+    if (method !== 'POST') return false;
+    forward((answer) => {
+      answer.resume();
+      response.destroy();
+    });
+    return true;
+  };
+  expect((await save()).body.code).toBe('drive_unavailable');
+  expect((await announced()).rows).toHaveLength(1);
+  const warnings = mail.logs.map((line) => JSON.parse(line)).filter(({ level }) => level === 40);
+  expect(warnings).toMatchObject([{ msg: 'file_may_be_left', roomId: room }]);
+  await drive.db.$client.query('delete from files where room_id = $1', [room]);
+  // Nothing is left when drive refuses the file.
+  mail.logs.length = 0;
   between.state.behaviour = () => false;
+  const gone = { roomId: randomUUID() };
+  expect((await at.ada.call('POST', `${url}/save`, gone)).body.code).toBe('room_not_found');
+  expect(mail.logs.join('')).not.toContain('file_may_be_left');
 
   // The message is deleted when half of it is on its way to drive.
   let isAnnounced = false;

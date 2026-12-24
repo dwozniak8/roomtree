@@ -41,7 +41,10 @@ export interface Drive {
   find(token: string, references: Reference[]): Promise<File[]>;
   /** The content of files. Each is loaded when somebody reads it, and fails unless it is complete. */
   read(token: string, files: File[]): Readable[];
-  /** Returns the ID of the new file. After an error, there is no file. */
+  /**
+   * Returns the ID of the new file. After an error there is no file, except when drive cannot be
+   * reached to remove it, or when it never said which ID the file has. The log says so then.
+   */
   save(token: string, file: NewFile, content: Readable, log: Log): Promise<string>;
 }
 
@@ -121,9 +124,13 @@ export function createDrive({ url, answerMs = 15_000, contentMs = 40_000 }: Driv
       if (GONE.includes(error?.code ?? '')) throw notAvailable([field]);
       if (error) throw toError(error);
       // The client leaves out the content of an empty file.
-      const parts = (data as ReadableStream<Uint8Array> | undefined)?.values();
+      const parts = (data as ReadableStream<Uint8Array> | undefined)?.getReader();
+      // This ends the read that is waiting and closes the connection, whatever `fetch` does with
+      // the signal: a read that never ends would keep its place for large messages. What is missing
+      // then is noticed by the checksum.
+      signal.addEventListener('abort', () => parts?.cancel(signal.reason).catch(() => {}));
       for (;;) {
-        const { done, value } = (await parts?.next().catch(fail)) ?? { done: true };
+        const { done, value } = (await parts?.read().catch(fail)) ?? { done: true };
         if (done) break;
         stop();
         hash.update(value);
@@ -179,7 +186,11 @@ export function createDrive({ url, answerMs = 15_000, contentMs = 40_000 }: Driv
           body: { ...file, folderId },
           signal,
         }),
-      );
+      ).catch((err) => {
+        const isAnswered = err instanceof HttpError && err.code !== 'drive_unavailable';
+        if (!isAnswered) log.warn({ err, roomId }, 'file_may_be_left');
+        throw err;
+      });
       const path = { id };
       const { signal, start, stop, end } = patience(performance.now() + contentMs);
       let problem: unknown;

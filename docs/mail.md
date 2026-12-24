@@ -378,8 +378,9 @@ const { data: file } = await mail.POST(
   a [chat message](chat.md#attachments).
 - **Saving twice makes two files,** like uploading twice. Disable the button while the request is running.
 - The limits of drive apply, with its errors, such as [`file_too_large`](errors.md#file_too_large),
-  [`space_full`](errors.md#space_full) and [`insufficient_role`](errors.md#insufficient_role). If saving fails, no
-  file is left behind.
+  [`space_full`](errors.md#space_full) and [`insufficient_role`](errors.md#insufficient_role).
+- If saving fails, mail removes the file again. When it cannot reach drive for that, the file can stay, and the log
+  of mail says `file_not_removed` or `file_may_be_left`. Drive removes a file without its content after a day.
 - **Everyone who can read the room can load a saved attachment.** It has not been scanned for viruses.
 - While drive is down, both functions give [`drive_unavailable`](errors.md#drive_unavailable), and the rest of mail
   works. Without `DRIVE_URL`, they give [`drive_not_connected`](errors.md#drive_not_connected).
