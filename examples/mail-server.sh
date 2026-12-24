@@ -27,16 +27,11 @@ if [ ! -f /credentials/mail ]; then
 fi
 
 . /credentials/backend
-if [ ! -f "$accounts" ]; then
-  mkdir -p /tmp/docker-mailserver
-  # Only once: when this file changes, the server reads its accounts again and refuses everyone meanwhile.
-  for user in ada general office; do
-    password="${user^^}_PASSWORD"
-    echo "$user@$domain|$(doveadm pw -s SHA512-CRYPT -p "${!password}")"
-  done >"$accounts.new"
-  mv "$accounts.new" "$accounts"
-fi
+mkdir -p /tmp/docker-mailserver
+: >"$accounts"
 for user in ada general office; do
+  password="${user^^}_PASSWORD"
+  echo "$user@$domain|$(doveadm pw -s SHA512-CRYPT -p "${!password}")" >>"$accounts"
   if [ ! -d "/var/mail/$domain/$user" ]; then
     mkdir -p "/var/mail/$domain/$user"/{cur,new,tmp}
     cp "/messages/$user"/*.eml "/var/mail/$domain/$user/new/"
