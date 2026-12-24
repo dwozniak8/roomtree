@@ -1,6 +1,9 @@
 import { checkResponse, credentials, type RoomtreeOptions } from './client.js';
 import type { File, Problem } from './drive-schema.js';
 
+/** Statuses after which a request is repeated. */
+export const TEMPORARY = [408, 429, 502, 503, 504];
+
 interface SendOptions {
   signal: AbortSignal | undefined;
   onProgress: (sentBytes: number) => void;

@@ -78,6 +78,7 @@ else image.src = data.links.inline;
 - In a browser it sends the content with `XMLHttpRequest`, because `fetch` cannot report progress. Your
   own `fetch` option is then not used for the content. In Node.js, `onProgress` is called only at the
   end.
+- An exception in `onProgress` is logged with `console.error` and does not change the upload.
 
 ### Upload a directory
 
@@ -101,10 +102,16 @@ element.addEventListener('drop', async (event) => {
 });
 ```
 
-- One failure does not stop the others. `failed` has the `file`, its `path` and the `error`: the answer of
-  drive, or an `Error` if there was none. Pass `failed` as `files` to try these again.
-- `uploadDirectory` does not throw, also when `signal` stops it. `failed` then has all files that were not
-  sent.
+- `uploaded` has the `path`, the `id` and the `data` of each stored file. `data` is `null` in one rare case:
+  the file is stored, but the connection failed before its details arrived.
+- `failed` has the `file`, its `path` and the `error`: the answer of drive, or an `Error` if there was
+  none. Pass `failed` as `files` to try these again.
+- A problem of one file, such as its size, does not stop the others. The upload ends early when all others
+  would fail too: when access is gone, or when a file has used up its repetitions because drive could not
+  be reached. `failed` then also has the files that were not tried.
+- `uploadDirectory` does not throw, also when `signal` stops it.
+- A dropped file or directory that the browser cannot read is also in `failed`, without a `file`. From an
+  `<input>`, browsers leave out such directories without an error.
 - `folderId` puts everything into an existing folder. `retries` and `retryDelayMs` work as for one file.
 - For files from elsewhere, pass `{ file, path }`, with a path such as `Trip/Beach/sand.txt`.
 - `filesFromEvent` leaves out `.DS_Store` and `Thumbs.db`. Browsers leave out empty directories.

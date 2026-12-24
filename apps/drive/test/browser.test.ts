@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -168,6 +168,9 @@ test.runIf(browser)('a chosen and a dropped directory arrive with their folders'
       await mkdir(dirname(join(directory, 'Photos', path)), { recursive: true });
       await writeFile(join(directory, 'Photos', path), content);
     }
+    // The browser finds these, but cannot open them.
+    await writeFile(join(directory, 'Photos', 'locked.txt'), 'secret', { mode: 0 });
+    await mkdir(join(directory, 'Photos', 'locked'), { mode: 0 });
     await page.setContent(`
       <input type="file" webkitdirectory>
       <div style="width:300px;height:300px">drop here</div>
@@ -190,11 +193,12 @@ test.runIf(browser)('a chosen and a dropped directory arrive with their folders'
             roomId: '${room}',
             folderId: data.id,
             files,
+            retryDelayMs: 1,
             onProgress: (now) => progress.push(now),
           });
           window.results[event.type] = {
             uploaded: result.uploaded.length,
-            failed: result.failed.map(({ path, error }) => [path, error.code ?? error.message]),
+            failed: result.failed.map(({ path }) => path),
             last: progress.at(-1),
           };
         };
@@ -214,23 +218,28 @@ test.runIf(browser)('a chosen and a dropped directory arrive with their folders'
     }
     await page.waitForFunction('window.results.drop', undefined, { timeout: 20_000 });
   } finally {
+    await chmod(join(directory, 'Photos', 'locked'), 0o700).catch(() => {});
     await rm(directory, { recursive: true });
   }
 
   const count = Object.keys(expected).length;
   const totalBytes = Object.values(expected).join('').length;
-  const result = {
+  const resultWith = (...failed: string[]) => ({
     uploaded: count,
-    failed: [],
+    failed,
     last: {
       sentBytes: totalBytes,
-      totalBytes,
+      totalBytes: totalBytes + 'secret'.length,
       uploadedFiles: count,
-      failedFiles: 0,
-      totalFiles: count,
+      failedFiles: failed.length,
+      totalFiles: count + failed.length,
     },
-  };
-  expect(await page.evaluate('window.results')).toEqual({ change: result, drop: result });
+  });
+  expect(await page.evaluate('window.results')).toEqual({
+    // Without a word, the browser leaves a directory out of an input that it cannot read.
+    change: resultWith('Photos/locked.txt'),
+    drop: resultWith('Photos/locked', 'Photos/locked.txt'),
+  });
 
   const folders = (await as('ada')('GET', `/v1/rooms/${room}/folders?limit=200`)).body.items as {
     id: string;

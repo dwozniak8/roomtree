@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text } from 'node:stream/consumers';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createDrive } from '../src/drive.js';
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void;
@@ -170,4 +170,20 @@ test('an upload can be aborted', async () => {
     'stopped',
   );
   expect(requests.at(-1)).toBe('DELETE /v1/files/f1');
+});
+
+test('an exception in onProgress does not send the file again', async () => {
+  const { requests, drive } = await script(announced, json(200, { id: 'f1' }));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const broken = new Error('broken callback');
+    const onProgress = () => {
+      throw broken;
+    };
+    expect((await drive.uploadFile({ ...quick, onProgress })).data).toEqual({ id: 'f1' });
+    expect(requests).toHaveLength(2);
+    expect(log).toHaveBeenCalledWith(broken);
+  } finally {
+    log.mockRestore();
+  }
 });

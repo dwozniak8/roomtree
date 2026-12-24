@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { uploadDirectory } from '../src/directory.js';
 import { createDrive, type DirectoryProgress, filesFromEvent } from '../src/drive.js';
 
@@ -43,6 +43,10 @@ async function fakeDrive(
     }
     const id = url.split('/')[3] as string;
     const path = names.get(id) as string;
+    if (method === 'GET') {
+      answer(fail('get', path) ?? { status: 200, body: { id, name: path } });
+      return;
+    }
     if (method === 'DELETE') {
       seen.deleted.push(path);
       answer({ status: 204 });
@@ -82,6 +86,11 @@ test('a directory is sent with its paths, four files at a time', async () => {
   });
   expect(failed).toEqual([]);
   expect(uploaded).toHaveLength(30);
+  expect(uploaded[0]).toEqual({
+    path: uploaded[0]?.data?.name,
+    id: uploaded[0]?.data?.id,
+    data: { id: expect.any(String), name: expect.any(String) },
+  });
   expect(Object.fromEntries(stored)).toEqual(
     Object.fromEntries(files.map((file) => [file.webkitRelativePath, file.webkitRelativePath])),
   );
@@ -193,7 +202,7 @@ test('after an abort, the files that were not sent are reported', async () => {
   // What was announced but not finished is deleted again.
   expect(seen.deleted.length).toBeLessThanOrEqual(4);
   for (const path of seen.deleted) expect(paths).toContain(path);
-  for (const { name } of uploaded) expect(stored.has(name)).toBe(true);
+  for (const { path } of uploaded) expect(stored.has(path)).toBe(true);
 
   const none = await drive.uploadDirectory({ roomId: 'r1', files, signal: controller.signal });
   expect([none.uploaded.length, none.failed.length]).toEqual([0, 40]);
@@ -212,4 +221,193 @@ test('files come from the event of an input, without those of the system', async
     { file: files[3], path: 'b' },
   ]);
   expect(await filesFromEvent({ target: { files: null } })).toEqual([]);
+});
+
+const problem = (status: number, code: string) => ({ status, body: { status, code } });
+
+test.each([
+  ['announce', problem(403, 'insufficient_role'), 1],
+  ['announce', problem(401, 'token_expired'), 1],
+  ['announce', problem(404, 'room_not_found'), 1],
+  ['announce', problem(404, 'folder_not_found'), 1],
+  ['announce', problem(503, 'service_unavailable'), 3],
+  ['send', problem(503, 'service_unavailable'), 3],
+] as const)('nothing more is tried after %s was answered with %o', async (at, answer, attempts) => {
+  const tried: string[] = [];
+  const { drive, stored } = await fakeDrive((step, path) => {
+    if (step === at) tried.push(path);
+    return step === at && stored.size >= 6 ? answer : undefined;
+  });
+  const files = many(100);
+  const progress: DirectoryProgress[] = [];
+  const { uploaded, failed } = await drive.uploadDirectory({
+    roomId: 'r1',
+    files,
+    retries: 2,
+    retryDelayMs: 1,
+    onProgress: (now) => progress.push(now),
+  });
+  // The four that were running, and no others.
+  expect(tried.length).toBeLessThanOrEqual(uploaded.length + 4 * attempts);
+  expect([...uploaded, ...failed].map(({ path }) => path).sort()).toEqual(
+    files.map((file) => file.webkitRelativePath).sort(),
+  );
+  for (const { error } of failed) expect(error).toMatchObject(answer.body);
+  expect(progress.at(-1)).toMatchObject({
+    uploadedFiles: uploaded.length,
+    failedFiles: failed.length,
+  });
+});
+
+test('nothing more is tried after the connection was lost', async () => {
+  const lost = new TypeError('fetch failed');
+  const send = vi.fn(async ({ name }: { name?: string | undefined }) => {
+    if (Number(name) >= 6) throw lost;
+    return { data: { id: name } as never };
+  });
+  const { uploaded, failed } = await uploadDirectory(send, { roomId: 'r1', files: many(100) });
+  expect([uploaded.length, failed.length]).toEqual([6, 94]);
+  expect(send.mock.calls.length).toBeLessThanOrEqual(10);
+  for (const { error } of failed) expect(error).toBe(lost);
+});
+
+test('a problem of one file does not stop the others', async () => {
+  const gone = Object.assign(chosen('d/gone'), {
+    // As in a browser when the file was deleted or changed after it had been chosen.
+    slice: () => ({ arrayBuffer: () => Promise.reject(new Error('NotReadableError')) }),
+  });
+  const send = async ({ name }: { name?: string | undefined }) => {
+    if (!name) throw new TypeError('The file has no name');
+    if (name === 'gone') throw new TypeError('The connection failed');
+    if (name === 'big') return { error: { status: 422, code: 'file_too_large' } as never };
+    return { data: { id: name } as never };
+  };
+  const files = [gone, chosen('d/big'), { file: new Blob(['x']), path: 'd/' }, ...many(20)];
+  const { uploaded, failed } = await uploadDirectory(send, { roomId: 'r1', files });
+  expect(uploaded).toHaveLength(20);
+  expect(failed.map(({ path }) => path).sort()).toEqual(['d/', 'd/big', 'd/gone']);
+  expect(failed.find(({ path }) => path === 'd/gone')?.error).toMatchObject({
+    message: 'NotReadableError',
+  });
+});
+
+test('a file that is stored counts as uploaded, also when its details do not load', async () => {
+  const { drive } = await fakeDrive((step, path) => {
+    if (path !== 'd/1/1') return undefined;
+    if (step === 'send') return problem(409, 'file_already_uploaded');
+    return step === 'get' ? problem(500, 'internal_error') : undefined;
+  });
+  const files = many(3);
+  const totalBytes = files.reduce((sum, { size }) => sum + size, 0);
+  let last: DirectoryProgress | undefined;
+  const { uploaded, failed } = await drive.uploadDirectory({
+    roomId: 'r1',
+    files,
+    onProgress: (now) => {
+      last = now;
+    },
+  });
+  expect(failed).toEqual([]);
+  expect(uploaded).toContainEqual({ path: 'd/1/1', id: expect.any(String), data: null });
+  expect(last).toMatchObject({ uploadedFiles: 3, failedFiles: 0, sentBytes: totalBytes });
+});
+
+test('an exception in onProgress changes nothing but is reported', async () => {
+  const { drive, stored } = await fakeDrive();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const broken = new Error('broken callback');
+    const files = many(12);
+    const { uploaded, failed } = await drive.uploadDirectory({
+      roomId: 'r1',
+      files,
+      onProgress: () => {
+        throw broken;
+      },
+    });
+    expect([uploaded.length, failed.length, stored.size]).toEqual([12, 0, 12]);
+    expect(log).toHaveBeenCalledWith(broken);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+/** An entry of a drop, as the browser gives it. A directory gives its files two at a time. */
+const fileEntry = (fullPath: string, error?: Error) => ({
+  isDirectory: false,
+  fullPath,
+  file: (resolve: (file: File) => void, reject: (error: Error) => void) =>
+    error ? reject(error) : resolve(new File(['x'], fullPath.split('/').at(-1) as string)),
+});
+const directoryEntry = (fullPath: string, entries: object[], error?: Error) => ({
+  isDirectory: true,
+  fullPath,
+  createReader: () => {
+    const rest = [...entries];
+    return {
+      readEntries: (resolve: (entries: object[]) => void, reject: (error: Error) => void) =>
+        error && !rest.length ? reject(error) : resolve(rest.splice(0, 2)),
+    };
+  },
+});
+const item = (entry: object | null, file: File | null = null) => ({
+  kind: 'file',
+  webkitGetAsEntry: () => entry,
+  getAsFile: () => file,
+});
+
+test('what cannot be read in a drop is reported with the other failures', async () => {
+  const [locked, denied] = [new Error('locked'), new Error('denied')];
+  const files = await filesFromEvent({
+    dataTransfer: {
+      items: [
+        item(
+          directoryEntry('/d', [
+            fileEntry('/d/1'),
+            fileEntry('/d/2', locked),
+            fileEntry('/d/3'),
+            directoryEntry('/d/sub', [fileEntry('/d/sub/4')], denied),
+          ]),
+        ),
+      ],
+    },
+  });
+  const unreadable = [
+    { file: undefined, path: 'd/2', error: locked },
+    { file: undefined, path: 'd/sub', error: denied },
+  ];
+  const { drive, stored } = await fakeDrive();
+  const { uploaded, failed } = await drive.uploadDirectory({ roomId: 'r1', files });
+  expect(uploaded).toHaveLength(3);
+  expect([...stored.keys()].sort()).toEqual(['d/1', 'd/3', 'd/sub/4']);
+  expect(failed).toEqual(unreadable);
+  // They can be passed in again like all others.
+  let last: DirectoryProgress | undefined;
+  const again = await drive.uploadDirectory({
+    roomId: 'r1',
+    files: failed,
+    onProgress: (now) => {
+      last = now;
+    },
+  });
+  expect(again).toEqual({ uploaded: [], failed: unreadable });
+  expect(last).toMatchObject({ failedFiles: 2, totalFiles: 2, totalBytes: 0 });
+});
+
+test('a dropped file without an entry is not lost', async () => {
+  const file = new File(['x'], 'pasted.png');
+  const items = [
+    item(null, file),
+    { kind: 'string', webkitGetAsEntry: () => null, getAsFile: () => null },
+    item(fileEntry('/a')),
+    item(null),
+  ];
+  const found = filesFromEvent({ dataTransfer: { items } });
+  // The browser empties the list when the event handler ends.
+  items.length = 0;
+  expect(await found).toEqual([
+    { file, path: 'pasted.png' },
+    { file: expect.any(File), path: 'a' },
+    { file: undefined, path: '', error: expect.any(Error) },
+  ]);
 });
