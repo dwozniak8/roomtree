@@ -50,8 +50,8 @@ export class Unread {
     do {
       const query = { limit: 200, ...(cursor && { cursor }) };
       const loaded = await this.work.load(
-        () => this.chat.GET('/v1/unread', { params: { query } }),
-        this.isNeeded,
+        (signal) => this.chat.GET('/v1/unread', { params: { query }, signal }),
+        { isNeeded: this.isNeeded, isUrgent: false },
       );
       if (!loaded || 'code' in loaded) return;
       for (const room of loaded.data.items) rooms.set(room.roomId, room);

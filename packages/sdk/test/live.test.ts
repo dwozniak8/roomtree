@@ -363,6 +363,49 @@ test('it loads the changes when the service says that some may be missing', asyn
   expect(shown.at(-1)).toBe('a b');
 });
 
+test('it loads every page also when no number says that something is missing', async () => {
+  const chat = service();
+  const { shown } = await inRoom(chat);
+  for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) chat.change(id);
+  socket().get({ type: 'resync', roomId: ROOM });
+  await settle();
+  expect(shown.at(-1)).toBe('a b c d e f g');
+  const requests = chat.requests.length;
+  socket().get(chat.change('h'));
+  await settle();
+  expect(chat.requests).toHaveLength(requests);
+});
+
+test('it does not wait any longer when it is connected again', async () => {
+  const chat = service();
+  const { shown } = await inRoom(chat);
+  chat.state.status = 503;
+  chat.change('a');
+  socket().get({ type: 'resync', roomId: ROOM });
+  // The next attempt is 30 seconds away.
+  await vi.advanceTimersByTimeAsync(2_000 + 4_000 + 8_000 + 16_000 + 1);
+  chat.state.status = 200;
+  socket().onclose?.({ code: 1012, reason: 'restarting' });
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(shown.at(-1)).toBe('');
+  socket().accept();
+  await settle();
+  expect(shown.at(-1)).toBe('a');
+});
+
+test('a room that opens does not wait for the lists of others', async () => {
+  const chat = service();
+  const { live } = await inRoom(chat);
+  const release = chat.hold();
+  socket().get({ type: 'resync', roomId: ROOM });
+  await settle();
+  const requests = chat.requests.length;
+  live.openRoom('r2', { onMessages() {} });
+  await settle();
+  expect(chat.requests.slice(requests)).toEqual(['/v1/rooms/r2/messages?limit=50']);
+  release();
+});
+
 test('it asks until it gets the changes, and does not ask for what it has', async () => {
   const chat = service();
   const { shown } = await inRoom(chat);

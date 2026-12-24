@@ -11,6 +11,15 @@ export function randomDelay(firstMs: number, attempt: number): number {
   return Math.random() * Math.min(30_000, firstMs * 2 ** attempt);
 }
 
+/** How long one list may take. A lost network can otherwise keep a request for minutes. */
+const LIST_MS = 30_000;
+
+export interface LoadOptions {
+  isNeeded: () => boolean;
+  /** Does not wait for the other lists. */
+  isUrgent: boolean;
+}
+
 /**
  * Loads one list after another, so that a client that comes back does not ask for everything at
  * once. It tries again for as long as the service is busy or cannot be reached.
@@ -23,11 +32,14 @@ export class Work {
 
   /** Undefined when nobody needs the result any more, otherwise the data or a final refusal. */
   async load<T>(
-    request: () => Promise<Answer<T>>,
-    isNeeded: () => boolean,
+    request: (signal: AbortSignal) => Promise<Answer<T>>,
+    { isNeeded, isUrgent }: LoadOptions,
   ): Promise<Loaded<T> | undefined> {
+    // An exception, such as a failed connection, counts as no answer.
+    const ask = async () =>
+      isNeeded() ? request(AbortSignal.timeout(LIST_MS)).catch(() => undefined) : undefined;
     for (let attempt = 0; isNeeded(); attempt++) {
-      const answer = await this.#inTurn(async () => (isNeeded() ? request() : undefined));
+      const answer = await (isUrgent ? ask() : this.#inTurn(ask));
       if (!isNeeded()) return undefined;
       if (answer?.data !== undefined) return { data: answer.data };
       const status = answer?.response.status;
@@ -54,9 +66,8 @@ export class Work {
     for (const end of [...this.#waiting]) end();
   }
 
-  /** An exception, such as a failed connection, counts as no answer. */
-  #inTurn<T>(run: () => Promise<T>): Promise<T | undefined> {
-    const turn = this.#last.then(run).catch(() => undefined);
+  #inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const turn = this.#last.then(run);
     this.#last = turn;
     return turn;
   }

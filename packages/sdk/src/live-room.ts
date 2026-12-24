@@ -125,10 +125,11 @@ export class Room implements LiveRoom {
     const query = isFirst
       ? { limit: PAGE }
       : { limit: PAGE_OF_CHANGES, changedAfter: this.#synced as number };
-    const loaded = await this.work.load(
-      () => this.#list(query),
-      () => !this.#isClosed,
-    );
+    const loaded = await this.work.load((signal) => this.#list(query, signal), {
+      isNeeded: () => !this.#isClosed,
+      // Someone waits for the first messages.
+      isUrgent: isFirst,
+    });
     if (!loaded) return;
     if ('code' in loaded) {
       this.end(loaded.code);
@@ -139,10 +140,6 @@ export class Room implements LiveRoom {
     if (isFirst) this.#setOldest(items, nextCursor);
     if (isFirst || nextCursor === null) {
       this.#synced = lastNumber;
-      if (lastNumber > this.#liveTo) {
-        this.#liveFrom = lastNumber;
-        this.#liveTo = lastNumber;
-      }
     } else {
       this.#synced = Number(nextCursor);
       // The other pages have to come too, also when the numbers would be enough.
@@ -154,7 +151,7 @@ export class Room implements LiveRoom {
   async #loadOlder(): Promise<void> {
     const oldest = this.#oldest;
     if (oldest === undefined || !this.hasOlder || this.#isClosed) return;
-    const { data, error } = await this.#list({ limit: PAGE, cursor: oldest });
+    const { data, error } = await this.#list({ limit: PAGE, cursor: oldest }, undefined);
     if (this.#isClosed) return;
     if (!data) throw new Error(error?.code);
     this.#keep(data.items);
@@ -162,9 +159,13 @@ export class Room implements LiveRoom {
     this.#show();
   }
 
-  #list(query: { limit: number; cursor?: number; changedAfter?: number }) {
+  #list(
+    query: { limit: number; cursor?: number; changedAfter?: number },
+    signal: AbortSignal | undefined,
+  ) {
     return this.chat.GET('/v1/rooms/{id}/messages', {
       params: { path: { id: this.roomId }, query },
+      ...(signal && { signal }),
     });
   }
 
