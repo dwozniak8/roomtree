@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        app: [dashboard, chat, drive, mail]
+        app: [dashboard, chat, drive]
     permissions:
       contents: read
       packages: write
@@ -26,7 +26,7 @@ jobs:
       - name: The tag matches the version of every service
         # Each job checks all of them, so that a mistake in one publishes none.
         run: |
-          for app in dashboard chat drive mail; do
+          for app in dashboard chat drive; do
             test "$GITHUB_REF_NAME" = "v$(jq -r .version "apps/$app/package.json")"
           done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

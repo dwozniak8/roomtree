@@ -12,12 +12,12 @@ with one shared model of users, rooms and permissions. You bring the login and t
 
 > [!NOTE]
 > Roomtree is in early development, and nothing is released yet. The shared foundation and the
-> `dashboard` service work today, and so do `chat` over HTTP, `drive` with files and folders, files in
-> chat messages, and reading with `mail`. Sending mail and live delivery for chat come next.
+> `dashboard` service work today, and so do `chat` over HTTP, `drive` with files and folders, and files in
+> chat messages. Live delivery for chat comes next.
 
 ## Try it
 
-You need Git and Docker with Compose v2, and the ports 3700 to 3703 and 3710 must be free.
+You need Git and Docker with Compose v2, and the ports 3700, 3701, 3702 and 3710 must be free.
 [Getting started](docs/getting-started.md) also needs `curl` and `jq`.
 
 ```console
@@ -27,7 +27,8 @@ docker compose -f examples/compose.yaml up --build --wait
 ```
 
 Then open <http://localhost:3710>. The [example page](examples/README.md) lets you play four people who
-write to each other, share files and read mail, and shows the HTTP requests of what they do.
+write to each other and share files, and shows the HTTP requests of
+what they do.
 
 > [!WARNING]
 > The backend of the example gives a token to anyone who asks. It listens only on your computer. Never
@@ -42,11 +43,10 @@ These commands are also step 1 of Getting started. Continue with
 - [Integration guide](docs/integration.md): tokens, rooms and permissions, the server key
 - [Chat guide](docs/chat.md): messages, attachments, history and unread counts
 - [Drive guide](docs/drive.md): files, folders and uploading directories
-- [Mail guide](docs/mail.md): assigning mailboxes, reading messages and showing them safely
 - [Error reference](docs/errors.md)
 - [API reference](https://roomtree-dev.github.io/api/) on the [website](https://roomtree-dev.github.io/)
-- OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml), [`chat`](docs/api/chat.yaml),
-  [`drive`](docs/api/drive.yaml) and [`mail`](docs/api/mail.yaml), and the [SDK](packages/sdk/README.md)
+- OpenAPI documents of [`dashboard`](docs/api/dashboard.yaml), [`chat`](docs/api/chat.yaml) and
+  [`drive`](docs/api/drive.yaml), and the [SDK](packages/sdk/README.md)
 - Designs of the [foundation](docs/superpowers/specs/2026-12-23-roomtree-foundation-design.md),
   [chat](docs/superpowers/specs/2026-12-23-roomtree-chat-design.md),
   [drive](docs/superpowers/specs/2026-12-23-roomtree-drive-design.md),
@@ -63,7 +63,6 @@ These commands are also step 1 of Getting started. Continue with
 | [`apps/dashboard`](apps/dashboard)             | the service directory                            |
 | [`apps/chat`](apps/chat)                       | messages, threads and unread counts              |
 | [`apps/drive`](apps/drive)                     | files and folders in an S3-compatible storage    |
-| [`apps/mail`](apps/mail)                       | reads the mailboxes of your own mail server      |
 | [`examples`](examples)                         | Docker Compose, a sample backend and a page      |
 
 ## Contributing

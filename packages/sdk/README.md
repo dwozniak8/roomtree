@@ -143,26 +143,6 @@ element.addEventListener('drop', async (event) => {
 The [drive guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/drive.md) explains files,
 links and limits.
 
-## Mail
-
-`@roomtree/sdk/mail` has a client for the `mail` service, with all of its routes and `loadImages`:
-
-```ts
-import { createMail } from '@roomtree/sdk/mail';
-
-const mail = createMail({ baseUrl: 'https://mail.example.com', token: getToken });
-
-const params = { path: { id: mailboxId, messageId } };
-const { data: message } = await mail.GET('/v1/mailboxes/{id}/messages/{messageId}', { params });
-const html = message && (await mail.loadImages(message));
-```
-
-- `loadImages` returns the `html` of a message with the images that came with it. It leaves out images above
-  5 MB and unusual types, and does not throw.
-- **Display the result only in a sandboxed iframe.** The
-  [mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#show-a-message) shows how.
-- To download an attachment, add `parseAs: 'blob'` to the options of `GET`.
-
 ## In your backend
 
 ```ts
@@ -183,5 +163,5 @@ The server key gives full access to every space. Never send it to a browser.
 
 ## Changing the API
 
-`src/schema.ts`, `src/chat-schema.ts`, `src/drive-schema.ts` and `src/mail-schema.ts` are generated. After changing a route, run
+`src/schema.ts`, `src/chat-schema.ts` and `src/drive-schema.ts` are generated. After changing a route, run
 `pnpm generate` in the repository root and commit the result.
