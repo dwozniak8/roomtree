@@ -27,7 +27,8 @@ export interface Hub {
   /** The token was accepted, or is about to be checked: the connection is not silent any more. */
   onFirstMessage(): void;
   onAuthenticated(client: Client): void;
-  onEnd(client: Client | undefined): void;
+  /** With the close code of the service, or of the client. */
+  onEnd(client: Client | undefined, code: number): void;
   onFailure(error: unknown, message: string): void;
   open(client: Client, roomId: string): Promise<void>;
   close(client: Client, roomId: string): void;
@@ -63,7 +64,7 @@ export function handleConnection(ws: WebSocket, hub: Hub): Connection {
     ws.ping();
   }, options.pingMs);
 
-  function stop(): void {
+  function stop(code: number): void {
     if (isEnded) return;
     isEnded = true;
     clearTimeout(silence);
@@ -71,12 +72,12 @@ export function handleConnection(ws: WebSocket, hub: Hub): Connection {
     clearInterval(heartbeat);
     queue.length = 0;
     if (client) client.isOpen = false;
-    hub.onEnd(client);
+    hub.onEnd(client, code);
   }
 
   function end(code: CloseCode, reason: CloseReason): void {
     if (isEnded) return;
-    stop();
+    stop(code);
     // Reads on, or the answer of the client would never arrive.
     ws.resume();
     ws.close(code, reason);

@@ -39,7 +39,8 @@ export function addLive(app: App, dbs: Databases, changed: Partial<LiveOptions> 
       hasPlace: (userId) => clients.ofPerson(userId).length < options.maxPerPerson,
       onFirstMessage: () => silent.delete(connection),
       onAuthenticated: clients.add,
-      onEnd(client) {
+      onEnd(client, code) {
+        app.log.info({ code }, 'live_connection_ended');
         silent.delete(connection);
         if (!client) return;
         clients.remove(client);
