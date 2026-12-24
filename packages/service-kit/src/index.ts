@@ -1,3 +1,5 @@
+// For services, which do not depend on Fastify themselves.
+export type { FastifyReply, FastifyRequest } from 'fastify';
 export { type AppOptions, createApp } from './app.js';
 export { type Access, identityOf } from './auth.js';
 export { type Config, loadConfig, StartupError } from './config.js';

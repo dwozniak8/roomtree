@@ -267,14 +267,28 @@ export async function getUsage({ core, db, maxSpaceBytes }: Drive, actor: Actor,
   return { usedBytes: usage?.usedBytes ?? 0, maxBytes: maxSpaceBytes };
 }
 
+/** A file whose content can be loaded. */
+export type StoredFile = File & { objectId: string; sha256: string };
+
+/** A file without content has nothing to load, also for its uploader. */
+function assertStored(file: File | undefined): asserts file is StoredFile {
+  if (!file?.objectId || !file.sha256) throw notFound();
+}
+
+/** Loads a file for whoever wants its content. */
+export async function getStoredFile(drive: Drive, actor: Actor, id: string): Promise<StoredFile> {
+  const file = await getFile(drive, actor, id);
+  assertStored(file);
+  return file;
+}
+
 /** The file that a valid link leads to, if the person it was created for still has access. */
 export async function getLinkedFile(
   { core, db }: Drive,
   { fileId, userId }: LinkClaims,
-): Promise<File & { objectId: string; sha256: string }> {
+): Promise<StoredFile> {
   const file = await findFile(db, fileId);
-  if (!file?.objectId || !file.sha256) throw notFound();
-  const { objectId, sha256 } = file;
+  assertStored(file);
   if (userId === null) {
     await authorize(core, { kind: 'server' }, file.roomId, 'viewer').catch((error) => {
       throw hideRoom(error, 'file_not_found');
@@ -282,5 +296,5 @@ export async function getLinkedFile(
   } else if (!(await usersWithAccess(core, file.roomId, [userId])).length) {
     throw notFound();
   }
-  return { ...file, objectId, sha256 };
+  return file;
 }

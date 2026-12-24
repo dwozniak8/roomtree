@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import type { Storage } from '../src/storage.js';
-import { sha256, type TestDrive, testDrive } from './helpers.js';
+import { KEY, sha256, type TestDrive, testDrive } from './helpers.js';
 
 const opened: Readable[] = [];
 let broken = false;
@@ -251,4 +251,56 @@ test('a client that disconnects before the storage answers is not an error', asy
     stalled = false;
   }
   expect(drive.logs.join('')).not.toMatch(/"level":[56]0/);
+});
+
+test('a token gives the content too, for a program that calls drive for a person', async () => {
+  const { file, as, id } = await shared('hello', { name: 'zażółć.html', contentType: 'text/html' });
+  const url = `${drive.origin}/v1/files/${file.id}/content`;
+  const load = async (sub: string, init?: RequestInit) =>
+    fetch(url, { ...init, headers: { ...(await as(sub).headers()), ...init?.headers } });
+  const response = await load('ben');
+  expect(response.status).toBe(200);
+  expect(Object.fromEntries(response.headers)).toMatchObject({
+    'content-type': 'application/octet-stream',
+    'content-disposition': `attachment; filename="za____.html"; filename*=UTF-8''za%C5%BC%C3%B3%C5%82%C4%87.html`,
+    'content-length': '5',
+    etag: `"${sha256('hello')}"`,
+    'cache-control': 'private, no-cache',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+  });
+  expect(await response.text()).toBe('hello');
+  const part = await load('ben', { headers: { range: 'bytes=1-2' } });
+  expect([part.status, await part.text()]).toEqual([206, 'el']);
+  const server = await fetch(url, { headers: { 'x-roomtree-key': KEY } });
+  expect(await server.text()).toBe('hello');
+
+  expect(await codeOf(await fetch(url))).toEqual([401, 'credentials_required']);
+  expect(await codeOf(await load('carl'))).toEqual([404, 'file_not_found']);
+  await drive.server('DELETE', `/v1/rooms/${id}/members/ben`);
+  const refused = await load('ben');
+  expect(refused.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(await codeOf(refused)).toEqual([404, 'file_not_found']);
+});
+
+test('an image is not displayed for a token: its type is in the data of the file', async () => {
+  const { file, as } = await shared('PNG', { contentType: 'image/png' });
+  const response = await fetch(`${drive.origin}/v1/files/${file.id}/content`, {
+    headers: await as('ben').headers(),
+  });
+  expect(response.headers.get('content-type')).toBe('application/octet-stream');
+  expect(response.headers.get('content-disposition')).toMatch(/^attachment; /);
+});
+
+test('a file that waits for its content has none, also for its uploader', async () => {
+  const space = await drive.space({ ada: 'member', ben: 'member' });
+  const ada = space.as('ada');
+  const { body } = await ada('POST', `/v1/rooms/${space.room}/files`, { name: 'a.txt', size: 1 });
+  expect(await ada('GET', `/v1/files/${body.id}`)).toMatchObject({ status: 200 });
+  for (const person of [ada, space.as('ben')]) {
+    const response = await fetch(`${drive.origin}/v1/files/${body.id}/content`, {
+      headers: await person.headers(),
+    });
+    expect(await codeOf(response)).toEqual([404, 'file_not_found']);
+  }
 });
