@@ -5,7 +5,7 @@ storage limit. This page has two people share files on your computer, then expla
 application has to know.
 
 You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700
-to 3703 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
+to 3704 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
 
 > [!WARNING]
 > Drive does not scan files for viruses, and a deleted file cannot be restored. Tell your users both.

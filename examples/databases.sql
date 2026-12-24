@@ -2,3 +2,4 @@
 CREATE DATABASE roomtree_chat;
 CREATE DATABASE roomtree_drive;
 CREATE DATABASE roomtree_mail;
+CREATE DATABASE roomtree_tasks;

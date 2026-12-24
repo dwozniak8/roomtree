@@ -1,7 +1,7 @@
 # Roomtree: Tasks Design (Stage 5)
 
 Date: 2026-12-23
-Status: proposed
+Status: approved
 
 This document builds on the [foundation design](2026-12-23-roomtree-foundation-design.md). Identity, rooms, roles, errors, lists and deployment work as described there unless this document says otherwise. References to other services have the format of section 10 of the [drive design](2026-12-23-roomtree-drive-design.md).
 

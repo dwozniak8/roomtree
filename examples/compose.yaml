@@ -10,7 +10,7 @@ services:
       # The port is not published. Use a password in your own installation.
       POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
-      # Creates the databases of chat, drive and mail.
+      # Creates the databases of chat, drive, mail and tasks.
       - ./databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro
     healthcheck:
       test: pg_isready -h 127.0.0.1 -U postgres
@@ -70,6 +70,20 @@ services:
     command: roomtree-mail-migrate
     environment:
       DATABASE_URL: &mail-database postgres://postgres@postgres/roomtree_mail
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  tasks-migrate:
+    image: roomtree-tasks
+    build: &tasks
+      context: ..
+      dockerfile: apps/Dockerfile
+      args:
+        APP: tasks
+    command: roomtree-tasks-migrate
+    environment:
+      DATABASE_URL: &tasks-database postgres://postgres@postgres/roomtree_tasks
     depends_on:
       postgres:
         condition: service_healthy
@@ -224,6 +238,26 @@ services:
       test: ss -ltn | grep -q ':143 ' && ss -ltn | grep -q ':587 '
       interval: 1s
       retries: 60
+
+  tasks:
+    image: roomtree-tasks
+    build: *tasks
+    environment:
+      PUBLIC_URL: http://localhost:3704
+      DATABASE_URL: *tasks-database
+      <<: *shared
+    ports:
+      - 127.0.0.1:3704:3000
+    healthcheck:
+      interval: 1s
+      retries: 60
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      tasks-migrate:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
 
   # Stands in for your own backend, which signs in users and issues their tokens. It also serves the
   # example page. WARNING: it gives a token to anyone who asks, so keep its port on 127.0.0.1.

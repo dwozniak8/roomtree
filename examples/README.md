@@ -1,7 +1,7 @@
 # Example
 
 A complete Roomtree installation for your own computer, with a page to try it out. You need Docker with
-Compose v2, and the ports 3700 to 3703 and 3710 must be free. Run this in the root of the repository:
+Compose v2, and the ports 3700 to 3704 and 3710 must be free. Run this in the root of the repository:
 
 ```console
 docker compose -f examples/compose.yaml up --build --wait

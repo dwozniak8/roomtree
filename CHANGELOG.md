@@ -15,5 +15,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The `mail` service: people and rooms read, send and organise email in the mailboxes of your own mail server, without ever seeing a password
 - Files from drive, or things from your own application, attached to chat messages
 - Files from drive attached to emails, and received attachments saved to a room
+- The `tasks` service: things to do in rooms, assigned to people, with chat messages, emails and files attached
 - An example page, served by the Docker Compose example, in which you play four people
 - A typed SDK for every service that also uploads files and directories, an integration guide and a Docker Compose example
