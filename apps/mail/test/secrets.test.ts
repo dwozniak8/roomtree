@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import { createSecrets } from '../src/secrets.js';
 
@@ -51,4 +51,6 @@ test('a fingerprint recognises the same text with any key, and only with a key',
   expect(renewed.matches(fingerprint, 'Hello!')).toBe(false);
   expect(createSecrets([current]).matches(fingerprint, 'Hello')).toBe(false);
   expect(renewed.fingerprint('Hello')).not.toBe(fingerprint);
+  // The key for the passwords is not used directly.
+  expect(fingerprint).not.toBe(createHmac('sha256', old).update('Hello').digest('base64'));
 });

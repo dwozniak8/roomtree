@@ -51,7 +51,6 @@ export async function compose(
       filename: name,
       // As a message it would have to be sent as it is, with whatever a stranger wrote into it.
       contentType: /^(message|multipart)\//.test(type) ? 'application/octet-stream' : type,
-      contentTransferEncoding: 'base64',
       contentDisposition: contentId === null ? ('attachment' as const) : ('inline' as const),
       ...(contentId !== null && { cid: contentId }),
       content,

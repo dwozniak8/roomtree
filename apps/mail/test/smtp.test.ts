@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
 import type {} from '@roomtree/testing';
-import { afterEach, describe, expect, inject, test } from 'vitest';
+import { afterEach, describe, expect, inject, test, vi } from 'vitest';
 import { createSecrets } from '../src/secrets.js';
 import { createSmtp, type SmtpSettings } from '../src/smtp.js';
 import { fakeSmtp, type SmtpBehaviour, type SmtpCommand, type Step } from './fake-smtp.js';
@@ -11,6 +11,8 @@ const mail = inject('mail');
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const clean of cleanups.splice(0).reverse()) await clean();
 });
 
@@ -226,6 +228,53 @@ test('a refused password is reported without it, and not tried again at once', a
     .toMatchObject({ state: 'sent' });
 });
 
+test('the pause after a refused password doubles, up to five minutes, and starts again', async () => {
+  const refuse = at('AUTH', say('535 5.7.8 No'));
+  const server = await fake(refuse);
+  const smtp = connected({ port: server.port });
+  const owner = account();
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const attempt = () => smtp.send(owner, email()).catch(({ code }) => code);
+  const pauseOf = async (seconds: number) => {
+    const before = server.state.connections;
+    expect(await attempt()).toBe('mailbox_unavailable');
+    now += seconds * 1_000 - 1;
+    expect(await attempt()).toBe('mailbox_unavailable');
+    expect(server.state.connections).toBe(before + 1);
+    now += 1;
+  };
+  for (const seconds of [5, 10, 20, 40, 80, 160, 300, 300]) await pauseOf(seconds);
+  server.state.behaviour = () => false;
+  expect(await attempt()).toMatchObject({ state: 'sent' });
+  server.state.behaviour = refuse;
+  await pauseOf(5);
+  await pauseOf(10);
+});
+
+test('a server that never comes to an end is not waited for', async () => {
+  // It says something all the time, so it is never silent.
+  const timers: NodeJS.Timeout[] = [];
+  const server = await fake(({ step, send }) => {
+    if (step !== 'message') return false;
+    timers.push(setInterval(() => send('250-Still looking'), 20));
+    return true;
+  });
+  const smtp = connected({ port: server.port, answerMs: 5_000, maxSendMs: 300 });
+  expect(await smtp.send(account(), email())).toEqual({ state: 'unknown' });
+  for (const timer of timers) clearInterval(timer);
+});
+
+test('a long answer of the server is cut, and nothing is written to the console', async () => {
+  const output = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) =>
+    vi.spyOn(console, name),
+  );
+  const server = await fake(at('message', say(`554 ${'a'.repeat(2_000)}`)));
+  const { errors } = await failure(connected({ port: server.port }).send(account(), email()));
+  expect(errors[0].message).toHaveLength(500);
+  for (const method of output) expect(method).not.toHaveBeenCalled();
+});
+
 test('a login that fails for a moment is not a wrong password', async () => {
   const server = await fake(at('AUTH', say('454 4.7.0 Temporary failure')));
   const smtp = connected({ port: server.port });
@@ -263,6 +312,12 @@ test('a real server is reached with TLS in both ways, if its certificate is vali
     const settings = { host, limitMs: 30_000, answerMs: 30_000, ...way };
     const sent = await connected({ ...settings, ca }).send(owner, email(['bob@example.test']));
     expect(sent).toEqual({ state: 'sent', rejected: [] });
+    const refused = await failure(connected(settings).send(owner, email(['bob@example.test'])));
+    expect(refused.code).toBe('mail_server_unavailable');
+  }
+  vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+  for (const way of ways) {
+    const settings = { host, limitMs: 30_000, ...way };
     const refused = await failure(connected(settings).send(owner, email(['bob@example.test'])));
     expect(refused.code).toBe('mail_server_unavailable');
   }

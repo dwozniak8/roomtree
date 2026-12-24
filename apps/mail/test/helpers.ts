@@ -4,10 +4,10 @@ import { consumeEvents, createDatabase, migrate, registerConsumer } from '@roomt
 import { createApp, loadConfig } from '@roomtree/service-kit';
 import { createIssuer, emptyDatabase, ISSUER } from '@roomtree/testing';
 import { ImapFlow } from 'imapflow';
-import { inject } from 'vitest';
+import { inject, vi } from 'vitest';
 import { mailVariables } from '../src/config.js';
 import { connect } from '../src/connect.js';
-import type { ImapSettings } from '../src/imap.js';
+import type { Imap, ImapSettings } from '../src/imap.js';
 import { handleCoreEvent, renewPasswords } from '../src/mailboxes.js';
 import { migrationsFolder } from '../src/migrations.js';
 import { mailRoutes } from '../src/routes.js';
@@ -175,6 +175,23 @@ export async function outside<T>(address: string, work: (client: ImapFlow) => Pr
   } finally {
     client.close();
   }
+}
+
+/** Changes each connection of the service before its next use, until mocks are restored. */
+export function changeClients(imap: Imap, change: (client: ImapFlow) => void) {
+  const changed = new WeakSet<ImapFlow>();
+  const use = imap.use.bind(imap);
+  vi.spyOn(imap, 'use').mockImplementation((account, work, limit) =>
+    use(
+      account,
+      (client) => {
+        if (!changed.has(client)) change(client);
+        changed.add(client);
+        return work(client);
+      },
+      limit,
+    ),
+  );
 }
 
 interface Delivery {

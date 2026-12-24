@@ -2,10 +2,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import PostalMime from 'postal-mime';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { sends } from '../src/schema.js';
+import { mailboxes, sends } from '../src/schema.js';
 import { fakeSmtp, type SmtpBehaviour, type SmtpCommand } from './fake-smtp.js';
 import {
   type Call,
+  changeClients,
   deliver,
   outside,
   plain,
@@ -215,13 +216,17 @@ test('nothing in the original adds a header or a recipient to an answer', async 
     const body = email({ to: [{ address: to.address }], answers: id });
     expect((await ada('POST', `${url}/messages`, body)).status).toBe(201);
   }
+  const answered: (string | undefined)[] = [];
   for (const source of await delivered(to.address, ids.length)) {
     expect(header(source)).not.toMatch(/^bcc/im);
-    const { headers, to: recipients } = await parse(source);
+    const { headers, to: recipients, inReplyTo } = await parse(source);
+    answered.push(inReplyTo);
     expect(recipients).toEqual([{ name: '', address: to.address }]);
     expect(headers.filter(({ key }) => key === 'in-reply-to').length).toBeLessThanOrEqual(1);
     for (const line of header(source).split('\r\n')) expect(line.length).toBeLessThan(999);
   }
+  // An ID that is not usable is left out instead of repaired.
+  for (const id of answered) if (id !== undefined) expect(id).toMatch(/^<[^\s,<>]+@[^\s,<>]+>$/);
 });
 
 const PNG = randomBytes(5_000);
@@ -285,7 +290,29 @@ test('a forwarded message brings its attachments along, unchanged', async () => 
   expect(byName['logo.png']).toMatchObject({ contentId: '<logo@x>', mimeType: 'image/png' });
   expect(content('ZażBcc: eve@example.test.pdf').toString()).toBe('A document');
   expect(content('message.eml').toString()).toContain('RCPT TO:<eve@example.test>');
+  // As a `message/rfc822`, it could not be encoded.
+  expect(byName['message.eml']?.mimeType).toBe('application/octet-stream');
   expect(await messageIn(url)).toMatchObject({ answered: false });
+});
+
+test('a forwarded image that the text does not show is an ordinary attachment', async () => {
+  const service = await broken();
+  await deliver(service.address, withAttachments());
+  const { id } = await messageIn(service.url, service.ada);
+  expect((await service.send({ forwards: id, html: '<p>Look</p>' })).status).toBe(201);
+  const { attachments } = await parse(service.state.received[0]?.text ?? '');
+  const logo = attachments.find(({ filename }) => filename === 'logo.png');
+  expect(logo?.disposition).toBe('attachment');
+  expect(logo?.contentId).toBeUndefined();
+});
+
+test('an image whose Content-ID has unusual characters is not sent as part of the text', async () => {
+  const service = await broken();
+  await deliver(service.address, withAttachments().replace('<logo@x>', '<logo(a)@x>'));
+  const { id } = await messageIn(service.url, service.ada);
+  const html = '<img src="cid:logo(a)@x">';
+  expect((await service.send({ answers: id, html })).status).toBe(201);
+  expect((await parse(service.state.received[0]?.text ?? '')).attachments).toEqual([]);
 });
 
 test('an answer brings only the images that it shows', async () => {
@@ -363,12 +390,18 @@ test('the sender is always the mailbox, whatever its name is', async () => {
     { userId: 'ada' },
     { name: 'Eve <eve@example.test>\r\nBcc: eve@example.test' },
   );
+  // The mail server accepts this, too, but it is not the address.
+  await service.db.update(mailboxes).set({ username: owner.address.toUpperCase() });
   expect((await service.ada('POST', `${owner.url}/messages`, email())).status).toBe(201);
   const [received] = service.state.received;
   expect(received?.from).toContain(`<${owner.address}>`);
   expect(received?.to).toEqual(['RCPT TO:<bob@example.test>']);
   expect(received?.text).not.toMatch(/^bcc/im);
-  expect((await parse(received?.text ?? '')).from?.address).toBe(owner.address);
+  expect(received?.text).toMatch(/^From: "Eve <eve@example\.test> Bcc: eve@example\.test"/m);
+  expect((await parse(received?.text ?? '')).from).toEqual({
+    name: 'Eve <eve@example.test> Bcc: eve@example.test',
+    address: owner.address,
+  });
 });
 
 test('HTML is cleaned before it is sent', async () => {
@@ -388,6 +421,10 @@ test('a message has at most 100 recipients', async () => {
   expect((await service.send({ to: people(60), cc: people(41) })).status).toBe(400);
   expect((await service.send({ to: people(50), bcc: people(100).slice(50) })).status).toBe(201);
   expect(service.state.received[0]?.to).toHaveLength(100);
+  // One person gets it once.
+  const [bob, same] = [{ address: 'bob@example.test' }, { address: 'Bob@Example.test' }];
+  expect((await service.send({ to: [bob, same], cc: [bob], bcc: [same] })).status).toBe(201);
+  expect(service.state.received[1]?.to).toEqual(['RCPT TO:<bob@example.test>']);
 });
 
 test('only a member of the room sends from its mailbox', async () => {
@@ -525,6 +562,44 @@ test('a copy that cannot be saved does not make a sent message look like a failu
   expect(await service.send(body)).toMatchObject({ status: 200, body: expected });
 });
 
+test('a large copy has more time than other commands', async () => {
+  const service = await broken(undefined, { settings: { limitMs: 3_000 } });
+  changeClients(service.connected.imap, (client) => {
+    const append = client.append.bind(client);
+    vi.spyOn(client, 'append').mockImplementation(async (...request) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_500));
+      return append(...request);
+    });
+  });
+  expect(await service.send()).toMatchObject({ body: { state: 'sent', savedToSent: true } });
+});
+
+test('a database that is lost after sending changes neither the answer nor what is sent', async () => {
+  const service = await broken();
+  const { db, logs } = service;
+  const lost = () => ({
+    set: () => ({ where: () => Promise.reject(new Error('Lost')) }),
+    where: () => Promise.reject(new Error('Lost')),
+  });
+  const accepted = email();
+  vi.spyOn(db, 'update').mockImplementation(lost as never);
+  expect(await service.send(accepted)).toMatchObject({ status: 201, body: { state: 'sent' } });
+  const refused = email();
+  vi.spyOn(db, 'delete').mockImplementation(lost as never);
+  service.state.behaviour = at('message', ({ send }) => send('554 No'));
+  expect(await service.send(refused)).toMatchObject({
+    status: 422,
+    body: { code: 'message_rejected' },
+  });
+  expect(logs.join('')).toContain('mail_state_not_saved');
+  vi.restoreAllMocks();
+  service.state.behaviour = () => false;
+  for (const body of [accepted, refused]) {
+    expect(await service.send(body)).toMatchObject({ status: 200, body: { state: 'sending' } });
+  }
+  expect(service.state.received).toHaveLength(2);
+});
+
 test('when nobody knows whether a message was sent, it is never sent again', async () => {
   const service = await broken(at('message', ({ socket }) => void socket.destroy()));
   const body = email();
@@ -645,14 +720,21 @@ test('what is kept about a sent message says nothing about it, and is deleted', 
   await service.send(kept);
   const old = email();
   await service.send(old);
-  await service.db
-    .update(sends)
-    .set({ createdAt: sql`clock_timestamp() - interval '31 days'` })
-    .where(eq(sends.clientId, old.clientId));
+  const age = (clientId: string, days: number) =>
+    service.db
+      .update(sends)
+      .set({ createdAt: sql`clock_timestamp() - ${`${days} days`}::interval` })
+      .where(eq(sends.clientId, clientId));
+  await age(kept.clientId, 29);
+  await age(old.clientId, 31);
   await service.deleteOldSends();
   const rows = await service.db.select().from(sends);
   expect(rows.map(({ clientId }) => clientId)).toEqual([kept.clientId]);
   expect(JSON.stringify(rows)).not.toMatch(/bob|Hello|Hi Bob/);
+  // The mailbox of a room stays when a person is deleted, but not what they sent from it.
+  const shared = await service.assign(service.space.id, { roomId: service.space.id });
+  await service.ada('POST', `${shared.url}/messages`, email());
+  expect(await service.db.select().from(sends)).toHaveLength(2);
   await service.server('DELETE', '/v1/users/ada');
   await service.handleEvents();
   expect(await service.db.select().from(sends)).toEqual([]);
@@ -684,6 +766,28 @@ test('a message above a limit is not sent, and the error says the limit', async 
     status: 413,
     body: { code: 'payload_too_large' },
   });
+});
+
+test('attachments that can never fit are not loaded', async () => {
+  const service = await broken(undefined, { env: { MAX_MESSAGE_BYTES: '4000' } });
+  await deliver(service.address, withAttachments());
+  const { id } = await messageIn(service.url, service.ada);
+  const use = vi.spyOn(service.connected.imap, 'use');
+  expect((await service.send({ forwards: id })).body.code).toBe('message_too_large');
+  // Only for the structure of the original.
+  expect(use).toHaveBeenCalledTimes(1);
+});
+
+test('few large messages are in memory at once, and small ones do not wait for them', async () => {
+  const service = await broken();
+  const { large, small } = service.connected.places;
+  const takes = [vi.spyOn(large, 'take'), vi.spyOn(small, 'take')];
+  const counts = () => takes.map(({ mock }) => mock.calls.length);
+  expect((await service.send()).status).toBe(201);
+  expect(counts()).toEqual([0, 1]);
+  // Also larger than the limit of other requests.
+  expect((await service.send({ text: `${'a'.repeat(74)}\n`.repeat(20_000) })).status).toBe(201);
+  expect(counts()).toEqual([1, 1]);
 });
 
 test('an original that is gone is not found, and nothing is sent', async () => {

@@ -28,6 +28,7 @@ export interface SmtpSettings {
   ca?: string | undefined;
   limitMs?: number | undefined;
   answerMs?: number | undefined;
+  maxSendMs?: number | undefined;
   refusedMs?: number | undefined;
 }
 
@@ -51,7 +52,12 @@ export interface Smtp {
 }
 
 export function createSmtp(settings: SmtpSettings, secrets: Secrets): Smtp {
-  const { limitMs = LIMIT_MS, answerMs = ANSWER_MS, refusedMs = REFUSED_MS } = settings;
+  const {
+    limitMs = LIMIT_MS,
+    answerMs = ANSWER_MS,
+    maxSendMs = MAX_SEND_MS,
+    refusedMs = REFUSED_MS,
+  } = settings;
   /** Mailboxes whose password was refused the last time. */
   const refusals = new Map<string, { password: string; count: number; until: number }>();
 
@@ -94,7 +100,7 @@ export function createSmtp(settings: SmtpSettings, secrets: Secrets): Smtp {
       const failed = Promise.withResolvers<never>();
       const lose = () => failed.reject(Object.assign(new Error(), { code: 'ETIMEDOUT' }));
       const starting = setTimeout(lose, limitMs);
-      const running = setTimeout(lose, MAX_SEND_MS);
+      const running = setTimeout(lose, maxSendMs);
       function* chunks() {
         clearTimeout(starting);
         for (let start = 0; start < message.length; start += CHUNK_BYTES) {
@@ -144,7 +150,6 @@ export function createSmtp(settings: SmtpSettings, secrets: Secrets): Smtp {
       } finally {
         clearTimeout(starting);
         clearTimeout(running);
-        failed.promise.catch(() => {});
         connection.close();
       }
     },
