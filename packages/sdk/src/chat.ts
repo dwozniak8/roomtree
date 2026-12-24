@@ -13,6 +13,14 @@ export type {
   User,
 } from './chat-schema.js';
 export type { RoomtreeOptions } from './client.js';
+export {
+  connectChat,
+  type LiveChat,
+  type LiveOptions,
+  type LiveSocket,
+  type LiveState,
+} from './live.js';
+export type { LiveRoom, LiveRoomOptions } from './live-room.js';
 
 export type Chat = Client<paths>;
 

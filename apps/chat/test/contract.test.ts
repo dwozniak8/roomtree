@@ -3,6 +3,8 @@ import { Ajv } from 'ajv';
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { parse } from 'yaml';
+import type * as Sdk from '../../../packages/sdk/src/live-protocol.js';
+import type { ClientMessage, ServerMessage } from '../src/live/protocol.js';
 import * as schema from '../src/schema.js';
 import { asyncApi } from './async-api.js';
 import { type TestChat, testChat } from './helpers.js';
@@ -29,6 +31,14 @@ test('the committed AsyncAPI document is valid and up to date', async () => {
   expect(ajv.errors).toBeNull();
   expect(isValid).toBe(true);
   await expect(document).toMatchFileSnapshot('../../../docs/api/chat-live.yaml');
+});
+
+test('the SDK knows the messages of the live connection', () => {
+  // `pnpm typecheck` compares them.
+  type Same<A, B> = [A, B] extends [B, A] ? true : false;
+  const server: Same<ServerMessage, Sdk.ServerMessage> = true;
+  const client: Same<ClientMessage, Sdk.ClientMessage> = true;
+  expect([server, client]).toEqual([true, true]);
 });
 
 test('every schema change has a migration', async () => {
