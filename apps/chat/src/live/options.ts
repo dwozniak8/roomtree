@@ -13,6 +13,8 @@ export const LIVE = {
   pingMs: 30_000,
   /** How long a client may take to answer that the connection ends. */
   closeMs: 10_000,
+  /** The same for a stranger, whose token was not accepted yet. */
+  strangerCloseMs: 1_000,
   /** The same while the service stops, which has to be done within 8 seconds. */
   stopMs: 3_000,
   /** How often the connection for notices is checked. */
@@ -22,9 +24,15 @@ export const LIVE = {
   maxRooms: 50,
   /** In one replica. A person has one connection for each window and device. */
   maxPerPerson: 20,
+  /** With an accepted token, also those that are about to end. */
   maxConnections: 10_000,
   /** Connections that have not sent anything yet. After that, the oldest one has to go. */
   maxSilent: 1_000,
+  /**
+   * All connections without an accepted token. They have places of their own, so that nobody can
+   * take those of others without one. After a restart, many wait here for their token to be checked.
+   */
+  maxStrangers: 5_000,
   /** What may wait for one client. */
   maxWaitingBytes: MB,
   /** When this much waits for all clients together, much less may wait for each. */

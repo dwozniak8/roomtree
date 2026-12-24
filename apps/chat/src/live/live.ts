@@ -24,6 +24,12 @@ export function addLive(app: App, dbs: Databases, changed: Partial<LiveOptions> 
   const connections = new Map<WebSocket, Connection>();
   /** Those without a first message, the oldest first. */
   const silent = new Set<Connection>();
+  /** Those without an accepted token, with the silent ones and those that are about to end. */
+  const strangers = new Set<Connection>();
+  const ending = new Set<Connection>();
+  /** How many places each person has. A connection has its place until it is gone. */
+  const places = new Map<string, number>();
+  let taken = 0;
   const server = new WebSocketServer({
     ...{ noServer: true, clientTracking: false, perMessageDeflate: false, autoPong: false },
     maxPayload: options.maxMessageBytes,
@@ -32,17 +38,27 @@ export function addLive(app: App, dbs: Databases, changed: Partial<LiveOptions> 
   });
 
   function accept(ws: WebSocket): void {
-    const isFull = connections.size >= options.maxConnections;
+    let owner: string | undefined;
     const hub: Hub = {
       ...{ options, onFailure, waiting },
       identify: (token) => checkToken(() => app.identify(token)),
-      hasPlace: (userId) => clients.ofPerson(userId).length < options.maxPerPerson,
+      hasPlace: (userId) =>
+        taken < options.maxConnections && (places.get(userId) ?? 0) < options.maxPerPerson,
       onFirstMessage: () => silent.delete(connection),
-      onAuthenticated: clients.add,
+      onAuthenticated(client) {
+        strangers.delete(connection);
+        owner = client.userId;
+        places.set(owner, (places.get(owner) ?? 0) + 1);
+        taken += 1;
+        clients.add(client);
+      },
       onEnd(client, code) {
         app.log.info({ code }, 'live_connection_ended');
         silent.delete(connection);
-        if (!client) return;
+        if (!client) {
+          ending.add(connection);
+          return;
+        }
         clients.remove(client);
         delivery.forget(client);
       },
@@ -52,10 +68,26 @@ export function addLive(app: App, dbs: Databases, changed: Partial<LiveOptions> 
     const connection = handleConnection(ws, hub);
     connections.set(ws, connection);
     silent.add(connection);
-    ws.once('close', () => connections.delete(ws));
-    if (isFull) connection.end(1013, 'service_unavailable');
+    strangers.add(connection);
+    ws.once('close', () => {
+      connections.delete(ws);
+      strangers.delete(connection);
+      ending.delete(connection);
+      if (owner === undefined) return;
+      const left = (places.get(owner) ?? 0) - 1;
+      if (left) places.set(owner, left);
+      else places.delete(owner);
+      taken -= 1;
+    });
     const [oldest] = silent;
     if (silent.size > options.maxSilent) oldest?.end(1013, 'service_unavailable');
+    if (strangers.size <= options.maxStrangers) return;
+    const [first] = ending;
+    if (first && first !== connection) {
+      strangers.delete(first);
+      ending.delete(first);
+      first.terminate();
+    } else connection.end(1013, 'service_unavailable');
   }
 
   function onNotice(notice: Notice): void {
@@ -65,9 +97,10 @@ export function addLive(app: App, dbs: Databases, changed: Partial<LiveOptions> 
       counts.everyone(roomId, spaceId);
     } else if (notice.type === 'person') counts.person(notice.roomId, notice.userId);
     else if (notice.type === 'room.deleted') delivery.check(notice.roomId);
-    else {
+    else if (notice.type === 'user.deleted') {
       for (const client of clients.ofPerson(notice.userId)) client.end(4403, 'user_deleted');
     }
+    // A later version can send others, while the replicas are updated one after another.
   }
 
   const waiting = { bytes: 0 };

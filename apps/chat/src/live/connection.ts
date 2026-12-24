@@ -22,7 +22,7 @@ export interface Hub {
   options: LiveOptions;
   /** Checks a token. Waits when many are checked at once. */
   identify(token: string): Promise<Identified>;
-  /** Whether the person may have one more connection. */
+  /** Whether there is a place for one more connection, and one of this person. */
   hasPlace(userId: string): boolean;
   /** The token was accepted, or is about to be checked: the connection is not silent any more. */
   onFirstMessage(): void;
@@ -38,6 +38,8 @@ export interface Hub {
 
 export interface Connection {
   end(code: CloseCode, reason: CloseReason): void;
+  /** Ends it without waiting for an answer. */
+  terminate(): void;
 }
 
 type Mutable<T> = { -readonly [Key in keyof T]: T[Key] };
@@ -54,6 +56,7 @@ export function handleConnection(ws: WebSocket, hub: Hub): Connection {
   let hasAnswered = true;
   let waitingBytes = 0;
   let expiry: NodeJS.Timeout | undefined;
+  let farewell: NodeJS.Timeout | undefined;
   const silence = setTimeout(() => end(4401, 'credentials_required'), options.authenticateMs);
   const heartbeat = setInterval(() => {
     if (!hasAnswered) {
@@ -72,6 +75,8 @@ export function handleConnection(ws: WebSocket, hub: Hub): Connection {
     clearInterval(heartbeat);
     queue.length = 0;
     if (client) client.isOpen = false;
+    // The library waits for longer, which is only for clients with a token.
+    else farewell = setTimeout(() => ws.terminate(), options.strangerCloseMs);
     hub.onEnd(client, code);
   }
 
@@ -222,7 +227,10 @@ export function handleConnection(ws: WebSocket, hub: Hub): Connection {
     hasAnswered = true;
   });
   // The library ends the connection itself, for example when a message is too large.
-  ws.on('error', () => {});
-  ws.on('close', stop);
-  return { end };
+  ws.on('error', () => stop(1009));
+  ws.on('close', (code) => {
+    stop(code);
+    clearTimeout(farewell);
+  });
+  return { end, terminate: () => ws.terminate() };
 }

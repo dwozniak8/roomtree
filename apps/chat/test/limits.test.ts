@@ -1,4 +1,5 @@
-import type { Socket } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { connect as connectTcp, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LiveOptions } from '../src/live/options.js';
@@ -7,12 +8,14 @@ import { connectLive, type LiveClient } from './live-client.js';
 
 let chat: TestChat;
 const clients: LiveClient[] = [];
+const sockets: Socket[] = [];
 beforeEach(async () => {
   chat = await testChat();
 });
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const { ws } of clients.splice(0)) ws.terminate();
+  for (const socket of sockets.splice(0)) socket.destroy();
   await chat.close();
 });
 
@@ -42,8 +45,8 @@ test('a connection without a first message ends, and makes room for others', asy
 
 test('a person has a number of connections, and so has the service', async () => {
   const one = await replica({ maxPerPerson: 2, maxConnections: 4 });
-  const { token } = await chat.space({ ada: 'member', ben: 'member' });
-  const [ada, ben] = [await token('ada'), await token('ben')];
+  const { token } = await chat.space({ ada: 'member', ben: 'member', eve: 'member' });
+  const [ada, ben, eve] = [await token('ada'), await token('ben'), await token('eve')];
   const first = await connect(one, ada);
   await connect(one, ada);
   const third = await connect(one);
@@ -51,10 +54,93 @@ test('a person has a number of connections, and so has the service', async () =>
   expect(await third.closed).toEqual(busy);
   await connect(one, ben);
   await connect(one, ben);
-  expect(await (await connect(one)).closed).toEqual(busy);
+  const fifth = await connect(one);
+  fifth.send({ type: 'authenticate', token: eve });
+  expect(await fifth.closed).toEqual(busy);
   first.ws.close();
   await first.closed;
-  await connect(one, ada);
+  await connect(one, eve);
+});
+
+/** A connection that sends what it is told and answers nothing, not even the end. */
+async function stubborn({ port }: { port: number }, text?: string) {
+  const socket = connectTcp(port, '127.0.0.1');
+  sockets.push(socket);
+  const isClosed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+  socket.on('error', () => {});
+  const key = randomBytes(16).toString('base64');
+  const lines = ['GET /v1/live HTTP/1.1', 'host: x', 'connection: Upgrade', 'upgrade: websocket'];
+  lines.push('sec-websocket-version: 13', `sec-websocket-key: ${key}`, '', '');
+  socket.write(lines.join('\r\n'));
+  await new Promise((resolve) => socket.once('data', resolve));
+  if (text !== undefined) {
+    const [mask, data] = [randomBytes(4), Buffer.from(text)];
+    const masked = data.map((byte, i) => byte ^ (mask[i % 4] as number));
+    socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | data.length]), mask, masked]));
+  }
+  return { isClosed };
+}
+
+test('connections without a valid token keep nobody out, and are gone soon', async () => {
+  const one = await replica({ maxConnections: 2, maxStrangers: 5, strangerCloseMs: 2_000 });
+  const { token } = await chat.space({ ada: 'member' });
+  const refused = ['{}', '{"type":"authenticate","token":"x"}'];
+  const start = Date.now();
+  const strangers = [];
+  for (let i = 0; i < 20; i++) strangers.push(await stubborn(one, refused[i % refused.length]));
+  const ada = await connect(one, await token('ada'));
+  await Promise.all(strangers.map(({ isClosed }) => isClosed));
+  // The library alone would wait for 10 seconds.
+  expect(Date.now() - start).toBeLessThan(8_000);
+  await ada.settle();
+});
+
+test('a stranger whose message the library refuses is gone soon too', async () => {
+  const one = await replica({ maxMessageBytes: 50, strangerCloseMs: 500 });
+  const start = Date.now();
+  const { isClosed } = await stubborn(one, 'x'.repeat(100));
+  await isClosed;
+  expect(Date.now() - start).toBeLessThan(8_000);
+});
+
+test('strangers who say nothing do not keep others out either', async () => {
+  const one = await replica({ maxStrangers: 5, maxSilent: 3, authenticateMs: 600_000 });
+  const { token } = await chat.space({ ada: 'member' });
+  for (let i = 0; i < 20; i++) await stubborn(one);
+  await (await connect(one, await token('ada'))).settle();
+});
+
+test('when strangers with a token wait for the database, the next ones are refused', async () => {
+  const one = await replica({ maxStrangers: 3 });
+  const { token } = await chat.space({ ada: 'member', ben: 'member' });
+  const lock = await chat.core.$client.connect();
+  await lock.query('begin; lock table users');
+  const waiting = [await connect(one), await connect(one), await connect(one)];
+  try {
+    for (const client of waiting) client.send({ type: 'authenticate', token: await token('ada') });
+    expect(await (await connect(one)).closed).toEqual(busy);
+  } finally {
+    await lock.query('rollback');
+    lock.release();
+  }
+  for (const client of waiting) await client.until('authenticated');
+  await connect(one, await token('ben'));
+});
+
+test('connections of one person that end slowly still count', async () => {
+  const one = await replica({ maxPerPerson: 1, closeMs: 60_000 });
+  const { token } = await chat.space({ ada: 'member', ben: 'member' });
+  const ada = await connect(one, await token('ada'));
+  ada.ws.pause();
+  ada.ws.send('no JSON');
+  await expect.poll(() => one.logs.some((line) => line.includes('4400'))).toBe(true);
+  const next = await connect(one);
+  next.send({ type: 'authenticate', token: await token('ada') });
+  expect(await next.closed).toEqual(busy);
+  await connect(one, await token('ben'));
+  ada.ws.terminate();
+  await ada.closed;
+  await connect(one, await token('ada'));
 });
 
 test('a client that does not answer pings is disconnected, and others stay', async () => {
@@ -76,11 +162,11 @@ test('a client that does not answer pings is disconnected, and others stay', asy
 });
 
 test('the time limit for idle connections of the service does not apply', async () => {
-  const sockets: Socket[] = [];
-  chat.http.on('connection', (socket) => sockets.push(socket));
+  const accepted: Socket[] = [];
+  chat.http.on('connection', (socket) => accepted.push(socket));
   await connect(chat);
   expect(chat.http.timeout).toBeGreaterThan(0);
-  expect(sockets.map(({ timeout }) => timeout)).toEqual([0]);
+  expect(accepted.map(({ timeout }) => timeout)).toEqual([0]);
 });
 
 /** Text that is as long in JSON as possible. */
@@ -314,4 +400,60 @@ test('changes that are too large for one turn arrive in the next one', async () 
     Array.from({ length: 40 }, (_, i) => i + 1),
   );
   expect(ada.all('resync')).toEqual([]);
+});
+
+test('someone who loses access while the unread messages are counted gets no count', async () => {
+  const one = await replica({ countMs: 0 });
+  const { id, room, as, token } = await chat.space({ ada: 'member', ben: 'member' });
+  await as('ben')('PUT', `/v1/rooms/${room}/follow`);
+  await as('ada')('PUT', `/v1/rooms/${room}/follow`);
+  const [ada, ben] = [
+    await connect(one, await token('ada')),
+    await connect(one, await token('ben')),
+  ];
+  const held = hold(one);
+  await chat.server('POST', `/v1/rooms/${room}/messages`, { text: 'secret' });
+  await expect.poll(held.count).toBeGreaterThan(0);
+  await chat.server('DELETE', `/v1/rooms/${id}/members/ben`);
+  held.release();
+  await ada.until('unread');
+  await ben.settle();
+  expect(ben.all('unread')).toEqual([]);
+});
+
+test('notices of a later version are ignored', async () => {
+  const { room, as, token } = await chat.space({ ada: 'member' });
+  const ada = await connect(chat, await token('ada'));
+  await ada.open(room);
+  const later = { type: 'typing', roomId: room, userId: 'ada' };
+  for (const notice of [later, null, 7, { userId: 'ada' }]) {
+    await chat.db.$client.query("select pg_notify('roomtree_chat', $1)", [JSON.stringify(notice)]);
+  }
+  await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
+  await ada.until('change');
+  expect(ada.ws.readyState).toBe(1);
+});
+
+test('what a blocked person still gets tells nothing', async () => {
+  const { room, token } = await chat.space({ bad: 'member' });
+  const [quiet, open] = [
+    await connect(chat, await token('bad')),
+    await connect(chat, await token('bad')),
+  ];
+  await open.open(room);
+  await chat.server('PUT', '/v1/users/bad', { name: 'bad', disabled: true });
+  const before = [quiet.got.length, open.got.length] as const;
+  await chat.db.$client.query(
+    `select pg_terminate_backend(pid) from pg_stat_activity
+     where datname = current_database() and query ilike 'listen%'`,
+  );
+  await quiet.until('resync');
+  await quiet.settle();
+  const resync = { type: 'resync', roomId: null };
+  expect(quiet.got.slice(before[0])).toEqual([resync, { type: 'pong' }]);
+  await chat.server('POST', `/v1/rooms/${room}/messages`, { text: 'secret' });
+  expect((await open.closed).code).toBe(4403);
+  expect((await quiet.closed).code).toBe(4403);
+  expect(open.got.slice(before[1])).toEqual([resync, { type: 'closed', roomId: room }]);
+  expect(quiet.got).toHaveLength(before[0] + 2);
 });

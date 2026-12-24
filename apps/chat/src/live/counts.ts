@@ -83,10 +83,18 @@ export function createCounts({ dbs, clients, options, onFailure }: Context) {
     const access = await roomReaders(dbs.core, room.id, [...users]);
     if (!access?.readers.length) return;
     const counts = await unreadOf(dbs.db, room.id, access.readers, [...people]);
+    // Again, right before they are sent: someone can have lost access while they were counted.
+    const now = await roomReaders(
+      dbs.core,
+      room.id,
+      counts.map(({ userId }) => userId),
+    );
+    const readers = new Set(now?.readers.map(({ userId }) => userId));
     const connected = clients.inSpace(access.spaceId);
     // Many people have the same counts.
     const payloads = new Map<string, Payload>();
     for (const { userId, ...unread } of counts) {
+      if (!readers.has(userId)) continue;
       const key = `${unread.unreadCount} ${unread.mentionCount} ${unread.lastNumber}`;
       const payload = payloads.get(key) ?? payloadOf({ type: 'unread', ...unread });
       payloads.set(key, payload);
