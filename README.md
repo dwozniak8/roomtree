@@ -26,7 +26,14 @@ cd roomtree
 docker compose -f examples/compose.yaml up --build --wait
 ```
 
-These commands are step 1 of Getting started. Continue with
+Then open <http://localhost:3710>. The [example page](examples/README.md) lets you play four people who
+write to each other and share files, and shows the HTTP request behind every action.
+
+> [!WARNING]
+> The backend of the example gives a token to anyone who asks. It listens only on your computer. Never
+> deploy it.
+
+These commands are also step 1 of Getting started. Continue with
 [step 2, get a token](docs/getting-started.md#2-get-a-token), then list the rooms and create one.
 
 ## Documentation
@@ -55,7 +62,7 @@ These commands are step 1 of Getting started. Continue with
 | [`apps/dashboard`](apps/dashboard)             | the service directory                            |
 | [`apps/chat`](apps/chat)                       | messages, threads and unread counts              |
 | [`apps/drive`](apps/drive)                     | files and folders in an S3-compatible storage    |
-| [`examples`](examples)                         | Docker Compose and a sample backend              |
+| [`examples`](examples)                         | Docker Compose, a sample backend and a page      |
 
 ## Contributing
 
