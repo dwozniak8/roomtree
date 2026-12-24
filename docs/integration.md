@@ -172,8 +172,7 @@ curl https://chat.example.com/v1/me -H "Authorization: Bearer $TOKEN"
 Set `CORS_ORIGINS` to your frontend's origin, so that the browser allows these requests. Then use
 the [SDK](../packages/sdk/README.md) or any HTTP client. The OpenAPI documents of
 [`dashboard`](api/dashboard.yaml), [`chat`](api/chat.yaml) and [`drive`](api/drive.yaml) describe every
-`/v1` route. The SDK covers the common routes and those of `dashboard` and `drive`, but not yet the
-messages of `chat`. It is not on npm yet: its
+`/v1` route, and the SDK covers all of them. It is not on npm yet: its
 [README](../packages/sdk/README.md#install) says how to build it from this repository.
 
 ### Find room IDs

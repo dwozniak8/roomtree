@@ -218,6 +218,7 @@ All routes in 7.1 and 7.2 behave identically in every service.
 
 - Lists use a cursor: `limit` (default 50, maximum 200) and `cursor`; the response contains `items` and `nextCursor`.
 - Dates are ISO 8601 UTC and field names are camelCase.
+- A thing in one service points to things in others with `attachments`, a list of `type` and `id`, as described in section 10 of the [drive design](2026-12-23-roomtree-drive-design.md). A service lets clients load its own things by ID, up to 100 at once, and leaves out what is missing or inaccessible.
 - Routes that take query parameters reject unknown ones with `400`, so that a misspelled filter is not ignored.
 - CORS allows only the origins in `CORS_ORIGINS`.
 - Breaking changes go to `/v2`.
