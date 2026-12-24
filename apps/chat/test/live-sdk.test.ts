@@ -146,10 +146,7 @@ test('nothing is lost with many writers, two replicas and every kind of failure'
       if (round % 3 === 0) for (const link of links) link.destroy();
       if (round % 3 === 1) {
         // The connections for notices only.
-        await chat.db.$client.query(
-          `select pg_terminate_backend(pid) from pg_stat_activity
-           where datname = current_database() and query ilike 'listen%'`,
-        );
+        await chat.loseNotices();
       }
       if (round % 3 === 2) {
         // All connections, as when PostgreSQL restarts.
@@ -214,10 +211,7 @@ test('clients have the state of the database after a backup was restored', async
   // The backup is from before the last 20.
   await $client.query('delete from messages where number > 60');
   await $client.query('update room_state set last_number = 60');
-  await $client.query(
-    `select pg_terminate_backend(pid) from pg_stat_activity
-     where datname = current_database() and query ilike 'listen%'`,
-  );
+  await chat.loseNotices();
   await expect.poll(() => feed.messages.at(-1)?.text, SLOW).toBe('kept 59');
   // These get the numbers of the lost ones.
   for (let i = 0; i < 25; i++) await send(`new ${i}`);
@@ -281,10 +275,7 @@ test('many clients that come back at once all get what they missed', async () =>
     return query(...parameters);
   }) as never);
   // Written while nobody listens: every client has to ask.
-  await chat.db.$client.query(
-    `select pg_terminate_backend(pid) from pg_stat_activity
-     where datname = current_database() and query ilike 'listen%'`,
-  );
+  await chat.loseNotices();
   await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'missed' });
   await expect.poll(have(2), VERY_SLOW).toBe(count);
   expect(refused).toBeGreaterThan(0);

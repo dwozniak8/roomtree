@@ -10,6 +10,7 @@ import {
 } from '@roomtree/core';
 import { createApp, loadConfig } from '@roomtree/service-kit';
 import { createIssuer, emptyDatabase, ISSUER } from '@roomtree/testing';
+import { vi } from 'vitest';
 import { handleCoreEvent } from '../src/cleanup.js';
 import type { LiveOptions } from '../src/live/options.js';
 import { migrationsFolder } from '../src/migrations.js';
@@ -72,6 +73,14 @@ export async function testChat(live?: Partial<LiveOptions>) {
       return closing;
     };
     replicas.push(close);
+    // Clients from before this are told to ask for what they missed, which most tests do not expect.
+    if (databaseUrl === ownUrl) {
+      const isStarted = () => {
+        if (!logs.some((line) => line.includes('live_notices_started')))
+          throw new Error('No start');
+      };
+      await vi.waitFor(isStarted, { timeout: 15_000, interval: 5 });
+    }
     return {
       app,
       http: app.server as Server,
@@ -147,6 +156,13 @@ export async function testChat(live?: Partial<LiveOptions>) {
     db,
     server,
     space,
+    /** Ends the connections for notices of every replica. Their last query is one of these two. */
+    loseNotices: () =>
+      db.$client.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity
+         where datname = current_database() and pid <> pg_backend_pid()
+           and (query ilike 'listen%' or query = 'select 1')`,
+      ),
     /** Handles the waiting events of core, as the running service does every second. */
     handleEvents: async () => {
       while (await consumeEvents(core, 'chat', (event: CoreEvent) => handleCoreEvent(event, db)));

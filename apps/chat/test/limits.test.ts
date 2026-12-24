@@ -143,7 +143,7 @@ test('connections of one person that end slowly still count', async () => {
   const ada = await connect(one, await token('ada'));
   ada.ws.pause();
   ada.ws.send('no JSON');
-  await expect.poll(() => one.logs.some((line) => line.includes('4400'))).toBe(true);
+  await expect.poll(() => one.logs.some((line) => line.includes('"code":4400'))).toBe(true);
   const next = await connect(one);
   next.send({ type: 'authenticate', token: await token('ada') });
   expect(await next.closed).toEqual(busy);
@@ -191,7 +191,7 @@ test('a client that does not read is disconnected, and the others get everything
   await Promise.all([slow.open(room), fast.open(room)]);
   slow.ws.pause();
   let sent = 0;
-  while (!chat.logs.some((line) => line.includes('4408'))) {
+  while (!chat.logs.some((line) => line.includes('"code":4408'))) {
     expect(sent).toBeLessThan(500);
     const { status } = await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: LONG });
     expect(status).toBe(201);
@@ -211,7 +211,7 @@ test('much less may wait for each when much waits for all', async () => {
   const slow = await connect(one, await token('ben'));
   await slow.open(room);
   slow.ws.pause();
-  for (let sent = 0; !one.logs.some((line) => line.includes('4408')); sent++) {
+  for (let sent = 0; !one.logs.some((line) => line.includes('"code":4408')); sent++) {
     expect(sent).toBeLessThan(500);
     await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: LONG });
   }
@@ -229,7 +229,7 @@ test('a client that sends pings and never reads is disconnected', async () => {
   }, 5);
   try {
     await expect
-      .poll(() => chat.logs.some((line) => line.includes('4408')), { timeout: 20_000 })
+      .poll(() => chat.logs.some((line) => line.includes('"code":4408')), { timeout: 20_000 })
       .toBe(true);
   } finally {
     clearInterval(timer);
@@ -316,7 +316,7 @@ test('a connection that ends while it opens a room leaves nothing behind', async
   ada.send({ type: 'open', roomId: room });
   await expect.poll(held.count).toBe(1);
   ada.ws.terminate();
-  await expect.poll(() => one.logs.filter((line) => line.includes('1006')).length).toBe(1);
+  await expect.poll(() => one.logs.filter((line) => line.includes('"code":1006')).length).toBe(1);
   held.release();
   ben.send({ type: 'open', roomId: '019b0000-0000-7000-8000-000000000000' });
   await ben.until('refused');
@@ -368,10 +368,7 @@ test('after the connection for notices was lost, every client is told', async ()
   const { room, as, token } = await chat.space({ ada: 'member' });
   const ada = await connect(chat, await token('ada'));
   await ada.open(room);
-  await chat.db.$client.query(
-    `select pg_terminate_backend(pid) from pg_stat_activity
-     where datname = current_database() and query ilike 'listen%'`,
-  );
+  await chat.loseNotices();
   expect(await ada.until('resync')).toEqual({ type: 'resync', roomId: null });
   await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
   expect(await ada.until('change')).toMatchObject({ number: 1 });
@@ -454,10 +451,7 @@ test('what a blocked person still gets tells nothing', async () => {
   await open.open(room);
   await chat.server('PUT', '/v1/users/bad', { name: 'bad', disabled: true });
   const before = [quiet.got.length, open.got.length] as const;
-  await chat.db.$client.query(
-    `select pg_terminate_backend(pid) from pg_stat_activity
-     where datname = current_database() and query ilike 'listen%'`,
-  );
+  await chat.loseNotices();
   await quiet.until('resync');
   await quiet.settle();
   const resync = { type: 'resync', roomId: null };

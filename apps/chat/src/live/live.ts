@@ -111,6 +111,7 @@ export function addLive(app: App, dbs: Databases, changed: Partial<LiveOptions> 
       {
         onNotice,
         onStart() {
+          app.log.info('live_notices_started');
           const resync = payloadOf({ type: 'resync', roomId: null });
           for (const client of clients.all()) client.send(resync);
         },
