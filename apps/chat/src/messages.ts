@@ -56,7 +56,10 @@ const fields = {
   clientId: messages.clientId,
   text: messages.text,
   metadata: messages.metadata,
-  attachments: messages.attachments,
+  // While chat is updated, a replica of the version before attachments can delete a message and
+  // leave them behind.
+  attachments: sql<Attachments>`case when ${messages.deletedAt} is null
+    then ${messages.attachments} else '[]'::jsonb end`,
   mentions: sql<string[]>`array(
     select ${mentions.userId} from ${mentions}
     where ${mentions.messageId} = ${messages.id} order by ${mentions.userId}
@@ -280,7 +283,14 @@ export async function deleteMessage(dbs: Databases, actor: Actor, id: string): P
     if (room.role === 'viewer') throw new CoreError('insufficient_role');
   }
   await changeMessage(dbs.db, message, async (tx, current) => {
-    if (current.deletedAt) return null;
+    if (current.deletedAt) {
+      // Usually there is nothing left, see `fields`.
+      await tx
+        .update(messages)
+        .set({ attachments: [] })
+        .where(and(eq(messages.id, id), sql`${messages.attachments} <> '[]'::jsonb`));
+      return null;
+    }
     await tx.delete(mentions).where(eq(mentions.messageId, id));
     return { text: '', metadata: null, attachments: [], deletedAt: sql`${now}` as never };
   });
