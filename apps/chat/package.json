@@ -21,6 +21,7 @@
     "@roomtree/service-kit": "workspace:*",
     "drizzle-orm": "0.45.4",
     "fastify-type-provider-zod": "7.0.0",
+    "p-limit": "7.3.3",
     "pg": "8.23.1",
     "uuid": "14.0.3",
     "ws": "8.23.4",
