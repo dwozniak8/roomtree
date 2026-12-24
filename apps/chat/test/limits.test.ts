@@ -64,9 +64,8 @@ test('a person has a number of connections, and so has the service', async () =>
 
 /** A connection that sends what it is told and answers nothing, not even the end. */
 async function stubborn({ port }: { port: number }, text?: string) {
-  const socket = connectTcp(port, '127.0.0.1');
+  const socket = connectTcp({ port, host: '127.0.0.1', allowHalfOpen: true });
   sockets.push(socket);
-  const isClosed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
   socket.on('error', () => {});
   const key = randomBytes(16).toString('base64');
   const lines = ['GET /v1/live HTTP/1.1', 'host: x', 'connection: Upgrade', 'upgrade: websocket'];
@@ -78,18 +77,24 @@ async function stubborn({ port }: { port: number }, text?: string) {
     const masked = data.map((byte, i) => byte ^ (mask[i % 4] as number));
     socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | data.length]), mask, masked]));
   }
-  return { isClosed };
 }
+
+/** Waits until the service has closed all of its connections but these. */
+const untilLeft = ({ http }: { http: TestChat['http'] }, count: number) =>
+  expect
+    .poll(() => new Promise((resolve) => http.getConnections((_, left) => resolve(left))), {
+      timeout: 25_000,
+    })
+    .toBe(count);
 
 test('connections without a valid token keep nobody out, and are gone soon', async () => {
   const one = await replica({ maxConnections: 2, maxStrangers: 5, strangerCloseMs: 2_000 });
   const { token } = await chat.space({ ada: 'member' });
   const refused = ['{}', '{"type":"authenticate","token":"x"}'];
   const start = Date.now();
-  const strangers = [];
-  for (let i = 0; i < 20; i++) strangers.push(await stubborn(one, refused[i % refused.length]));
+  for (let i = 0; i < 20; i++) await stubborn(one, refused[i % refused.length]);
   const ada = await connect(one, await token('ada'));
-  await Promise.all(strangers.map(({ isClosed }) => isClosed));
+  await untilLeft(one, 1);
   // The library alone would wait for 10 seconds.
   expect(Date.now() - start).toBeLessThan(8_000);
   await ada.settle();
@@ -98,8 +103,8 @@ test('connections without a valid token keep nobody out, and are gone soon', asy
 test('a stranger whose message the library refuses is gone soon too', async () => {
   const one = await replica({ maxMessageBytes: 50, strangerCloseMs: 500 });
   const start = Date.now();
-  const { isClosed } = await stubborn(one, 'x'.repeat(100));
-  await isClosed;
+  await stubborn(one, 'x'.repeat(100));
+  await untilLeft(one, 0);
   expect(Date.now() - start).toBeLessThan(8_000);
 });
 
@@ -113,6 +118,11 @@ test('strangers who say nothing do not keep others out either', async () => {
 test('when strangers with a token wait for the database, the next ones are refused', async () => {
   const one = await replica({ maxStrangers: 3 });
   const { token } = await chat.space({ ada: 'member', ben: 'member' });
+  // One that is gone already makes no room later.
+  const gone = await connect(one);
+  gone.send({ type: 'authenticate', token: 'x' });
+  await gone.closed;
+  await untilLeft(one, 0);
   const lock = await chat.core.$client.connect();
   await lock.query('begin; lock table users');
   const waiting = [await connect(one), await connect(one), await connect(one)];

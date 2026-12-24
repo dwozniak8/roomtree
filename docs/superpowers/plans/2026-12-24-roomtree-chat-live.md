@@ -96,7 +96,9 @@ client of the SDK the code came first, and the tests were checked by breaking it
 - One test ignored that a slow computer refuses some of 101 messages at once. Tests like it now send groups and check
   every answer.
 
-Every point except the last had a failing test first.
+Every point except the last had a failing test first. Of 13 changes that broke the new code of the service, four were not
+noticed at first and got tests. A database that was away for 40 seconds, and one that was restored, were tried with the
+real service: the client had the state of the database afterwards.
 
 ## Questions and adopted answers
 

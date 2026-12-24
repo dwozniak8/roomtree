@@ -26,6 +26,7 @@ const notice = (number: number): Notice => ({
 /** One replica that listens. `starts` counts how often it began to. */
 async function replica(options: { probeMs?: number; probeLimitMs?: number } = {}) {
   const heard: Notice[] = [];
+  const errors: string[] = [];
   let starts = 0;
   const { close } = subscribe(
     db,
@@ -34,13 +35,13 @@ async function replica(options: { probeMs?: number; probeLimitMs?: number } = {}
       onStart: () => {
         starts += 1;
       },
-      onError: () => {},
+      onError: (error) => errors.push(String(error)),
     },
     options,
   );
   closing.push(close);
   await expect.poll(() => starts).toBe(1);
-  return { heard, starts: () => starts, close };
+  return { heard, errors, starts: () => starts, close };
 }
 
 const listeners = async () => {
@@ -111,11 +112,13 @@ test('a network that is lost without a word is noticed', async () => {
   const direct = db;
   db = createDatabase(through.toString());
   try {
-    const { heard, starts } = await replica({ probeMs: 1_000, probeLimitMs: 2_000 });
+    const { heard, errors, starts } = await replica({ probeMs: 1_000, probeLimitMs: 2_000 });
     // What is connected stays silent from now on, also in the pool. Later connections work.
     for (const link of links) dead.add(link);
     await publish(direct, notice(1));
     await expect.poll(starts).toBe(2);
+    // This has nothing to do with a pooler.
+    expect(errors.join()).not.toContain('DATABASE_URL');
     await publish(direct, notice(2));
     await expect.poll(() => heard).toEqual([notice(2)]);
   } finally {
@@ -165,11 +168,12 @@ test('a pooler that loses the notices is an error with an explanation', async ()
   through.host = `127.0.0.1:${(pooler.address() as AddressInfo).port}`;
   const behind = createDatabase(through.toString());
   const errors: unknown[] = [];
+  const heard: Notice[] = [];
   let starts = 0;
   const { close } = subscribe(
     behind,
     {
-      onNotice() {},
+      onNotice: (one) => heard.push(one),
       onStart: () => {
         starts += 1;
       },
@@ -183,7 +187,11 @@ test('a pooler that loses the notices is an error with an explanation', async ()
     expect(starts).toBe(0);
     isLosing = false;
     await expect.poll(() => starts).toBeGreaterThan(0);
-    // It is also noticed later.
+    // It is also noticed later, whatever the probes of others say.
+    const probe = JSON.stringify({ type: 'probe', id: 'other', count: 1_000_000 });
+    await db.$client.query("select pg_notify('roomtree_chat', $1)", [probe]);
+    await publish(db, notice(1));
+    await expect.poll(() => heard).toEqual([notice(1)]);
     const count = errors.length;
     isLosing = true;
     await expect.poll(() => errors.length).toBeGreaterThan(count);
