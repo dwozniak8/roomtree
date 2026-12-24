@@ -4,6 +4,8 @@ import {
   acceptRawBody,
   CONTENT_HEADERS,
   contentDisposition,
+  type FastifyReply,
+  type FastifyRequest,
   HttpError,
   idsQuery,
   metadata,
@@ -23,8 +25,10 @@ import {
   getFile,
   getFiles,
   getLinkedFile,
+  getStoredFile,
   getUsage,
   listFiles,
+  type StoredFile,
   updateFile,
 } from './files.js';
 import {
@@ -35,7 +39,7 @@ import {
   MAX_DEPTH,
   updateFolder,
 } from './folders.js';
-import { LINK_LIFETIME_MS, type Links } from './links.js';
+import { LINK_LIFETIME_MS, type LinkClaims, type Links } from './links.js';
 import { displayedType, matchesTag, parseRange } from './serving.js';
 import { uploadContent } from './uploads.js';
 
@@ -186,6 +190,64 @@ export function driveRoutes(
 ): FastifyPluginAsyncZod {
   const drive = { core, db, ...connected };
   const { links, storage } = connected;
+
+  /** Answers with the content, or the part of it that the request asks for. */
+  async function sendContent(
+    file: StoredFile,
+    request: FastifyRequest,
+    reply: FastifyReply,
+    { type, kind: wanted }: { type: string | null; kind: LinkClaims['kind'] },
+  ): Promise<FastifyReply> {
+    const etag = `"${file.sha256}"`;
+    const kind = wanted === 'inline' && type ? 'inline' : 'attachment';
+    // The browser keeps the content, but asks first, so that losing access takes effect.
+    const caching = { etag, 'cache-control': 'private, no-cache' };
+    const { headers } = request;
+    if (matchesTag(headers['if-none-match'], etag)) {
+      return reply.code(304).headers(caching).send();
+    }
+
+    const condition = headers['if-range'];
+    const applies = condition === undefined || condition === etag;
+    const range = applies ? parseRange(headers.range, file.size) : undefined;
+    if (range === 'invalid') {
+      reply.header('content-range', `bytes */${file.size}`);
+      throw new HttpError('invalid_range');
+    }
+    const describe = () =>
+      reply.code(range ? 206 : 200).headers({
+        'content-type': type ?? 'application/octet-stream',
+        'content-length': range ? range.end - range.start + 1 : file.size,
+        'content-disposition': contentDisposition(kind, file.name),
+        'accept-ranges': 'bytes',
+        ...(range && { 'content-range': `bytes ${range.start}-${range.end}/${file.size}` }),
+        ...caching,
+      });
+    if (request.method === 'HEAD') return describe().send(Readable.from([]));
+
+    // Stops asking the storage when the client leaves before the answer.
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    reply.raw.once('close', onClose);
+    let body: Readable | null;
+    try {
+      body = await storage.get(file.objectId, range, controller.signal);
+    } catch (error) {
+      // Nobody is left to answer, and nothing went wrong.
+      if (controller.signal.aborted) return reply.hijack();
+      throw error;
+    } finally {
+      reply.raw.off('close', onClose);
+    }
+    if (!body) {
+      // It may have been deleted since it was looked up above.
+      if (!(await findFile(db, file.id))) throw new HttpError('file_not_found');
+      request.log.error({ fileId: file.id }, 'content_missing');
+      throw new HttpError('content_missing');
+    }
+    return describe().send(body);
+  }
+
   return async (app) => {
     app.get(
       '/v1/rooms/:id/files',
@@ -406,6 +468,26 @@ export function driveRoutes(
     await app.register(uploads);
 
     app.get(
+      '/v1/files/:id/content',
+      {
+        config: { access: 'any' },
+        schema: {
+          operationId: 'downloadContent',
+          summary: 'The content of a file, always as a download',
+          description:
+            'For programs that have a token. In a page, use the addresses in `links`, which also work in `<img>` and `<a>`.',
+          params: roomParams,
+          response: { 200: contentResponse, 206: contentResponse, 304: noContent },
+        },
+      },
+      async (request, reply) => {
+        reply.headers(CONTENT_HEADERS);
+        const file = await getStoredFile(drive, request.actor, request.params.id);
+        return sendContent(file, request, reply, { type: null, kind: 'download' });
+      },
+    );
+
+    app.get(
       '/v1/content/:link',
       {
         config: { access: 'public' },
@@ -422,55 +504,10 @@ export function driveRoutes(
         const claims = links.verify(request.params.link);
         if (!claims) throw new HttpError('invalid_link');
         const file = await getLinkedFile(drive, claims);
-        const etag = `"${file.sha256}"`;
-        const type = displayedType(file.contentType);
-        const kind = claims.kind === 'inline' && type ? 'inline' : 'attachment';
-        // The browser keeps the content, but asks first, so that losing access takes effect.
-        const caching = { etag, 'cache-control': 'private, no-cache' };
-        const { headers } = request;
-        if (matchesTag(headers['if-none-match'], etag)) {
-          return reply.code(304).headers(caching).send();
-        }
-
-        const condition = headers['if-range'];
-        const applies = condition === undefined || condition === etag;
-        const range = applies ? parseRange(headers.range, file.size) : undefined;
-        if (range === 'invalid') {
-          reply.header('content-range', `bytes */${file.size}`);
-          throw new HttpError('invalid_range');
-        }
-        const describe = () =>
-          reply.code(range ? 206 : 200).headers({
-            'content-type': type ?? 'application/octet-stream',
-            'content-length': range ? range.end - range.start + 1 : file.size,
-            'content-disposition': contentDisposition(kind, file.name),
-            'accept-ranges': 'bytes',
-            ...(range && { 'content-range': `bytes ${range.start}-${range.end}/${file.size}` }),
-            ...caching,
-          });
-        if (request.method === 'HEAD') return describe().send(Readable.from([]));
-
-        // Stops asking the storage when the client leaves before the answer.
-        const controller = new AbortController();
-        const onClose = () => controller.abort();
-        reply.raw.once('close', onClose);
-        let body: Readable | null;
-        try {
-          body = await storage.get(file.objectId, range, controller.signal);
-        } catch (error) {
-          // Nobody is left to answer, and nothing went wrong.
-          if (controller.signal.aborted) return reply.hijack();
-          throw error;
-        } finally {
-          reply.raw.off('close', onClose);
-        }
-        if (!body) {
-          // It may have been deleted since it was looked up above.
-          if (!(await findFile(db, file.id))) throw new HttpError('file_not_found');
-          request.log.error({ fileId: file.id }, 'content_missing');
-          throw new HttpError('content_missing');
-        }
-        return describe().send(body);
+        return sendContent(file, request, reply, {
+          type: displayedType(file.contentType),
+          kind: claims.kind,
+        });
       },
     );
   };

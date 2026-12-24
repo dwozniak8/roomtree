@@ -233,6 +233,9 @@ Every uploaded file in a response has `links`:
   The rest can be loaded with a `Range` request, as browsers do for a video.
 - A link that the server key gets names no person. It works until it expires or the file is deleted, so
   be careful whom you give it to.
+- **A program that has a token needs no link.** `GET /v1/files/{id}/content` gives the content to whoever
+  has access to the file, always as a download. The `mail` service uses it to
+  [attach files to emails](mail.md#files-from-drive).
 - Every response has new links, and a browser caches by address. Keep the file objects you have loaded
   until their links expire, instead of loading them again for every view.
 

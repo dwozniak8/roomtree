@@ -164,7 +164,11 @@ const html = message && (await mail.loadImages(message));
 - To send a message, use `mail.POST('/v1/mailboxes/{id}/messages', …)`. Repeating a request with the same
   `clientId` never sends a second email, see
   [the mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#never-send-twice).
-- To download an attachment, add `parseAs: 'blob'` to the options of `GET`.
+- To download an attachment, add `parseAs: 'blob'` to the options of `GET`. The same works for
+  `/v1/files/{id}/content` of `createDrive`.
+- Files from drive go into `attachments` of a message, and a received attachment is saved to a room with
+  `POST …/attachments/{partId}/save`. See
+  [the mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#files-from-drive).
 
 ## In your backend
 

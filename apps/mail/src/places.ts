@@ -19,6 +19,12 @@ interface Options {
   waitMs: number;
 }
 
+/** Above this size, only a few messages or attachments are in memory at once. */
+const LARGE_BYTES = 1024 * 1024;
+
+/** Which places something of this size needs. */
+export const placesFor = (size: number) => (size > LARGE_BYTES ? 'large' : 'small');
+
 /** Limits how much work is in memory at once. */
 export function createPlaces({ atOnce, perMailbox, queue, waitMs }: Options): Places {
   const all = pLimit(atOnce);

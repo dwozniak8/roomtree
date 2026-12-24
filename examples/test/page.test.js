@@ -165,6 +165,75 @@ test('people write emails, answer and forward them', async () => {
   await article(page).getByRole('button', { name: 'Download order-1042.csv' }).waitFor();
 });
 
+test('a received attachment goes to a room, and a file of a room into an email', async () => {
+  const page = await open('Ada');
+  await openRoom(page, 'Management');
+  await tab(page, 'Mail').click();
+  await letter(page, /Order 1042/)
+    .last()
+    .click();
+  const attachments = page.getByRole('list', { name: 'Attachments' });
+  await attachments.getByLabel('Save to').selectOption({ label: 'Management' });
+  await attachments.getByRole('button', { name: 'Save order-1042.csv' }).click();
+  await page.getByText('Saved order-1042.csv in Management').waitFor();
+  await tab(page, 'Drive').click();
+  const files = page.getByRole('list', { name: 'Files' }).getByRole('listitem');
+  await files.filter({ hasText: 'order-1042.csv' }).first().waitFor();
+
+  await tab(page, 'Mail').click();
+  await page.getByRole('button', { name: 'Write from ada@example.test' }).click();
+  const choices = page.getByRole('group', { name: 'Files from Management' });
+  await choices
+    .getByRole('checkbox', { name: /order-1042\.csv/ })
+    .first()
+    .check();
+  const subject = unique('The order');
+  await sentTo(page, 'general@example.test', subject, 'Here is the file');
+  await page.getByText(/^Sent\./).waitFor();
+  // Only the reference has left the page.
+  const request = page.getByRole('group').filter({ hasText: /POST \/v1\/mailboxes\/.*\/messages/ });
+  await request.first().locator('summary').click();
+  expect(await request.first().innerText()).toContain('"type": "drive.file"');
+
+  // Cleo cannot see Management, but the email has a copy of the file.
+  await become(page, 'Cleo');
+  await letter(page, subject).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download order-1042.csv' }).click();
+  const content = await readFile(await (await downloading).path(), 'utf8');
+  expect(content).toBe('item,count\npaper,20\npens,50\n');
+  const rooms = attachments.getByLabel('Save to').getByRole('option');
+  expect(await rooms.allInnerTexts()).toEqual(['acme', 'General']);
+  expect(await page.getByRole('list', { name: 'Messages' }).innerText()).not.toContain('offer');
+});
+
+test('a file that has disappeared stops the email, and it can be corrected', async () => {
+  const page = await open('Ada');
+  await openRoom(page, 'Management');
+  await tab(page, 'Drive').click();
+  await page.getByRole('button', { name: 'Save our example files' }).click();
+  await page.getByText('Saved in Management').waitFor();
+  await tab(page, 'Mail').click();
+  await page.getByRole('button', { name: 'Write from ada@example.test' }).click();
+  const file = page
+    .getByRole('group', { name: 'Files from Management' })
+    .getByRole('checkbox', { name: /budget\.csv/ })
+    .first();
+  // A file that nobody has.
+  await file.evaluate((input) => {
+    input.value = '019b0000-0000-7000-8000-000000000000';
+  });
+  await file.check();
+  const subject = unique('Without the file');
+  await sentTo(page, 'ada@example.test', subject, 'Hello');
+  await page.getByText('(attachment_unavailable)').waitFor();
+  problems.splice(0);
+  await file.uncheck();
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.getByText(/^Sent\./).waitFor();
+  await letter(page, subject).waitFor();
+});
+
 test('an email whose answer is lost is not sent twice', async () => {
   const page = await open('Ada');
   await tab(page, 'Mail').click();

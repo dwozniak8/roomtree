@@ -177,7 +177,9 @@ services:
       IMAP_PORT: 143
       SMTP_HOST: mail-server
       SMTP_PORT: 587
-      # Only these two containers are in the network. Leave this out in your own installation.
+      # For files in emails and for saving attachments. The address inside this network.
+      DRIVE_URL: http://drive:3000
+      # Only the mail server and this service are in the network. Leave this out in your own installation.
       MAIL_TLS: "off"
       <<: *shared
     ports:

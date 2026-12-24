@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { collectGarbage } from '@roomtree/testing';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createDrive } from '../src/drive.js';
 
@@ -187,3 +189,47 @@ test('an exception in onProgress does not send the file again', async () => {
     log.mockRestore();
   }
 });
+
+test('a signal ends a request also after a garbage collection', async () => {
+  const closed: string[] = [];
+  /** Sends the headers and the first byte, and then nothing. */
+  const stall =
+    (type: string): Handler =>
+    (request, response) => {
+      request.resume();
+      response.on('close', () => closed.push(request.method ?? ''));
+      response.writeHead(200, { 'content-type': type }).write('{');
+    };
+  const later = async (controller: AbortController) => {
+    await sleep(200);
+    await collectGarbage();
+    controller.abort(new Error('Enough'));
+  };
+  const inTime = <T>(work: Promise<T>) =>
+    Promise.race([work, sleep(3_000, 'still waiting', { ref: false })]);
+
+  const { drive } = await script(
+    stall('application/octet-stream'),
+    announced,
+    stall('application/json'),
+  );
+  const download = new AbortController();
+  const { data } = await drive.GET('/v1/files/{id}/content', {
+    params: { path: { id: 'f1' } },
+    parseAs: 'stream',
+    signal: download.signal,
+  });
+  const parts = (data as unknown as ReadableStream<Uint8Array>).getReader();
+  await parts.read();
+  const next = parts.read().catch((error) => error.message);
+  await later(download);
+  expect(await inTime(next)).toBe('Enough');
+
+  const sending = new AbortController();
+  const sent = drive
+    .uploadFile({ ...quick, signal: sending.signal })
+    .catch((error) => error.message);
+  await later(sending);
+  expect(await inTime(sent)).toBe('Enough');
+  await vi.waitFor(() => expect(closed).toEqual(['GET', 'PUT']));
+}, 15_000);

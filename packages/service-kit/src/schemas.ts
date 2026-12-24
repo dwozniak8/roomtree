@@ -23,6 +23,12 @@ export const attachment = z.strictObject({
   id: z.string().min(1).max(255),
 });
 
+/** A type contains no space, so two different references never look the same. */
+function keyOf({ type, id }: z.infer<typeof attachment>): string {
+  // The case of a UUID means nothing, but it may in an ID of another application.
+  return `${type} ${z.guid().safeParse(id).success ? id.toLowerCase() : id}`;
+}
+
 /**
  * References to things in other services. Only their format is checked: not whether the type is
  * known, the thing exists or anyone may see it. The service that owns the thing checks access.
@@ -30,9 +36,8 @@ export const attachment = z.strictObject({
 export const attachments = z
   .array(attachment)
   .max(MAX_ATTACHMENTS)
-  // A type contains no space, so two different references never look the same.
   .refine(
-    (list) => new Set(list.map(({ type, id }) => `${type} ${id}`)).size === list.length,
+    (list) => new Set(list.map(keyOf)).size === list.length,
     'The same thing is attached twice',
   );
 

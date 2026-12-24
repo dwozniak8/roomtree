@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@roomtree/core';
+import type { File } from '@roomtree/sdk/drive';
 import { HttpError } from '@roomtree/service-kit';
 import { and, eq, getTableColumns, lt, not, sql } from 'drizzle-orm';
 import { type Composed, compose, type OutgoingAttachment } from './compose.js';
+import { type Drive, driveOf, type Reference } from './drive.js';
 import { decodePosition, encodeReference, isMessageId, type Position } from './ids.js';
 import { type Mail, type Mailbox, openToChange, reopenToChange, type User } from './mailboxes.js';
 import { locate, openAt, openFolders, readAttachment } from './messages.js';
 import type { Header, Person } from './parse.js';
+import { placesFor } from './places.js';
 import { sends } from './schema.js';
 import { MAX_SEND_MS, type Outcome, tooLarge } from './smtp.js';
 import type { Attachment, Structure } from './structure.js';
 
-/** Above this size, only a few messages are in memory at once. */
-const LARGE_BYTES = 1024 * 1024;
 /** How long after saving the `clientId` a message can still be handed over. */
 const HANDOVER_MS = 60_000;
 /** After this time, a message that is still being sent has lost its replica. */
@@ -32,6 +33,13 @@ export interface NewMessage {
   html?: string | undefined;
   answers?: string | undefined;
   forwards?: string | undefined;
+  attachments: Reference[];
+}
+
+/** The person who sends, and their token for the files from drive. */
+export interface Sender {
+  actor: User;
+  token: string;
 }
 
 export interface Recipient {
@@ -61,7 +69,7 @@ type Row = typeof sends.$inferSelect;
  */
 export async function sendMessage(
   mail: Mail,
-  actor: User,
+  { actor, token }: Sender,
   mailboxId: string,
   input: NewMessage,
   log: Log,
@@ -80,15 +88,20 @@ export async function sendMessage(
   const earlier = await findSend(db, key);
   if (earlier) return repeat(earlier);
 
+  const files = input.attachments.length ? await driveOf(mail).find(token, input.attachments) : [];
   const cleaned = input.html === undefined ? undefined : await reader.outgoing(input.html);
   // Before anything is saved, so a wrong password or a missing original is only an error.
   const { sentFolder, original } = await prepare(mail, mailbox, input, cleaned?.contentIds ?? []);
-  const { attachments = [] } = original ?? {};
-  const size = Buffer.byteLength(text) + attachments.reduce((sum, { size }) => sum + size, 0);
-  // Base64 makes them a third longer, so this one could never fit.
+  const size = sum([
+    Buffer.byteLength(text),
+    // The mail server knows only about how large they are, so this is the least they can be.
+    ...(original?.attachments ?? []).map(({ size }) => size),
+    ...files.map(({ size }) => encodedSize(size)),
+  ]);
+  // Before anything is loaded, because this one can never fit.
   if (size > maxMessageBytes) throw tooLarge(maxMessageBytes);
 
-  const place = await mail.places[size > LARGE_BYTES ? 'large' : 'small'].take(mailbox.id);
+  const place = await mail.places[placesFor(size)].take(mailbox.id);
   try {
     const messageId = `<${randomUUID()}@${mailbox.address.split('@').at(-1)}>`;
     const composed = await compose(
@@ -103,7 +116,10 @@ export async function sendMessage(
         html: cleaned?.html,
         messageId,
         ...conversation(input.answers === undefined ? undefined : original?.header),
-        attachments: original ? load(mail, mailbox, original) : [],
+        attachments: [
+          ...(original ? load(mail, mailbox, original) : []),
+          ...(files.length ? loadFiles(driveOf(mail), token, files) : []),
+        ],
       },
       maxMessageBytes,
     );
@@ -282,6 +298,27 @@ const load = (
     ...attachment,
     content: readAttachment(mail, mailbox, position, structure, attachment),
   }));
+
+const loadFiles = (drive: Drive, token: string, files: File[]): OutgoingAttachment[] =>
+  drive.read(token, files).map((content, index) => {
+    const { name, contentType } = files[index] as File;
+    return { name, type: plainType(contentType), contentId: null, content };
+  });
+
+/** In lower case, and only with the parameter that a reader needs for a text. */
+function plainType(contentType: string): string {
+  const type = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  const [, charset] = /;\s*charset="?([\w-]+)"?/i.exec(contentType) ?? [];
+  return charset && type.startsWith('text/') ? `${type}; charset=${charset}` : type;
+}
+
+/** In Base64, with a line break after every 76 characters. */
+function encodedSize(size: number): number {
+  const characters = Math.ceil(size / 3) * 4;
+  return characters + Math.floor(Math.max(characters - 1, 0) / 76) * 2;
+}
+
+const sum = (sizes: number[]) => sizes.reduce((total, size) => total + size, 0);
 
 /** What keeps a conversation together (RFC 5322). The IDs come from strangers. */
 function conversation(header: Header | undefined): {

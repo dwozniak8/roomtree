@@ -6,6 +6,7 @@ import { z } from 'zod';
 type KitErrorCode =
   | 'ambiguous_credentials'
   | 'attachment_not_found'
+  | 'attachment_unavailable'
   | 'author_not_allowed'
   | 'bad_request'
   | 'change_refused'
@@ -13,6 +14,8 @@ type KitErrorCode =
   | 'client_id_conflict'
   | 'content_missing'
   | 'credentials_required'
+  | 'drive_not_connected'
+  | 'drive_unavailable'
   | 'empty_message'
   | 'file_already_uploaded'
   | 'file_not_found'
@@ -52,6 +55,7 @@ export type ErrorCode = CoreErrorCode | KitErrorCode;
 export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   ambiguous_credentials: { status: 400, title: 'Send either a user token or a server key' },
   attachment_not_found: { status: 404, title: 'The message has no such attachment' },
+  attachment_unavailable: { status: 422, title: 'An attachment is missing or not accessible' },
   author_not_allowed: { status: 403, title: 'Only the server key can set an author' },
   bad_request: { status: 400, title: 'The request is malformed' },
   change_refused: { status: 422, title: 'The mail server refuses this change' },
@@ -63,6 +67,8 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   },
   content_missing: { status: 404, title: 'The storage has lost the content of this file' },
   credentials_required: { status: 401, title: 'The credentials this route needs are missing' },
+  drive_not_connected: { status: 422, title: 'This installation is not connected to drive' },
+  drive_unavailable: { status: 503, title: 'The drive service does not answer as it should' },
   empty_message: { status: 422, title: 'A message needs text, attachments or metadata' },
   external_id_conflict: { status: 409, title: 'The external ID is already in use' },
   external_id_not_allowed: { status: 403, title: 'Only the server key can set an external ID' },

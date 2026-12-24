@@ -62,6 +62,12 @@ userdb static {
     home = /var/mail/%{user | domain}/%{user | username}/home
   }
 }
+# Otherwise each wrong password makes the next one slower, for all test files together.
+service anvil {
+  unix_listener anvil-auth-penalty {
+    mode = 0
+  }
+}
 END
 echo '/^nobody/ REJECT There is no such mailbox' >$config/refused
 # Anyone who has signed in could send to the whole internet otherwise.

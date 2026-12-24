@@ -490,27 +490,59 @@ button.letter:hover {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-#mail-fields {
+#mail-fields,
+#mail-fields fieldset {
   display: grid;
   gap: 10px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
-#mail-fields label {
+#mail-fields label,
+#mail-fields legend {
   font-weight: 600;
 }
-#mail-fields input,
+#mail-fields legend {
+  padding: 0;
+}
+#mail-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  overflow-y: auto;
+  max-height: 160px;
+}
+#mail-files label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+#mail-fields input:not([type="checkbox"]),
 #mail-fields textarea {
   display: block;
   width: 100%;
   font-weight: 400;
+}
+#mail-attachments {
+  display: grid;
+  gap: 10px;
 }
 #mail-quote:empty,
 #mail-actions:empty,
 #mail-note:empty,
 #mail-attachments:empty {
   display: none;
+}
+#mail-attachments li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: center;
+  justify-content: space-between;
 }
 #mail-content iframe {
   display: block;

@@ -1383,6 +1383,37 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+    get:
+      operationId: downloadContent
+      summary: The content of a file, always as a download
+      description: For programs that have a token. In a page, use the addresses in
+        `links`, which also work in `<img>` and `<a>`.
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: The content, or the requested range of it
+          content:
+            application/octet-stream:
+              schema: {}
+        "206":
+          description: The content, or the requested range of it
+          content:
+            application/octet-stream:
+              schema: {}
+        "304":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /v1/content/{link}:
     get:
       operationId: getContent

@@ -1,6 +1,6 @@
 // Writes an email: a new one, an answer, or a message that is forwarded.
 import { byId, el } from './dom.js';
-import { dataOf } from './session.js';
+import { dataOf, explain } from './session.js';
 
 /** The message that is being written. */
 let draft;
@@ -31,10 +31,39 @@ export function openForm(view, mailbox, original, kind) {
   }
   form.hidden = false;
   byId('mail-form-title').focus();
+  void showFiles(draft);
+}
+
+/** Offers the files of the open room. */
+async function showFiles(mine) {
+  const { room, session } = mine.view;
+  byId('mail-files-title').textContent = `Files from ${room.name}`;
+  const list = byId('mail-files');
+  list.replaceChildren(el('p', { className: 'note', textContent: 'Loading' }));
+  let shown;
+  try {
+    const { items } = await dataOf(
+      session.start('mail-send').drive.GET('/v1/rooms/{id}/files', {
+        params: { path: { id: room.id }, query: { limit: 20 } },
+      }),
+    );
+    shown = items.map(({ id, name }) =>
+      el('label', {}, el('input', { type: 'checkbox', name: 'file', value: id }), ` ${name}`),
+    );
+    if (!shown.length) {
+      shown = [
+        el('p', { className: 'note', textContent: 'None yet. The Drive tab can save two.' }),
+      ];
+    }
+  } catch (error) {
+    // The email can still be sent without files.
+    shown = [el('p', { className: 'note', textContent: explain(error) })];
+  }
+  if (draft === mine) list.replaceChildren(...shown);
 }
 
 /** Your text is text, also in HTML. The original was cleaned, and mail cleans everything again. */
-function toBody({ original, kind, clientId }, { to, subject, text }) {
+function toBody({ original, kind, clientId }, { to, subject, text }, files) {
   const body = {
     clientId,
     to: to
@@ -43,6 +72,8 @@ function toBody({ original, kind, clientId }, { to, subject, text }) {
       .filter(({ address }) => address),
     subject,
     text,
+    // Only the references. Mail loads the files from drive, with the token of this person.
+    attachments: files.map((id) => ({ type: 'drive.file', id })),
   };
   if (!original) return body;
   const [sender] = original.from;
@@ -85,7 +116,7 @@ function describe({ state, savedToSent, rejected }) {
 }
 
 /** Your application can use the same steps with its own form. `onSent` loads the list again. */
-export function prepareForm(explain, onSent) {
+export function prepareForm(onSent) {
   const [form, fields] = [byId('mail-form'), byId('mail-fields')];
   const [status, button] = [byId('mail-form-status'), form.querySelector('[type=submit]')];
   byId('mail-cancel').addEventListener('click', () => {
@@ -97,7 +128,8 @@ export function prepareForm(explain, onSent) {
     const mine = draft;
     if (!mine || button.disabled) return;
     // Repeated requests must be the same, so the fields cannot change until the result is known.
-    mine.body ??= toBody(mine, Object.fromEntries(new FormData(form)));
+    const entries = new FormData(form);
+    mine.body ??= toBody(mine, Object.fromEntries(entries), entries.getAll('file'));
     fields.disabled = true;
     button.disabled = true;
     status.textContent = 'Sending';

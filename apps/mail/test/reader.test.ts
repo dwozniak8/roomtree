@@ -1,8 +1,8 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, expect, test } from 'vitest';
 import { createPlaces } from '../src/places.js';
-import { createReader, HEADER_BYTES } from '../src/reader.js';
+import { createReader, HEADER_BYTES, placeOf } from '../src/reader.js';
 
 const reader = createReader();
 afterAll(() => reader.close());
@@ -327,6 +327,47 @@ test('a crafted header is read quickly', async () => {
   expect(performance.now() - started).toBeLessThan(5_000);
 }, 60_000);
 
+/** Lets the service see what a thread did only after the time limit, as a busy computer can. */
+async function pauseUntilLate(limitMs: number): Promise<void> {
+  await setImmediate();
+  const end = performance.now() + limitMs + 100;
+  while (performance.now() < end);
+}
+
+test('a message that is ready right at the time limit does no harm to the next one', async () => {
+  const limitMs = 2_000;
+  const reader = createReader({ limitMs });
+  const message = Buffer.from('Content-Type: text/plain\r\n\r\nhi');
+  const content = () => reader.content(message, false);
+  // It takes long enough that its answer never comes before the pause.
+  const page = Buffer.from(`Content-Type: text/html\r\n\r\n${fill('<p>x</p>', MB / 2)}`);
+  for (let round = 0; round < 3; round++) {
+    // Now a thread is ready.
+    expect((await content()).text).toBe('hi\n');
+    const late = reader.content(page, false);
+    await pauseUntilLate(limitMs);
+    await expect(late).rejects.toMatchObject({ code: 'message_too_large' });
+    expect((await content()).text).toBe('hi\n');
+  }
+  await reader.close();
+}, 30_000);
+
+test('running out of memory right at the time limit does not stop the service', async () => {
+  const limitMs = 3_000;
+  const reader = createReader({ limitMs, heapMb: 24 });
+  const content = (text: string) =>
+    reader.content(Buffer.from(`Content-Type: text/html\r\n\r\n${text}`), false);
+  const page = fill('<p>x</p>', 25 * MB);
+  expect((await content('hi')).html).toBe('hi\n');
+  const late = content(page);
+  await pauseUntilLate(limitMs);
+  await expect(late).rejects.toMatchObject({ code: 'message_too_large' });
+  // An error of the thread that nobody handles would be reported now, and fail the run.
+  await sleep(500);
+  expect((await content('hi')).html).toBe('hi\n');
+  await reader.close();
+}, 30_000);
+
 test('running out of memory or time ends only that message', async () => {
   const small = createReader({ heapMb: 24, limitMs: 60_000 });
   const page = fill('<p>x</p>', 25 * MB);
@@ -357,3 +398,16 @@ test('requests beyond the waiting line are refused', async () => {
   expect(new Set(codes)).toEqual(new Set(['read', 'service_unavailable']));
   await busy.close();
 }, 60_000);
+
+test('an error is described by its place, without a text that may be private', () => {
+  const secret = 'ada@example.com\n    at secret (/secret.js:1:2)';
+  const place = placeOf(new TypeError(secret));
+  expect(place).toMatch(/^TypeError at reader\.test\.ts:\d+:\d+/);
+  expect(place).not.toMatch(/ada|secret/);
+  // A stack is written when it is read first, so this one keeps the old text.
+  const changed = new Error(secret);
+  expect(changed.stack).toContain('ada');
+  changed.message = 'x';
+  expect(placeOf(changed)).toBe('Error');
+  expect(placeOf(secret)).toBe('not an error');
+});

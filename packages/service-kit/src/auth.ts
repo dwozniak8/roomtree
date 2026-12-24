@@ -62,7 +62,7 @@ export function addAuthentication(app: FastifyInstance, db: Database, config: Co
       actors.set(request, { kind: 'server' });
       return;
     }
-    const token = authorization?.match(/^Bearer +(\S+)$/i)?.[1];
+    const token = bearerOf(request);
     if (!token || access === 'server') throw new HttpError('credentials_required');
     request.identity = await resolveIdentity(db, await verifyToken(token));
     actors.set(request, request.identity.actor);
@@ -74,6 +74,19 @@ export function identityOf(request: FastifyRequest): Identity {
   if (!request.identity) throw new Error('The route does not require a user token');
   return request.identity;
 }
+
+/**
+ * The token on a route with `access: 'user'`, for calling another service as the same person. Keep it
+ * out of logs and errors, and send it only to an address from the configuration.
+ */
+export function tokenOf(request: FastifyRequest): string {
+  const token = bearerOf(request);
+  if (!token) throw new Error('The route does not require a user token');
+  return token;
+}
+
+const bearerOf = ({ headers }: FastifyRequest) =>
+  headers.authorization?.match(/^Bearer +(\S+)$/i)?.[1];
 
 function isServerKey(key: string, hashes: Buffer[]): boolean {
   const actual = createHash('sha256').update(key).digest();

@@ -125,6 +125,9 @@ importers:
       '@roomtree/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@roomtree/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@roomtree/service-kit':
         specifier: workspace:*
         version: link:../../packages/service-kit
@@ -149,6 +152,9 @@ importers:
       p-limit:
         specifier: 7.3.3
         version: 7.3.3
+      piscina:
+        specifier: 5.4.0
+        version: 5.4.0
       postal-mime:
         specifier: 4.3.0
         version: 4.3.0
@@ -158,9 +164,6 @@ importers:
       tarn:
         specifier: 3.1.2
         version: 3.1.2
-      tinypool:
-        specifier: 2.2.0
-        version: 2.2.0
       uuid:
         specifier: 14.0.3
         version: 14.0.3
@@ -168,9 +171,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@roomtree/sdk':
+      '@roomtree/drive':
         specifier: workspace:*
-        version: link:../../packages/sdk
+        version: link:../drive
       '@roomtree/testing':
         specifier: workspace:*
         version: link:../../packages/testing
@@ -2057,6 +2060,10 @@ packages:
     resolution: {integrity: sha512-bk1ZMTwG/Vymx+zPoa28MhNzucFvXJWp3csrSuxuHPSMeUettaCoQ5Jvg07mtC4JGNpcfTwz41oVCnNgBK9+vA==}
     hasBin: true
 
+  piscina@5.4.0:
+    resolution: {integrity: sha512-1CVhhataj2SN7dZ+PNzZg1ywuv+Rg36OIBdoXj3egXOaV88w761lP5XCJkRhGkSoSRh4CMajYNqPIVyOcPFDhA==}
+    engines: {node: '>=20.x'}
+
   playwright-core@1.66.1:
     resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
@@ -2292,10 +2299,6 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
-  tinypool@2.2.0:
-    resolution: {integrity: sha512-jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ==}
-    engines: {node: ^20.0.0 || >=22.0.0}
-
   tmp@0.2.7:
     resolution: {integrity: sha512-e0votIpp4Uo2AJYSzVHV6xCcawuiez3DzqDAbrTc3YxBkplN6e+dM13ZeIcZnDg/QpSuU2zfZ3rzwY8ukEnaXw==}
     engines: {node: '>=14.14'}
@@ -2479,6 +2482,9 @@ packages:
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
+ignoredOptionalDependencies:
+  - '@napi-rs/nice'
 
 snapshots:
 
@@ -3964,6 +3970,8 @@ snapshots:
       sonic-boom: 4.2.1
       thread-stream: 4.2.1
 
+  piscina@5.4.0: {}
+
   playwright-core@1.66.1: {}
 
   pluralize@8.0.0: {}
@@ -4251,8 +4259,6 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
-
-  tinypool@2.2.0: {}
 
   tmp@0.2.7: {}
 

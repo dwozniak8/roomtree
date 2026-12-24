@@ -271,6 +271,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/v1/mailboxes/{id}/messages/{messageId}/attachments/{partId}/save': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Save an attachment as a new file in a room of drive */
+    post: operations['saveMailAttachment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -444,6 +461,11 @@ export interface components {
         reason: string | null;
       }[];
     };
+    Attachment: {
+      /** @description The service and the kind of thing, such as `drive.file` */
+      type: string;
+      id: string;
+    };
   };
   responses: never;
   parameters: never;
@@ -462,6 +484,7 @@ export type MailMessageSummary = components['schemas']['MailMessageSummary'];
 export type MailAttachment = components['schemas']['MailAttachment'];
 export type MailMessage = components['schemas']['MailMessage'];
 export type MailSend = components['schemas']['MailSend'];
+export type Attachment = components['schemas']['Attachment'];
 export type $defs = Record<string, never>;
 export interface operations {
   getMe: {
@@ -1287,6 +1310,15 @@ export interface operations {
           answers?: string;
           /** @description ID of the message in the same mailbox whose attachments are sent along */
           forwards?: string;
+          /**
+           * @description Files from drive, such as `{ "type": "drive.file", "id": "…" }`
+           * @default []
+           */
+          attachments?: {
+            /** @description The service and the kind of thing, such as `drive.file` */
+            type: string;
+            id: string;
+          }[];
         };
       };
     };
@@ -1485,6 +1517,48 @@ export interface operations {
         };
         content: {
           'application/octet-stream': unknown;
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  saveMailAttachment: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        messageId: string;
+        partId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** Format: uuid */
+          roomId: string;
+          /** @description Null or missing for the top of the room */
+          folderId?: string | null;
+        };
+      };
+    };
+    responses: {
+      /** @description The new file, ready for `attachments` */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Attachment'];
         };
       };
       /** @description Error */

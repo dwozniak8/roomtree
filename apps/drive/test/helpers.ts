@@ -24,6 +24,12 @@ type Content = string | Buffer | ReadableStream;
 export const sha256 = (content: string | Buffer) =>
   createHash('sha256').update(content).digest('hex');
 
+/** What the services of one installation have in common. */
+export interface Installation {
+  coreUrl: string;
+  issuer: Issuer;
+}
+
 export interface TestOptions {
   env?: NodeJS.ProcessEnv;
   /** Puts something between drive and the storage. */
@@ -56,7 +62,8 @@ export async function driveEnvironment(env: NodeJS.ProcessEnv = {}) {
     S3_BUCKET: `test-${randomUUID()}`,
     ...env,
   };
-  return { variables, core, db, issuer };
+  const installation: Installation = { coreUrl, issuer };
+  return { variables, core, db, issuer, installation };
 }
 
 /** The drive service on its own databases and bucket, with shortcuts for calling it. */
@@ -66,7 +73,7 @@ export async function testDrive({
   idleMs,
   connectionTimeoutMs,
 }: TestOptions = {}) {
-  const { variables, core, db, issuer } = await driveEnvironment(env);
+  const { variables, core, db, issuer, installation } = await driveEnvironment(env);
   const config = loadConfig(variables, { ownDatabase: true, variables: driveVariables });
   const connected = await connect(config);
   const storage = wrap(connected.storage);
@@ -167,6 +174,8 @@ export async function testDrive({
   return {
     /** The OpenAPI document as YAML. */
     document: () => app.swagger({ yaml: true }),
+    /** For another service, which then has the same people and rooms. */
+    installation,
     port,
     db,
     storage,
@@ -175,6 +184,7 @@ export async function testDrive({
     local,
     server,
     space,
+    person,
     send,
     upload,
     /** Handles the waiting events of core, as the running service does every second. */

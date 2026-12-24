@@ -1,4 +1,4 @@
-import { checkResponse, credentials, type RoomtreeOptions } from './client.js';
+import { checkResponse, credentials, keepRequest, type RoomtreeOptions } from './client.js';
 import type { File, Problem } from './drive-schema.js';
 
 /** Statuses after which a request is repeated. */
@@ -37,7 +37,8 @@ export async function sendContent(
   // Only XMLHttpRequest reports the progress of an upload.
   const response = XMLHttpRequest
     ? await sendWithXhr(new XMLHttpRequest(), url, headers, content, { signal, onProgress })
-    : await (options.fetch ?? fetch)(
+    : await sendWithFetch(
+        options.fetch ?? fetch,
         new Request(url, {
           method: 'PUT',
           headers,
@@ -51,6 +52,15 @@ export async function sendContent(
   if (!checked.ok) return { error: body as Problem };
   onProgress(content.size);
   return { data: body as File };
+}
+
+async function sendWithFetch(
+  send: (request: Request) => Promise<Response>,
+  request: Request,
+): Promise<Response> {
+  const response = await send(request);
+  keepRequest(request, response);
+  return response;
 }
 
 function sendWithXhr(
