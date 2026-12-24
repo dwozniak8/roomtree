@@ -184,9 +184,9 @@ Status 404. The mailbox does not exist, belongs to another person or space, or t
 
 ## mailbox_unavailable
 
-Status 503. The mail server refuses the stored password, or none of the keys in `MAIL_ENCRYPTION_KEYS` can decrypt it. The log names the mailbox. After a refusal the service waits a minute before it tries the same password again.
+Status 503. The mail server refuses the stored password, or none of the keys in `MAIL_ENCRYPTION_KEYS` can decrypt it. The log names the mailbox. After a refusal the service waits before it tries the same password again: 5 seconds at first, and up to 5 minutes after many refusals.
 
-**What to do:** Save the current password with `PATCH /v1/mailboxes/{id}`. If it affects every mailbox, check [the keys](mail.md#replace-the-encryption-key).
+**What to do:** Save the current password with `PATCH /v1/mailboxes/{id}`, which is tried at once. If it affects every mailbox, check [the keys](mail.md#replace-the-encryption-key).
 
 ## membership_not_found
 

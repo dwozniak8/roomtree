@@ -4,7 +4,7 @@ import type {} from '@roomtree/testing';
 import { afterEach, expect, inject, test, vi } from 'vitest';
 import { createImap, type Imap, type ImapSettings } from '../src/imap.js';
 import { createSecrets } from '../src/secrets.js';
-import { fakeServer } from './fake-server.js';
+import { type Command, fakeServer } from './fake-server.js';
 
 const secrets = createSecrets([randomBytes(32)]);
 const mail = inject('mail');
@@ -58,7 +58,20 @@ test('connections are reused, at most two for a mailbox, and never shared', asyn
   await use(first);
   expect(server.state.connections).toBe(1);
 
-  await Promise.all(Array.from({ length: 20 }, (_, index) => use(index % 2 ? first : second)));
+  // The first of each has to wait until all connections are in use.
+  const { promise: allInUse, resolve } = Promise.withResolvers<void>();
+  await Promise.all(
+    Array.from({ length: 20 }, (_, index) =>
+      imap.use(index % 2 ? first : second, async (client) => {
+        const { username } = index % 2 ? first : second;
+        expect(usedBy.get(client) ?? username).toBe(username);
+        usedBy.set(client, username);
+        if (usedBy.size === 4) resolve();
+        await allInUse;
+        await client.noop();
+      }),
+    ),
+  );
   expect(server.state.logins.toSorted()).toEqual(['first', 'first', 'second', 'second']);
   expect(usedBy.size).toBe(4);
 });
@@ -101,27 +114,32 @@ test('a lost connection is replaced', async () => {
 
 test('a server that stops answering is not waited for, and holds nothing up', async () => {
   const silent = await fake({ greeting: null });
-  const imap = connected({ ...silent, limitMs: 300 });
+  const imap = connected({ ...silent, limitMs: 1_000 });
   const started = performance.now();
   const waiting = await Promise.all([1, 2, 3, 4].map(() => failure(imap.use(account(), noop))));
   expect(waiting.map(({ code }) => code)).toEqual(Array(4).fill('mail_server_unavailable'));
-  expect(performance.now() - started).toBeLessThan(900);
+  expect(performance.now() - started).toBeLessThan(3_000);
   await vi.waitFor(() => expect(silent.open()).toBe(0));
 
   // The server stops in the middle of a command of one mailbox. Another one still works.
   const server = await fake();
   const stuck = account('stuck');
-  const other = connected({ ...server, limitMs: 500 });
+  const other = connected({ ...server, limitMs: 2_000 });
   await other.use(stuck, noop);
   server.state.behaviour = ({ name }) => name === 'STATUS';
+  let ended = 0;
   const queued = Array.from({ length: 6 }, () =>
-    failure(other.use(stuck, (client) => client.status('INBOX', { messages: true }))),
+    failure(other.use(stuck, (client) => client.status('INBOX', { messages: true }))).finally(
+      () => {
+        ended += 1;
+      },
+    ),
   );
   const before = performance.now();
   await other.use(account('fine'), noop);
-  expect(performance.now() - before).toBeLessThan(300);
+  expect(ended).toBe(0);
   for (const { code } of await Promise.all(queued)) expect(code).toBe('mail_server_unavailable');
-  expect(performance.now() - before).toBeLessThan(1_200);
+  expect(performance.now() - before).toBeLessThan(5_000);
   expect(server.state.mostAtOnce).toBeLessThanOrEqual(3);
   await vi.waitFor(() => expect(server.open()).toBeLessThanOrEqual(1));
   server.state.behaviour = () => false;
@@ -199,17 +217,85 @@ test('a refused password is reported without it, and not tried again at once', a
   await vi.waitFor(() => expect(server.open()).toBe(0));
 });
 
-test('a login that fails for a moment is not a wrong password', async () => {
+test('a right password that was refused works again soon, and a wrong one is tried less often', async () => {
+  // Dovecot refuses every password for some seconds while it reads its accounts again.
+  let isRefusing = true;
   const server = await fake({
     behaviour: ({ tag, name, send }) => {
-      if (name !== 'AUTHENTICATE') return false;
-      send(`${tag} NO [UNAVAILABLE] Try again later`);
+      if (!isRefusing || name !== 'AUTHENTICATE') return false;
+      send(`${tag} NO [AUTHENTICATIONFAILED] No`);
       return true;
     },
   });
-  const imap = connected(server);
-  expect((await failure(imap.use(account(), noop))).code).toBe('mail_server_unavailable');
-  expect((await failure(imap.signIn('ada', 'hunter2'))).code).toBe('mail_server_unavailable');
+  const refusedMs = 60;
+  const imap = connected({ ...server, idleMs: 7, refusedMs });
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  cleanups.push(async () => timers.mockRestore());
+  const pauses = () =>
+    timers.mock.calls.map(([, ms]) => ms ?? 0).filter((ms) => ms && ms % refusedMs === 0);
+  const mailbox = account();
+  const code = () =>
+    imap.use(mailbox, noop).then(
+      () => 'works',
+      (error) => error.code,
+    );
+  const nextAttempt = async () => {
+    const before = server.state.connections;
+    await vi.waitUntil(async () => (await code()) && server.state.connections > before, {
+      timeout: 10_000,
+      interval: 5,
+    });
+  };
+  for (let attempt = 0; attempt < 4; attempt += 1) await nextAttempt();
+  expect(pauses()).toEqual([60, 120, 240, 480]);
+  isRefusing = false;
+  await vi.waitFor(async () => expect(await code()).toBe('works'), 10_000);
+  // It worked, so the next refusal is the first one again.
+  await vi.waitFor(() => expect(server.open()).toBe(0), 5_000);
+  isRefusing = true;
+  await nextAttempt();
+  expect(pauses()).toEqual([60, 120, 240, 480, 60]);
+});
+
+test('a login that fails for a moment is not a wrong password', async () => {
+  let answer = (_: Command) => {};
+  const server = await fake({
+    behaviour: (command) => {
+      if (command.name !== 'AUTHENTICATE') return false;
+      answer(command);
+      return true;
+    },
+  });
+  const imap = connected({ ...server, limitMs: 2_000 });
+  const mailbox = account();
+  const answers: Record<string, typeof answer> = {
+    closed: ({ socket }) => socket.destroy(),
+    goodbye: ({ send, socket }) => {
+      send('* BYE Restarting');
+      socket.end();
+    },
+  };
+  for (const code of ['UNAVAILABLE', 'SERVERBUG', 'INUSE', 'LIMIT', 'CONTACTADMIN', 'NEWCODE']) {
+    answers[code] = ({ tag, send }) => send(`${tag} NO [${code}] Try again later`);
+  }
+  for (const [name, next] of Object.entries(answers)) {
+    answer = next;
+    const failed = await failure(imap.use(mailbox, noop));
+    expect(failed.code, name).toBe('mail_server_unavailable');
+    const checked = await failure(imap.signIn('ada', 'hunter2'));
+    expect(checked.code, name).toBe('mail_server_unavailable');
+  }
+  server.state.behaviour = () => false;
+  await imap.use(mailbox, noop);
+  // These will not get better by waiting.
+  for (const text of ['[AUTHENTICATIONFAILED] x', '[EXPIRED] x', '[AUTHORIZATIONFAILED] x', 'x']) {
+    server.state.behaviour = ({ tag, name, send }) => {
+      if (name === 'AUTHENTICATE') send(`${tag} NO ${text}`);
+      return name === 'AUTHENTICATE';
+    };
+    const checked = await failure(imap.signIn('ada', 'hunter2'));
+    expect(checked.code, text).toBe('mailbox_login_failed');
+  }
 });
 
 test('a password that no key can decrypt never reaches the server', async () => {

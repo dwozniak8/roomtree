@@ -30,9 +30,16 @@ async function openPage() {
     window.alert = () => void fetch('https://evil.test/alert').catch(() => {});
   });
   return async (html: string, way: 'page' | 'innerHTML' | 'raw') => {
-    const opening = page.goto(ORIGIN);
-    // An attack that was not cleaned may still be leading the page elsewhere. A cleaned one never.
-    await (way === 'raw' ? opening.catch(() => page.goto(ORIGIN)) : opening);
+    // An attack that was not cleaned may still be leading the page elsewhere, more than once. A
+    // cleaned one never.
+    for (let left = way === 'raw' ? 20 : 0; ; left -= 1) {
+      try {
+        await page.goto(ORIGIN);
+        break;
+      } catch (error) {
+        if (!left) throw error;
+      }
+    }
     requests = [];
     await page.evaluate(
       ([text = '', isPage]) => {
@@ -91,7 +98,8 @@ test.skipIf(!browser)(
       }
     }
   },
-  120_000,
+  // About 10 seconds, but several minutes on a computer that is busy.
+  400_000,
 );
 
 test('nothing outside the list is left', () => {

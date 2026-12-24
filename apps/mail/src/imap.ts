@@ -9,14 +9,21 @@ const LIMIT_MS = 30_000;
 /** Mail servers limit the connections of a mailbox. Every replica takes this many. */
 const CONNECTIONS = 2;
 const IDLE_MS = 60_000;
-/** Servers block addresses that try wrong passwords again and again, and we have only one. */
-const REFUSED_MS = 60_000;
+/**
+ * Servers block addresses that try wrong passwords again and again, and we have only one. So the
+ * pause doubles after each refusal. The first is short, because a server that reads its accounts
+ * again can refuse the right password for some seconds.
+ */
+const REFUSED_MS = 5_000;
+const MAX_REFUSED_MS = 5 * 60_000;
 /** What an answer can have besides the text of a message: folders, numbers and structures. */
 const OTHER_BYTES = 16 * 1024 * 1024;
 /** Each takes about a hundred bytes of memory. Enough for a message of several thousand parts. */
 const TOKENS = 200_000;
-/** The login failed, but the password may still be right (RFC 5530). */
+/** The command failed, but may work later (RFC 5530). */
 const TEMPORARY = ['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG', 'CONTACTADMIN'];
+/** Only these say something about the password. Old servers send no code. */
+const WRONG_PASSWORD = ['', 'AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED'];
 
 const TOO_LARGE = [
   'BodyStructureTooLarge',
@@ -36,6 +43,7 @@ export interface ImapSettings {
   ca?: string | undefined;
   limitMs?: number | undefined;
   idleMs?: number | undefined;
+  refusedMs?: number | undefined;
 }
 
 /** A mailbox as it is stored: its password is encrypted. */
@@ -60,10 +68,12 @@ interface Connections {
   pool: Pool<ImapFlow>;
   account: Account;
   isRefused: boolean;
+  /** Refusals since the password worked for the last time. */
+  refusals: number;
 }
 
 export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
-  const { limitMs = LIMIT_MS, idleMs = IDLE_MS } = settings;
+  const { limitMs = LIMIT_MS, idleMs = IDLE_MS, refusedMs = REFUSED_MS } = settings;
   const mailboxes = new Map<string, Connections>();
   const timers = new Set<NodeJS.Timeout>();
 
@@ -75,6 +85,7 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
     const connections: Connections = {
       account,
       isRefused: false,
+      refusals: 0,
       pool: new Pool<ImapFlow>({
         min: 0,
         max: CONNECTIONS,
@@ -100,21 +111,22 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
     return connections;
   }
 
-  /** Forgets a mailbox without connections. */
+  /** Forgets a mailbox without connections, unless its password was refused. */
   function tidy(connections: Connections): void {
-    const { pool, account, isRefused } = connections;
-    if (isRefused || !pool.isEmpty() || mailboxes.get(account.id) !== connections) return;
+    const { pool, account, refusals } = connections;
+    if (refusals || !pool.isEmpty() || mailboxes.get(account.id) !== connections) return;
     mailboxes.delete(account.id);
     end(connections);
   }
 
   function refuse(connections: Connections): void {
     connections.isRefused = true;
+    const pause = Math.min(refusedMs * 2 ** connections.refusals, MAX_REFUSED_MS);
+    connections.refusals += 1;
     const timer = setTimeout(() => {
       timers.delete(timer);
       connections.isRefused = false;
-      tidy(connections);
-    }, REFUSED_MS);
+    }, pause);
     timers.add(timer);
   }
 
@@ -128,6 +140,7 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
       let client: ImapFlow | undefined;
       try {
         client = await acquiring.promise;
+        connections.refusals = 0;
         const result = await until(deadline, work(client));
         // Most commands then return an empty result instead of failing.
         if (!isUsable(client)) throw failures.get(client) ?? new Error();
@@ -230,7 +243,7 @@ function until<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 
 function isWrongPassword(error: unknown): boolean {
   const { authenticationFailed, serverResponseCode } = error as ImapFlowError;
-  return authenticationFailed === true && !TEMPORARY.includes(serverResponseCode ?? '');
+  return authenticationFailed === true && WRONG_PASSWORD.includes(serverResponseCode ?? '');
 }
 
 /** Whether the server understood a command and refused it for good, as for a missing folder. */
