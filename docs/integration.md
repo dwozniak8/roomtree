@@ -103,7 +103,7 @@ const token = await new SignJWT({ name: 'Ada', roomId: 'acme', role: 'member' })
 
 Serve your public keys as a JWKS, a JSON list of public keys, and set `JWT_JWKS_URL` to its
 address. Give every key a `kid`, a name for the key, and put the same `kid` in the header of the
-tokens it signs. [The example backend](../examples/backend/server.js#L9-L12) shows how to build a
+tokens it signs. [The example backend](../examples/backend/server.js#L13-L16) shows how to build a
 JWKS.
 
 If you have a single key that rarely changes, set `JWT_PUBLIC_KEY` to the text of `public.pem`

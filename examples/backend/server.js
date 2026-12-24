@@ -1,7 +1,11 @@
-// An example only. The /token route signs a token for anyone who asks, so do not deploy this server.
+// WARNING: an example only. The /token route signs a token for anyone who asks, without a login.
+// Never deploy this server, and never let anyone but yourself reach it.
 import { createServer } from 'node:http';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import sirv from 'sirv';
 
+// The example page. Your own frontend has its own way to be served.
+const servePage = sirv('page', { etag: true, maxAge: 0 });
 const issuer = process.env.ISSUER ?? 'http://localhost:3710';
 
 // Generated at every start, which signs everyone out. Keep your real key in a secret store.
@@ -31,7 +35,7 @@ function send(response, statusCode, body) {
   response.end(body);
 }
 
-async function route(response, url) {
+async function route(request, response, url) {
   const { pathname, searchParams } = url;
   if (pathname === '/.well-known/jwks.json') {
     response.setHeader('content-type', 'application/json');
@@ -45,7 +49,11 @@ async function route(response, url) {
     response.end(await issueToken({ user, room, role }));
     return;
   }
-  send(response, pathname === '/token' ? 400 : 404, 'Use /token?user=ada&room=acme&role=member\n');
+  if (pathname === '/token') {
+    send(response, 400, 'Use /token?user=ada&room=acme&role=member\n');
+    return;
+  }
+  servePage(request, response, () => send(response, 404, 'Not found\n'));
 }
 
 const server = createServer((request, response) => {
@@ -56,7 +64,7 @@ const server = createServer((request, response) => {
     send(response, 400, 'The address cannot be parsed\n');
     return;
   }
-  route(response, url).catch((error) => {
+  route(request, response, url).catch((error) => {
     console.error(error);
     send(response, 500, 'Internal error\n');
   });

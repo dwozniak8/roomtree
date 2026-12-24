@@ -70,8 +70,8 @@ services:
         CORE_DATABASE_URL: *database
         JWT_ISSUER: http://localhost:3710
         JWT_JWKS_URL: http://backend:3710/.well-known/jwks.json
-        # The origin of your frontend.
-        CORS_ORIGINS: http://localhost:5173
+        # The origins of the example page and of your own frontend.
+        CORS_ORIGINS: http://localhost:3710,http://localhost:5173
         # Optional: a hash of your server key, see docs/integration.md.
         SERVER_KEY_HASHES: ${SERVER_KEY_HASHES:-}
     ports:
@@ -150,9 +150,12 @@ services:
       interval: 1s
       retries: 60
 
-  # Stands in for your own backend, which signs in users and issues their tokens.
+  # Stands in for your own backend, which signs in users and issues their tokens. It also serves the
+  # example page. WARNING: it gives a token to anyone who asks, so keep its port on 127.0.0.1.
   backend:
-    build: backend
+    build:
+      context: ..
+      dockerfile: examples/backend/Dockerfile
     environment:
       ISSUER: http://localhost:3710
       # Listens on all interfaces inside the container; the port is published only on 127.0.0.1.
