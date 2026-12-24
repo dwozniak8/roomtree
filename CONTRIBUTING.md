@@ -15,13 +15,14 @@ pnpm test
 The tests start PostgreSQL and two storages in containers, so Docker must be running. A few tests of
 `drive` use Google Chrome, and are skipped when it is not installed.
 
-| Command          | What it does                                                  |
-| ---------------- | ------------------------------------------------------------- |
-| `pnpm check`     | checks formatting and code style with Biome                   |
-| `pnpm fix`       | fixes what Biome can fix; on commit, only in staged files     |
-| `pnpm typecheck` | checks types                                                  |
-| `pnpm test`      | builds everything and runs all tests                          |
-| `pnpm generate`  | updates the OpenAPI documents and the SDK after an API change |
+| Command             | What it does                                                           |
+| ------------------- | ---------------------------------------------------------------------- |
+| `pnpm check`        | checks formatting and code style with Biome                            |
+| `pnpm fix`          | fixes what Biome can fix; on commit, only in staged files              |
+| `pnpm typecheck`    | checks types                                                           |
+| `pnpm test`         | builds everything and runs all tests                                   |
+| `pnpm generate`     | updates the OpenAPI documents and the SDK after an API change          |
+| `pnpm test:example` | plays the example page in Chrome; [start it](examples/README.md) first |
 
 ## Before you open a pull request
 
