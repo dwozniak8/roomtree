@@ -1,9 +1,17 @@
-import { type Actor, authorize, type Database, type Page, readableRooms } from '@roomtree/core';
+import {
+  type Actor,
+  authorize,
+  type Database,
+  fitting,
+  jsonSize,
+  type Page,
+  readableRooms,
+} from '@roomtree/core';
 import { findReadable, HttpError, normalizeAttachment } from '@roomtree/service-kit';
 import { and, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid } from 'uuid';
 import { attachments, tasks } from './schema.js';
-import { type Databases, type Reference, selectTasks, type Task } from './tasks.js';
+import { type Databases, fields, type Reference, selectTasks, type Task } from './tasks.js';
 
 type User = Extract<Actor, { kind: 'user' }>;
 
@@ -42,24 +50,50 @@ export async function listTasks(
   return readPage(db, await readableRooms(core, actor), actor, query);
 }
 
-/** Those of the tasks that exist and are accessible, in the order of `ids`. */
+/**
+ * Those of the tasks that exist and are accessible, in the order of `ids`. When they are too large
+ * together for a page, the rest is loaded only after `waitForTurn`.
+ */
 export async function getTasks(
   { core, db }: Databases,
   actor: Actor,
   ids: string[],
+  waitForTurn: () => Promise<void>,
 ): Promise<Task[]> {
   const readable = await findReadable(core, actor, ids, (known) =>
     db.select({ id: tasks.id, roomId: tasks.roomId }).from(tasks).where(inArray(tasks.id, known)),
   );
   if (!readable.length) return [];
-  return loadTasks(db, sql`select * from unnest(${sql.param(readable)}::uuid[]) with ordinality`);
+  const { items, more } = await loadTasks(db, inOrder(readable), readable.length);
+  if (!more) return items;
+  await waitForTurn();
+  const rest = readable.slice(readable.indexOf(items.at(-1)?.id as string) + 1);
+  const loaded = new Map(
+    (await selectTasks(db).where(inArray(tasks.id, rest))).map((task) => [task.id, task]),
+  );
+  return [...items, ...rest.flatMap((id) => loaded.get(id) ?? [])];
 }
 
-/** Loads tasks in a given order. `chosen` is a query for their IDs and ranks. */
-const loadTasks = (db: Database, chosen: SQL): Promise<Task[]> =>
-  selectTasks(db)
-    .innerJoin(sql`(${chosen}) as chosen(id, rank)`, sql`chosen.id = ${tasks.id}`)
-    .orderBy(sql`chosen.rank`);
+const inOrder = (ids: string[]) => sql`select * from unnest(${uuids(ids)}) with ordinality`;
+
+const size = sql`${jsonSize(tasks)} + coalesce((
+  select sum(${jsonSize(attachments)}) from ${attachments} where ${attachments.taskId} = ${tasks.id}
+), 0)`;
+
+/** Loads the first tasks of a query for IDs and ranks, as many as a page can have. */
+async function loadTasks(
+  db: Database,
+  candidates: SQL,
+  limit: number,
+): Promise<{ items: Task[]; more: boolean }> {
+  const chosen = fitting(tasks, candidates, size, limit);
+  const rows = await db
+    .select({ ...fields, more: chosen.more })
+    .from(tasks)
+    .innerJoin(chosen.query, eq(chosen.id, tasks.id))
+    .orderBy(chosen.rank);
+  return { items: rows.map(({ more, ...task }) => task), more: rows.at(-1)?.more ?? false };
+}
 
 function filterOf(actor: Actor, { state, assigneeId, cursor }: TaskQuery): SQL | undefined {
   if (assigneeId === 'me' && actor.kind === 'server') {
@@ -93,14 +127,14 @@ async function readPage(
   const matching = attachment
     ? withOneOf(attachment.map(normalizeAttachment), rooms, filter)
     : newestOfEach(rooms, filter, order, limit + 1);
-  const rows = await loadTasks(
+  const { items, more } = await loadTasks(
     db,
     sql`select ${tasks.id}, row_number() over (order by ${order})
       from (${matching}) as tasks order by ${order} limit ${limit + 1}`,
+    limit,
   );
-  const items = rows.slice(0, limit);
   const last = items.at(-1);
-  if (rows.length <= limit || !last) return { items, nextCursor: null };
+  if (!more || !last) return { items, nextCursor: null };
   return { items, nextCursor: isByTime(state) ? `${last.doneAt?.getTime()}_${last.id}` : last.id };
 }
 

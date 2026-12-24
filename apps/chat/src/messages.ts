@@ -6,8 +6,10 @@ import {
   createChild,
   type Database,
   type Db,
+  fitting,
   getRoom,
   getUser,
+  jsonSize,
   type Page,
   type Role,
   type Room,
@@ -176,14 +178,36 @@ export async function getMessage(dbs: Databases, actor: Actor, id: string): Prom
   return (await authorizeMessage(dbs, actor, id, 'viewer')).message;
 }
 
+const size = sql`${jsonSize(messages)} + coalesce((
+  select sum(octet_length(to_json(${mentions.userId})::text)) from ${mentions}
+  where ${mentions.messageId} = ${messages.id}
+), 0)`;
+
+/** Loads the first messages of a query for IDs and ranks, as many as a page can have. */
+async function loadMessages(
+  db: Database,
+  candidates: SQL,
+  limit: number,
+): Promise<{ items: Message[]; more: boolean }> {
+  const chosen = fitting(messages, candidates, size, limit);
+  const rows = await db
+    .select({ ...fields, more: chosen.more })
+    .from(messages)
+    .innerJoin(chosen.query, eq(chosen.id, messages.id))
+    .orderBy(chosen.rank);
+  return { items: rows.map(({ more, ...message }) => message), more: rows.at(-1)?.more ?? false };
+}
+
 /**
  * Those of the messages that exist and are accessible, in the order of `ids`. A deleted one is
- * among them without its content, as in the history.
+ * among them without its content, as in the history. When they are too large together for a page,
+ * the rest is loaded only after `waitForTurn`.
  */
 export async function getMessages(
   { core, db }: Databases,
   actor: Actor,
   ids: string[],
+  waitForTurn: () => Promise<void>,
 ): Promise<Message[]> {
   const readable = await findReadable(core, actor, ids, (known) =>
     db
@@ -192,8 +216,13 @@ export async function getMessages(
       .where(inArray(messages.id, known)),
   );
   if (!readable.length) return [];
-  const found = await select(db).where(inArray(messages.id, readable));
-  return readable.flatMap((id) => found.filter((message) => message.id === id));
+  const candidates = sql`select * from unnest(${sql.param(readable)}::uuid[]) with ordinality`;
+  const { items, more } = await loadMessages(db, candidates, readable.length);
+  if (!more) return items;
+  await waitForTurn();
+  const rest = readable.slice(readable.indexOf(items.at(-1)?.id as string) + 1);
+  const found = await select(db).where(inArray(messages.id, rest));
+  return [...items, ...rest.flatMap((id) => found.filter((message) => message.id === id))];
 }
 
 /**
@@ -326,24 +355,17 @@ export async function listMessages(
     .select({ lastNumber: roomState.lastNumber })
     .from(roomState)
     .where(eq(roomState.roomId, roomId));
-  const page = (condition: SQL | undefined, order: SQL) =>
-    select(db)
-      .where(and(eq(messages.roomId, roomId), condition))
-      .orderBy(order)
-      .limit(limit + 1);
-  const rows =
+  const [filter, order] =
     changedAfter === undefined
-      ? await page(
-          cursor !== undefined ? lt(messages.number, cursor) : undefined,
-          desc(messages.number),
-        )
-      : await page(gt(messages.changeNumber, changedAfter), asc(messages.changeNumber));
-  const items = rows.slice(0, limit);
+      ? [cursor === undefined ? undefined : lt(messages.number, cursor), desc(messages.number)]
+      : [gt(messages.changeNumber, changedAfter), asc(messages.changeNumber)];
+  const { items, more } = await loadMessages(
+    db,
+    sql`select ${messages.id}, row_number() over (order by ${order}) from ${messages}
+      where ${and(eq(messages.roomId, roomId), filter)} order by ${order} limit ${limit + 1}`,
+    limit,
+  );
   const last = items.at(-1);
   const next = changedAfter === undefined ? last?.number : last?.changeNumber;
-  return {
-    items,
-    nextCursor: rows.length > limit ? String(next) : null,
-    lastNumber: state?.lastNumber ?? 0,
-  };
+  return { items, nextCursor: more ? String(next) : null, lastNumber: state?.lastNumber ?? 0 };
 }

@@ -52,7 +52,7 @@ interface Attached extends Reference {
   addedAt: string;
 }
 
-const fields = {
+export const fields = {
   id: tasks.id,
   roomId: tasks.roomId,
   title: tasks.title,

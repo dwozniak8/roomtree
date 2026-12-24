@@ -2,9 +2,12 @@ import { type Database, DEFAULT_LIMIT } from '@roomtree/core';
 import {
   anyAttachments,
   attachment,
+  createTurns,
   HttpError,
   identityOf,
   idsQuery,
+  LARGE_LISTS,
+  LISTS,
   metadata,
   noContent,
   pageOf,
@@ -138,11 +141,13 @@ function toBody(task: Task): z.infer<typeof taskSchema> {
 
 export function taskRoutes(core: Database, db: Database): FastifyPluginAsyncZod {
   const dbs = { core, db };
+  const [waitForList, waitForLargeList] = [createTurns(LISTS), createTurns(LARGE_LISTS)];
   return async (app) => {
     app.get(
       '/v1/rooms/:id/tasks',
       {
         config: { access: 'any' },
+        preHandler: waitForList,
         schema: {
           operationId: 'listRoomTasks',
           summary: 'Tasks of a room, newest first',
@@ -184,6 +189,7 @@ export function taskRoutes(core: Database, db: Database): FastifyPluginAsyncZod 
       '/v1/tasks',
       {
         config: { access: 'any' },
+        preHandler: waitForList,
         schema: {
           operationId: 'listTasks',
           summary: 'Tasks from all rooms that the person can read, or tasks by ID',
@@ -193,10 +199,12 @@ export function taskRoutes(core: Database, db: Database): FastifyPluginAsyncZod 
           response: { 200: pageOf(taskSchema) },
         },
       },
-      async (request) => {
+      async (request, reply) => {
         const { ids, limit = DEFAULT_LIMIT, ...filters } = request.query;
         if (ids !== undefined) {
-          const items = await getTasks(dbs, request.actor, ids.split(','));
+          const items = await getTasks(dbs, request.actor, ids.split(','), () =>
+            waitForLargeList(request, reply),
+          );
           return { items: items.map(toBody), nextCursor: null };
         }
         if (!request.identity) throw new HttpError('credentials_required');

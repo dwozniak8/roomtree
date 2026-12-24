@@ -1,0 +1,186 @@
+import { connect, type Socket } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { afterEach, expect, test } from 'vitest';
+import { createTurns, type TurnOptions } from '../src/turns.js';
+import { SERVER_KEY, testApp } from './helpers.js';
+
+const closing: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of closing.splice(0).reverse()) await close();
+});
+
+const SERVER = 'server';
+/** More than the system keeps for a client that does not read. */
+const LARGE = 'x'.repeat(20 * 1024 * 1024);
+
+async function lists(options: Partial<TurnOptions> = {}) {
+  const turn = createTurns({
+    ...{ atOnce: 3, perKey: 2, queue: 8, waitMs: 10_000, sendMs: 10_000 },
+    ...options,
+  });
+  let running = 0;
+  const seen: string[] = [];
+  let hold: Promise<void> | undefined;
+  const routes: FastifyPluginAsyncZod = async (app) => {
+    app.get('/v1/list', { config: { access: 'any' }, preHandler: turn }, async (request) => {
+      seen.push(request.identity?.actor.userId ?? 'server');
+      running += 1;
+      await hold;
+      running -= 1;
+      return { text: request.headers['x-large'] ? LARGE : '' };
+    });
+  };
+  const { app, db, issuer } = await testApp({ routes });
+  closing.push(async () => {
+    await app.close();
+    await db.$client.end();
+  });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const { port } = app.server.address() as { port: number };
+  const headers = async (sub: string): Promise<Record<string, string>> => {
+    if (sub === SERVER) return { 'x-roomtree-key': SERVER_KEY };
+    const claims = { sub, name: sub, roomId: 'acme', role: 'member' };
+    return { authorization: `Bearer ${await issuer.sign(claims)}` };
+  };
+  return {
+    seen,
+    running: () => running,
+    /** Lets no list end until the returned function is called. */
+    pause: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      hold = promise;
+      return resolve;
+    },
+    get: async (sub: string) =>
+      (await fetch(`http://127.0.0.1:${port}/v1/list`, { headers: await headers(sub) })).status,
+    inject: async (sub: string) =>
+      (await app.inject({ url: '/v1/list', headers: await headers(sub) })).statusCode,
+    /** Sends requests on one connection and reads nothing. */
+    connectOnly: async (sub: string, { count = 1, large = true } = {}): Promise<Socket> => {
+      const socket = connect(port, '127.0.0.1').on('error', () => {});
+      socket.pause();
+      closing.push(() => socket.destroy());
+      const { authorization } = await headers(sub);
+      const lines = [
+        'GET /v1/list HTTP/1.1',
+        'host: test',
+        `authorization: ${authorization}`,
+        ...(large ? ['x-large: 1'] : []),
+      ];
+      socket.write(`${lines.join('\r\n')}\r\n\r\n`.repeat(count));
+      return socket;
+    },
+  };
+}
+
+test('one person has a few places, and waits while others go on', async () => {
+  const { get, inject, pause, running, seen } = await lists();
+  const goOn = pause();
+  const greedy = Array.from({ length: 6 }, () => get('ada'));
+  await expect.poll(running).toBe(2);
+  // A quarter of the line and the places: the rest is refused at once.
+  expect(await Promise.race(greedy)).toBe(503);
+  const ben = get('ben');
+  await expect.poll(running).toBe(3);
+  expect(seen).toEqual(['ada', 'ada', 'ben']);
+  goOn();
+  expect(await ben).toBe(200);
+  expect((await Promise.all(greedy)).toSorted()).toEqual([200, 200, 200, 200, 503, 503]);
+  for (let round = 0; round < 5; round += 1) expect(await inject('ada')).toBe(200);
+});
+
+test('the server key has places of its own, like one person', async () => {
+  const { get, pause, running, seen } = await lists();
+  const goOn = pause();
+  const all = Array.from({ length: 3 }, () => get(SERVER));
+  await expect.poll(running).toBe(2);
+  all.push(get('ada'));
+  await expect.poll(running).toBe(3);
+  expect(seen).toEqual(['server', 'server', 'ada']);
+  goOn();
+  expect(await Promise.all(all)).toEqual([200, 200, 200, 200]);
+});
+
+test('an answer keeps its place until it is read, but not forever', async () => {
+  const { connectOnly, get } = await lists({ sendMs: 600, waitMs: 200 });
+  const sockets = [await connectOnly('ada'), await connectOnly('ada')];
+  await sleep(100);
+  // Nobody has read what these two get, so it is still in memory.
+  expect(await get('ada')).toBe(503);
+  expect(await get('ben')).toBe(200);
+  await sleep(500);
+  expect(await get('ada')).toBe(200);
+  // The connections were cut in the middle of their answers.
+  const read = async (socket: Socket) => {
+    let bytes = 0;
+    socket.on('data', (data) => {
+      bytes += data.length;
+    });
+    await new Promise((resolve) => socket.once('close', resolve).resume());
+    return bytes;
+  };
+  for (const socket of sockets) expect(await read(socket)).toBeLessThan(LARGE.length);
+});
+
+test('who leaves gives the place back, also with several requests on one connection', async () => {
+  const { connectOnly, get, pause, running } = await lists({ perKey: 3, atOnce: 3 });
+  for (let round = 0; round < 3; round += 1) {
+    const goOn = pause();
+    const socket = await connectOnly('ada', { count: 3, large: false });
+    await expect.poll(running).toBe(3);
+    socket.destroy();
+    await sleep(50);
+    goOn();
+    await expect.poll(running).toBe(0);
+  }
+  expect(await Promise.all([get('ada'), get('ada'), get('ada')])).toEqual([200, 200, 200]);
+});
+
+test('who waits for a second place gives the first one back', async () => {
+  const sizes = { queue: 8, waitMs: 10_000, sendMs: 10_000 };
+  const small = createTurns({ ...sizes, atOnce: 2, perKey: 1 });
+  const large = createTurns({ ...sizes, atOnce: 1, perKey: 1 });
+  const { promise: hold, resolve: goOn } = Promise.withResolvers<void>();
+  const running: string[] = [];
+  const routes: FastifyPluginAsyncZod = async (app) => {
+    const options = { config: { access: 'any' as const }, preHandler: small };
+    app.get('/v1/small', options, async () => ({}));
+    app.get('/v1/large', options, async (request, reply) => {
+      await large(request, reply);
+      running.push(request.id);
+      await hold;
+      return {};
+    });
+  };
+  const { app, db, as } = await testApp({ routes });
+  closing.push(async () => {
+    await app.close();
+    await db.$client.end();
+  });
+  const get = async (sub: string, url: string) =>
+    (await as({ sub, name: sub, roomId: 'acme', role: 'member' }, 'GET', url)).status;
+  const all = ['ada', 'ben', 'cleo', 'dan'].map((sub) => get(sub, '/v1/large'));
+  await expect.poll(() => running.length).toBe(1);
+  await sleep(50);
+  // Three wait for the only large place, and the small ones are free.
+  expect(await get('eve', '/v1/small')).toBe(200);
+  expect(await get('ada', '/v1/small')).toBe(200);
+  goOn();
+  expect(await Promise.all(all)).toEqual([200, 200, 200, 200]);
+});
+
+test('no work is done for somebody who left while waiting', async () => {
+  const { connectOnly, get, pause, running, seen } = await lists();
+  const goOn = pause();
+  const first = [get('ada'), get('ada')];
+  await expect.poll(running).toBe(2);
+  const socket = await connectOnly('ada');
+  await sleep(50);
+  socket.destroy();
+  await sleep(50);
+  goOn();
+  expect(await Promise.all(first)).toEqual([200, 200]);
+  expect(await get('ada')).toBe(200);
+  expect(seen).toEqual(['ada', 'ada', 'ada']);
+});
