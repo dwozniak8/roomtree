@@ -1053,6 +1053,7 @@ paths:
           in: query
           name: limit
           required: false
+          description: 50 without it
         - schema:
             type: string
             minLength: 1

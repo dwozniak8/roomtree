@@ -989,6 +989,7 @@ export interface operations {
   listTasks: {
     parameters: {
       query?: {
+        /** @description 50 without it */
         limit?: number;
         cursor?: string;
         /** @description `done` lists the task that was finished last first */

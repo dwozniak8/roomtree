@@ -47,6 +47,16 @@ test('a room lists its tasks, and filters them', async () => {
   expect(await titles(tasks.server, `${url}?assigneeId=ada`)).toEqual(['d', 'a']);
 });
 
+test('a UUID in any case finds the thing', async () => {
+  const { room, as } = await tasks.space({ ada: 'member' });
+  const ada = as('ada');
+  const id = 'A3BB189E-8BF9-4C4B-9C5B-1F2E3D4C5B6A';
+  await add(ada, room, 'x', { attachments: [{ type: 'chat.message', id }] });
+  for (const one of [id, id.toLowerCase()]) {
+    expect(await titles(ada, `/v1/tasks?attachment=chat.message:${one}`)).toEqual(['x']);
+  }
+});
+
 test('the list of a person has all their rooms, and no others', async () => {
   const { id: space, room, as } = await tasks.space({ ada: 'admin', ben: 'member' });
   const elsewhere = await tasks.space({ ada: 'admin', ben: 'member' });

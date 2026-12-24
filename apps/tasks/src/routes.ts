@@ -111,7 +111,7 @@ const listQuery = z.strictObject({
 
 const tasksQuery = listQuery
   .extend({
-    limit: pageQuery.shape.limit.removeDefault().optional(),
+    limit: pageQuery.shape.limit.removeDefault().optional().describe(`${DEFAULT_LIMIT} without it`),
     ids: idsQuery.shape.ids
       .optional()
       .describe(`${idsQuery.shape.ids.description}, and no filters`),
