@@ -1,4 +1,5 @@
 import type { Socket } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LiveOptions } from '../src/live/options.js';
 import { type TestChat, testChat } from './helpers.js';
@@ -93,7 +94,8 @@ test('a client that does not read is disconnected, and the others get everything
   let sent = 0;
   while (!chat.logs.some((line) => line.includes('4408'))) {
     expect(sent).toBeLessThan(500);
-    await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: LONG });
+    const { status } = await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: LONG });
+    expect(status).toBe(201);
     sent += 1;
   }
   slow.ws.resume();
@@ -103,12 +105,15 @@ test('a client that does not read is disconnected, and the others get everything
 });
 
 test('much less may wait for each when much waits for all', async () => {
-  const one = await replica({ maxTotalBytes: 0, reducedWaitingBytes: 70_000 });
+  const one = await replica({
+    ...{ maxTotalBytes: 0, reducedWaitingBytes: 70_000, maxWaitingBytes: 1024 ** 3 },
+  });
   const { room, as, token } = await chat.space({ ada: 'member', ben: 'member' });
   const slow = await connect(one, await token('ben'));
   await slow.open(room);
   slow.ws.pause();
-  while (!one.logs.some((line) => line.includes('4408'))) {
+  for (let sent = 0; !one.logs.some((line) => line.includes('4408')); sent++) {
+    expect(sent).toBeLessThan(500);
     await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: LONG });
   }
   slow.ws.resume();
@@ -157,30 +162,83 @@ test('closing tells every client, and does not wait for one that is silent', asy
   expect(await waiting.closed).toEqual(restarting);
 });
 
-test('closing waits for work with the databases that is on its way', async () => {
-  const one = await replica({ stopMs: 100 });
-  const { room, as, token } = await chat.space({ ada: 'member' });
-  const ada = await connect(one, await token('ada'));
-  await ada.open(room);
+/** Holds every query of one replica to its own database until the returned function is called. */
+function hold(one: { own: TestChat['db'] }) {
+  const pool = one.own.$client;
+  const query = pool.query.bind(pool) as (...parameters: unknown[]) => Promise<unknown>;
   const { promise, resolve } = Promise.withResolvers<void>();
-  const query = one.own.$client.query.bind(one.own.$client) as (
-    ...a: unknown[]
-  ) => Promise<unknown>;
-  const spy = vi.spyOn(one.own.$client, 'query').mockImplementation((async (...a: unknown[]) => {
+  const spy = vi.spyOn(pool, 'query').mockImplementation((async (...parameters: unknown[]) => {
     await promise;
-    return query(...a);
+    return query(...parameters);
   }) as never);
-  await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
-  await expect.poll(() => spy.mock.calls.length).toBeGreaterThan(0);
+  return { release: resolve, count: () => spy.mock.calls.length };
+}
+
+test.each(['a change', 'unread counts'])('closing waits for %s on its way', async (kind) => {
+  const one = await replica({ stopMs: 100, countMs: 600_000 });
+  const { room, as, token } = await chat.space({ ada: 'member' });
+  const send = () => as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
+  const ada = await connect(one, await token('ada'));
+  if (kind === 'a change') {
+    // The next counts are not due for a long time.
+    await as('ada')('PUT', `/v1/rooms/${room}/follow`);
+    await send();
+    await ada.until('unread', 2);
+    await ada.open(room);
+  }
+  const held = hold(one);
+  await send();
+  await expect.poll(held.count).toBe(1);
   let isClosed = false;
   const closing = one.close().then(() => {
     isClosed = true;
   });
   await ada.closed;
+  await sleep(200);
   expect(isClosed).toBe(false);
-  resolve();
+  held.release();
   await closing;
   expect(one.logs.filter((line) => /"level":[56]0/.test(line))).toEqual([]);
+});
+
+test('a connection that ends while it opens a room leaves nothing behind', async () => {
+  const one = await replica({ countMs: 600_000 });
+  const { room, as, token } = await chat.space({ ada: 'member', ben: 'member' });
+  const [ada, ben] = [
+    await connect(one, await token('ada')),
+    await connect(one, await token('ben')),
+  ];
+  const send = () => as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
+  await as('ben')('PUT', `/v1/rooms/${room}/follow`);
+  await send();
+  await ben.until('unread', 2);
+  const held = hold(one);
+  ada.send({ type: 'open', roomId: room });
+  await expect.poll(held.count).toBe(1);
+  ada.ws.terminate();
+  await expect.poll(() => one.logs.filter((line) => line.includes('1006')).length).toBe(1);
+  held.release();
+  ben.send({ type: 'open', roomId: '019b0000-0000-7000-8000-000000000000' });
+  await ben.until('refused');
+  const count = held.count();
+  await send();
+  await ben.settle();
+  // Nobody has the room open, so nothing is loaded for it.
+  expect(held.count()).toBe(count);
+});
+
+test('a token ends in time, also when the computer has slept', async () => {
+  const { room, as, token } = await chat.space({ ada: 'member' });
+  const ada = await connect(chat, await token('ada'));
+  await ada.open(room);
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 16 * 60_000 });
+  try {
+    await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'secret' });
+    expect(await ada.closed).toEqual({ code: 4401, reason: 'token_expired' });
+    expect(ada.all('change')).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('after a failure, the clients of a room are told to ask for what they missed', async () => {
@@ -224,19 +282,12 @@ test('with too many changes at once, the clients ask for them instead', async ()
   const { room, as, token } = await chat.space({ ada: 'member' });
   const ada = await connect(one, await token('ada'));
   await ada.open(room);
-  const { promise, resolve } = Promise.withResolvers<void>();
-  const query = one.own.$client.query.bind(one.own.$client) as (
-    ...a: unknown[]
-  ) => Promise<unknown>;
-  const spy = vi.spyOn(one.own.$client, 'query').mockImplementation((async (...a: unknown[]) => {
-    await promise;
-    return query(...a);
-  }) as never);
+  const held = hold(one);
   for (let i = 0; i < 6; i++) {
     await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'x' });
   }
-  await expect.poll(() => spy.mock.calls.length).toBeGreaterThan(0);
-  resolve();
+  await expect.poll(held.count).toBeGreaterThan(0);
+  held.release();
   await ada.until('resync');
   await as('ada')('POST', `/v1/rooms/${room}/messages`, { text: 'last' });
   await expect.poll(() => ada.all('change').at(-1)?.number).toBe(7);

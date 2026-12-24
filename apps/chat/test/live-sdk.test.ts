@@ -198,8 +198,8 @@ test('the connection goes on after its token has expired, with newer ones', asyn
   let tokens = 0;
   const token = () => {
     tokens += 1;
-    // Two seconds, and the 30 that services add.
-    const exp = Math.floor(Date.now() / 1000) - 28;
+    // Two to three seconds, with the 30 that services add.
+    const exp = Math.floor(Date.now() / 1000) - 27;
     return chat.issuer.sign({ sub: 'ada', name: 'ada', roomId: externalId, exp });
   };
   const states: string[] = [];

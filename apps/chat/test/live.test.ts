@@ -309,3 +309,17 @@ test('unread counts arrive for followed rooms, open or not', async () => {
   await eve.settle();
   expect(eve.all('unread')).toEqual([]);
 });
+
+test('unread counts of one space do not reach a connection to another', async () => {
+  const [one, two] = [await chat.space({ ada: 'member' }), await chat.space({ ada: 'member' })];
+  await one.as('ada')('PUT', `/v1/rooms/${one.room}/follow`);
+  const [here, there] = [await connect(), await connect()];
+  await here.authenticate(await one.token('ada'));
+  await there.authenticate(await two.token('ada'));
+  await chat.server('POST', `/v1/rooms/${one.room}/messages`, { text: 'x' });
+  await here.until('unread');
+  await one.as('ada')('PUT', `/v1/rooms/${one.room}/read`, { number: 1 });
+  await here.until('unread', 2);
+  await there.settle();
+  expect(there.all('unread')).toEqual([]);
+});
