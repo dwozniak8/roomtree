@@ -1,0 +1,100 @@
+# Roomtree: Live Delivery of Chat (Plan 2B)
+
+Date: 2026-12-24
+Design: [2026-12-23-roomtree-chat-design.md](../specs/2026-12-23-roomtree-chat-design.md), sections 5 to 7 and 10 to 12
+
+## What was built
+
+1. `apps/chat`: `GET /v1/live` with the protocol of section 7. `live/notices.ts` hides LISTEN/NOTIFY behind `publish`
+   and `subscribe`.
+2. `@roomtree/core`: one query that says which of many people can read a room now.
+3. `packages/service-kit`: a service can take over upgrades, and identify a person outside of a request.
+4. `connectChat` in `@roomtree/sdk/chat`, for browsers and Node.js 24.
+5. `docs/api/chat-live.yaml`, AsyncAPI 3.0.0, generated from the zod schemas that check the messages. CI compares it, and a
+   test compares the types with those of the SDK.
+6. The example page: messages, edits, deletions and unread counts arrive live, and the state of the connection is visible.
+
+New in chat: `ws`, and `pg` and `p-limit`, which other packages use already. For its tests: `ajv`, `yaml` and
+`@asyncapi/specs`.
+
+## How the difficult points work
+
+- **Order.** The number of a change is taken in the transaction that writes it, and the notice is in the same
+  transaction. A replica loads the messages of a room one turn after another. A client keeps the state with the highest
+  number and asks for what is missing between two numbers.
+- **Access.** Before each delivery one query asks core who of the connected people can read the room. Only they get
+  something. A person with the room open who lost access gets `closed` and nothing else.
+- **What may be missing.** After a lost LISTEN connection, a failed query or more than 1,000 waiting changes, clients get
+  `resync` and compare numbers. LISTEN is probed every 15 seconds, because a connection can die without a word.
+- **After a restart.** Clients wait for random, growing times. The first page of a room on the screen goes before the
+  catching up of others, and `503` for a list means "again later", never "give up".
+- **Memory.** 1 MB may wait for one client. When 128 MB wait for all together, 64 KB are the limit for each.
+- **Closing.** Clients get `1012`. Those that do not answer are cut off after 3 seconds.
+
+## Measurements
+
+Clients, chat and PostgreSQL in Docker on the same laptop, so the clients take a part of the processor.
+
+| From the request to the delivery | Median  | 95 %    | Last client, median / max |
+| -------------------------------- | ------- | ------- | ------------------------- |
+| 1 connection                     | 27.5 ms | 32.4 ms | 27.5 / 34 ms              |
+| 1,000 people in the room         | 43.0 ms | 54.5 ms | 52.8 / 62 ms              |
+| 5,000 people in the room         | 62.7 ms | 88.3 ms | 80.2 / 105 ms             |
+
+| 50 writers  | With `NOTIFY`  | Without        |
+| ----------- | -------------- | -------------- |
+| in one room | 500 writes/s   | 585 writes/s   |
+| in 50 rooms | 1,685 writes/s | 1,895 writes/s |
+
+| A busy room with 5,000 people | Delivery in another room, median / 95 % | Delay in the busy room, median / 95 % |
+| ----------------------------- | --------------------------------------- | ------------------------------------- |
+| quiet                         | 22 / 33 ms                              |                                       |
+| 10 messages per second        | 12 / 43 ms                              | 39 / 55 ms                            |
+| 50 messages per second        | 43 / 74 ms                              | 76 / 119 ms                           |
+
+- All 2,170,000 deliveries of the last row arrived. The process had 306 MB.
+- Idle connections: 161 MB at the start, 216 MB with 1,000, 242 MB with 5,000 and 295 MB with 9,999.
+- The query for readers in core: 1,000 people 19.4 ms before and 8.2 ms after a change, 5,000 people 82.4 and 19.4 ms.
+- **No numbers yet** for clients that do not read, and for thousands of clients that connect again at once. A test with 400
+  clients covers the second case without measuring it. The attempt with 1,000 clients that do not read ended when Docker's engine stopped. Its log
+  shows "no buffer space available" just before, so the measurement is the likely cause. Such a load test must run in a container
+  network of its own with a memory limit, and grow slowly from 20 clients.
+
+## Safeguards broken on purpose
+
+51 changes to the code were tried one at a time, and one of them did not fit the code. Nine were not noticed at first:
+
+- Seven got tests: a client that ended stays in its room, closing does not wait for deliveries, counts reach a
+  connection to another space, a delivery after the token has expired, the smaller limit for a full service, all pages after
+  `resync`, and waiting on after the connection is back.
+- One change removed code that did nothing, so the code is gone.
+- One remains: own messages are not counted as unread. Sending moves the read position, which has the same effect.
+
+The core query, the upgrades and the documented errors had failing tests first. For the notices, the live connection and the
+client of the SDK the code came first, and the tests were checked by breaking it.
+
+## Questions and adopted answers
+
+1. **What is in a notice?** The room, the number, and the IDs of the message and the space, but no content.
+2. **How does a client find a dead connection?** With `ping` and `pong` as messages, because browsers cannot send the
+   ping of the protocol. The design does not list them.
+3. **What does `unread` contain?** Also `lastNumber`. Zero means that nothing is unread or the room is not followed any more.
+4. **What is the expiry in `authenticated`?** `expiresIn` in seconds, because the clock of a client can be wrong.
+5. **Which close codes are new?** `1009` for more than 16 KB, from the library, and `1013` when something is not available or
+   there are too many connections.
+6. **How many connections?** 20 for a person and 10,000 for a replica. The next one is refused, and no working one is
+   closed for it. Of connections that never sent anything, 1,000 may exist, and then the oldest goes.
+7. **When is a blocked person disconnected?** With the next change in a room that they have open. Until then they
+   receive nothing.
+8. **Does a client hear that it lost a room which is not open?** No. Its unread count stays until the list is loaded again.
+9. **How often do unread counts arrive?** For new messages at most once a second for each room, and less often when counting is slow.
+10. **Why `ws` and not `@fastify/websocket`?** The plugin takes over all upgrades, also `h2c` that Java's client sends with
+    ordinary requests.
+11. **What does a client load that was away for long?** All changes, page by page. It does not start again with the newest page.
+12. **Can a room be opened twice in one client?** Yes, for two places on one screen. The service is told to close it when the last place closes.
+13. **What is live on the example page?** Chat only. Files, names and tasks are still loaded every 3 seconds.
+14. **Who can edit and delete on the page?** Only the author, and deleting takes two clicks. An admin can delete others' messages
+    with the API.
+15. **Which AsyncAPI version?** 3.0.0. The parser suggests 3.1.0, which changes nothing for this document.
+16. **Is there room for plan 2C?** Yes. Clients ignore unknown types, so `typing`, `presence` and reactions can be added. An older
+    service closes the connection when it gets an unknown type, so services have to be updated first.
