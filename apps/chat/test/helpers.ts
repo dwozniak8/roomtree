@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import {
   type CoreEvent,
   consumeEvents,
@@ -47,6 +48,9 @@ export async function testChat() {
     routes: chatRoutes(core, db),
   });
 
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const { port } = app.server.address() as AddressInfo;
+
   async function call(
     headers: Record<string, string>,
     method: Method,
@@ -63,11 +67,14 @@ export async function testChat() {
   const server = (method: Method, url: string, body?: Record<string, unknown>) =>
     call({ 'x-roomtree-key': KEY }, method, url, body);
 
+  const tokenOf = (sub: string, externalId: string) =>
+    issuer.sign({ sub, name: sub, roomId: externalId });
+
   /** A person whose tokens are limited to the space `externalId`. */
   const person =
     (sub: string, externalId: string) =>
     async (method: Method, url: string, body?: Record<string, unknown>) => {
-      const token = await issuer.sign({ sub, name: sub, roomId: externalId });
+      const token = await tokenOf(sub, externalId);
       return call({ authorization: `Bearer ${token}` }, method, url, body);
     };
 
@@ -82,12 +89,18 @@ export async function testChat() {
       await server('PUT', `/v1/rooms/${id}/members/${userId}`, { role });
     }
     const room = (await server('POST', `/v1/rooms/${id}/children`, { name: 'General' })).body;
-    return { id, room: room.id as string, as: (sub: string) => person(sub, externalId) };
+    return {
+      id: id as string,
+      room: room.id as string,
+      as: (sub: string) => person(sub, externalId),
+      token: (sub: string) => tokenOf(sub, externalId),
+    };
   }
 
   return {
     /** The OpenAPI document as YAML. */
     document: () => app.swagger({ yaml: true }),
+    baseUrl: `http://127.0.0.1:${port}`,
     db,
     server,
     space,
