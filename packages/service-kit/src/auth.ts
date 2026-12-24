@@ -3,7 +3,7 @@ import { type Actor, type Database, type Identity, resolveIdentity } from '@room
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Config } from './config.js';
 import { HttpError } from './errors.js';
-import { createTokenVerifier } from './tokens.js';
+import { CLOCK_TOLERANCE_SECONDS, createTokenVerifier } from './tokens.js';
 
 /**
  * Who may call a route:
@@ -14,7 +14,19 @@ import { createTokenVerifier } from './tokens.js';
  */
 export type Access = 'public' | 'user' | 'server' | 'any';
 
+export interface Identified {
+  identity: Identity;
+  /** The `exp` of the token, in milliseconds since the Unix epoch. */
+  expiresAt: number;
+  /** Requests are accepted a little longer, because clocks differ. */
+  acceptedUntil: number;
+}
+
 declare module 'fastify' {
+  interface FastifyInstance {
+    /** Checks a user token that did not come in a header. Throws the same errors as a request. */
+    identify(token: string): Promise<Identified>;
+  }
   interface FastifyContextConfig {
     access?: Access;
   }
@@ -31,6 +43,14 @@ export function addAuthentication(app: FastifyInstance, db: Database, config: Co
   const verifyToken = createTokenVerifier(config, (err) =>
     app.log.warn({ err }, 'Could not fetch the JWKS'),
   );
+  app.decorate('identify', async (token: string) => {
+    const claims = await verifyToken(token);
+    return {
+      identity: await resolveIdentity(db, claims),
+      expiresAt: claims.exp * 1000,
+      acceptedUntil: (claims.exp + CLOCK_TOLERANCE_SECONDS) * 1000,
+    };
+  });
   const actors = new WeakMap<FastifyRequest, Actor>();
 
   app.decorateRequest('identity', null);
@@ -64,7 +84,7 @@ export function addAuthentication(app: FastifyInstance, db: Database, config: Co
     }
     const token = bearerOf(request);
     if (!token || access === 'server') throw new HttpError('credentials_required');
-    request.identity = await resolveIdentity(db, await verifyToken(token));
+    ({ identity: request.identity } = await app.identify(token));
     actors.set(request, request.identity.actor);
   });
 }

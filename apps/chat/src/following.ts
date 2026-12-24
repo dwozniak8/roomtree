@@ -10,6 +10,7 @@ import {
   usersWithAccess,
 } from '@roomtree/core';
 import { and, eq, type SQL, sql } from 'drizzle-orm';
+import { publish } from './live/notices.js';
 import { lockRoom } from './numbers.js';
 import { roomState, roomUsers } from './schema.js';
 
@@ -88,12 +89,13 @@ export async function setFollowing(
     const last = await lockRoom(tx, roomId);
     if (following) {
       await follow(tx, roomId, userId, access?.addedAt ?? null, last);
-      return;
+    } else {
+      await tx
+        .insert(roomUsers)
+        .values({ roomId, userId, following })
+        .onConflictDoUpdate({ target: [roomUsers.roomId, roomUsers.userId], set: { following } });
     }
-    await tx
-      .insert(roomUsers)
-      .values({ roomId, userId, following })
-      .onConflictDoUpdate({ target: [roomUsers.roomId, roomUsers.userId], set: { following } });
+    await publish(tx, { type: 'person', roomId, userId });
   });
 }
 
@@ -116,14 +118,18 @@ export async function markRead(
     // Nothing was ever sent here, so there is nothing to read.
     if (!state) return;
     if (state.deletedAt) throw new CoreError('room_not_found');
+    const { userId } = actor;
     const readNumber = Math.min(number, state.lastNumber);
-    await tx
+    const moved = await tx
       .insert(roomUsers)
-      .values({ roomId, userId: actor.userId, readNumber })
+      .values({ roomId, userId, readNumber })
       .onConflictDoUpdate({
         target: [roomUsers.roomId, roomUsers.userId],
-        set: { readNumber: sql`greatest(${roomUsers.readNumber}, ${readNumber}::bigint)` },
-      });
+        set: { readNumber },
+        setWhere: sql`coalesce(${roomUsers.readNumber}, -1) < ${readNumber}::bigint`,
+      })
+      .returning({ userId: roomUsers.userId });
+    if (moved.length) await publish(tx, { type: 'person', roomId, userId });
   });
 }
 
@@ -152,38 +158,86 @@ export async function listUnread(
   const ids = [...since.keys()];
   const times = [...since.values()].map((time) => time?.toISOString() ?? null);
 
-  const unread = sql`m.room_id = r.room_id and m.deleted_at is null
-    and m.author_id is distinct from ${userId} and m.number > p.number`;
+  const rows = await countUnread(
+    db,
+    sql`select r.*, ${userId} as user_id
+      from unnest(${sql.param(ids)}::uuid[], ${sql.param(times)}::timestamptz[]) as r (room_id, since)`,
+    sql`where unread.unread > 0
+      and r.room_id > ${page.cursor ?? '00000000-0000-0000-0000-000000000000'}::uuid
+      order by r.room_id
+      limit ${page.limit + 1}`,
+  );
+  const items = rows.slice(0, page.limit).map(({ userId: _, isFollowing: __, ...item }) => item);
+  return { items, nextCursor: rows.length > page.limit ? (items.at(-1)?.roomId ?? null) : null };
+}
+
+/**
+ * What the people who follow a room have not read there, also when it is nothing. `readers` can read
+ * the room, with the time they got a direct role in it. Those in `always` are in the result also
+ * when they do not follow it, and then have nothing unread.
+ */
+export async function unreadOf(
+  db: Db,
+  roomId: string,
+  readers: { userId: string; addedAt: Date | null }[],
+  always: string[],
+): Promise<(UnreadRoom & { userId: string })[]> {
+  const ids = readers.map(({ userId }) => userId);
+  const times = readers.map(({ addedAt }) => addedAt?.toISOString() ?? null);
+  const rows = await countUnread(
+    db,
+    sql`select ${roomId}::uuid as room_id, r.*
+      from unnest(${sql.param(times)}::timestamptz[], ${sql.param(ids)}::text[]) as r (since, user_id)`,
+    sql`where ${follows} or r.user_id = any (${sql.param(always)}::text[])`,
+  );
+  return rows.map(({ isFollowing, ...row }) =>
+    isFollowing ? row : { ...row, unreadCount: 0, mentionCount: 0 },
+  );
+}
+
+/** Without a choice of their own, people follow the rooms in which they have a direct role. */
+const follows = sql`coalesce(u.following, r.since is not null)`;
+
+/**
+ * Counts for each row of `pairs`, which has a `room_id`, a `user_id` and the time `since` they have
+ * a direct role in the room, or null.
+ */
+async function countUnread(
+  db: Db,
+  pairs: SQL,
+  rest: SQL,
+): Promise<(UnreadRoom & { userId: string; isFollowing: boolean })[]> {
+  const isUnread = sql`m.room_id = r.room_id and m.deleted_at is null
+    and m.author_id is distinct from r.user_id and m.number > start.number`;
   const { rows } = await db.execute<
-    Record<'room_id' | 'unread' | 'mentioned' | 'last', string>
+    Record<'room_id' | 'user_id' | 'unread' | 'mentioned' | 'last', string> & { follows: boolean }
   >(sql`
-    select r.room_id, s.last_number as last, a.unread, b.mentioned
-    from unnest(${sql.param(ids)}::uuid[], ${sql.param(times)}::timestamptz[]) as r (room_id, since)
+    select r.room_id, r.user_id, ${follows} as follows, s.last_number as last, unread.unread, mentioned.mentioned
+    from (${pairs}) r
     join room_state s on s.room_id = r.room_id and s.deleted_at is null
-    left join room_users u on u.room_id = r.room_id and u.user_id = ${userId}
+    left join room_users u on u.room_id = r.room_id and u.user_id = r.user_id
     cross join lateral (
       select coalesce(u.read_number, ${numberAt(sql`r.room_id`, sql`r.since`)}) as number
-    ) p
+    ) start
     cross join lateral (
       select count(*) as unread
-      from (select 1 from messages m where ${unread} limit ${MAX_COUNT}) x
-    ) a
+      from (select 1 from messages m where ${isUnread} limit ${MAX_COUNT}) x
+    ) unread
     cross join lateral (
       select count(*) as mentioned
       from (
         select 1 from messages m
-        join mentions n on n.message_id = m.id and n.user_id = ${userId}
-        where ${unread} limit ${MAX_COUNT}
+        join mentions n on n.message_id = m.id and n.user_id = r.user_id
+        where ${isUnread} limit ${MAX_COUNT}
       ) x
-    ) b
-    where a.unread > 0 and r.room_id > ${page.cursor ?? '00000000-0000-0000-0000-000000000000'}::uuid
-    order by r.room_id
-    limit ${page.limit + 1}`);
-  const items = rows.slice(0, page.limit).map((row) => ({
+    ) mentioned
+    ${rest}`);
+  return rows.map((row) => ({
     roomId: row.room_id,
+    userId: row.user_id,
+    isFollowing: row.follows,
     unreadCount: Number(row.unread),
     mentionCount: Number(row.mentioned),
     lastNumber: Number(row.last),
   }));
-  return { items, nextCursor: rows.length > page.limit ? (items.at(-1)?.roomId ?? null) : null };
 }

@@ -66,8 +66,44 @@ const { data: message, error } = await chat.POST('/v1/rooms/{id}/messages', {
 });
 ```
 
-The [chat guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/chat.md) explains messages,
-attachments and how to stay up to date.
+The [chat guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/chat.md) explains messages and
+attachments.
+
+### Receive messages live
+
+`connectChat` keeps rooms and unread counts up to date over one connection:
+
+```ts
+import { connectChat } from '@roomtree/sdk/chat';
+
+const live = connectChat({
+  baseUrl: 'https://chat.example.com',
+  token: () => getRoomtreeToken(),
+  onState: (state, reason) => showConnection(state),
+  onUnread: (rooms) => showUnread(rooms),
+});
+
+const room = live.openRoom(roomId, {
+  onMessages: (messages) => showMessages(messages),
+  onClosed: (code) => leaveRoom(code),
+});
+```
+
+- `onMessages` gets all loaded messages in order: the newest 50, everything that came later, and what
+  `room.loadOlder()` has added. `room.hasOlder` tells whether there is more. `loadOlder` throws when it fails.
+- When the connection is lost, `onState` gets `disconnected`. The client connects again by itself, after
+  random pauses that grow up to 30 seconds, and loads what it has missed. A browser that is online again
+  does not wait.
+- `token` is called for every request and connection, and about 45 seconds before the token of the
+  connection expires. Renew a cached token before its last minute. When `onState` gets the
+  reason `invalid_token`, do not use the cached one again. It comes with every refused attempt.
+- `stopped` means that the service has refused the user, or that `token` returned the token of another person
+  (`different_identity`). The client does not try again. When somebody else signs in, call `live.close()` and
+  connect again.
+- After the database was restored from a backup, the client drops what it had of a room and loads it again.
+- `room.close()` and `live.close()` end it. No function is called afterwards.
+- An exception in one of your functions is logged with `console.error` and changes nothing else.
+- In Node.js 24 it uses the global `WebSocket`. Elsewhere, pass your own as `WebSocket`.
 
 ### Upload a file
 

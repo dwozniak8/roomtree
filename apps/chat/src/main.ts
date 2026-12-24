@@ -11,6 +11,6 @@ await runService({
   name: 'chat',
   version,
   database: { migrationsFolder, migrateCommand: 'roomtree-chat-migrate' },
-  routes: chatRoutes,
+  routes: (core, db) => chatRoutes(core, db),
   onEvent: handleCoreEvent,
 });

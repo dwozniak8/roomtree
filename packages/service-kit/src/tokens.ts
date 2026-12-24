@@ -8,7 +8,7 @@ import { avatarUrl, email, externalId, name, role, userId } from './schemas.js';
 
 const ALGORITHMS = ['RS256', 'ES256', 'EdDSA'];
 const AUDIENCE = 'roomtree';
-const CLOCK_TOLERANCE_SECONDS = 30;
+export const CLOCK_TOLERANCE_SECONDS = 30;
 
 // Backends often send null for a value they do not have.
 const optional = <T extends z.ZodType>(schema: T) =>
@@ -19,13 +19,14 @@ const claimsSchema = z.object({
   roomId: externalId,
   name,
   iat: z.number().nonnegative(),
+  exp: z.number(),
   role: optional(role),
   roomName: optional(name),
   email: optional(email),
   avatarUrl: optional(avatarUrl),
 });
 
-export type VerifyToken = (token: string) => Promise<TokenClaims>;
+export type VerifyToken = (token: string) => Promise<TokenClaims & { exp: number }>;
 
 export function createTokenVerifier(
   config: Pick<Config, 'jwtIssuer' | 'jwtKeys' | 'jwksMaxStaleSeconds'>,

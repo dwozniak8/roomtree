@@ -25,7 +25,7 @@ export async function open(name, { prepare, ...options } = {}) {
   page.on('pageerror', (error) => problems.push(String(error)));
   page.on('console', (message) => {
     // Chrome logs every request that fails, also those that the page expects and explains.
-    const isExpected = /status of (401|403|503)|net::ERR_(CONNECTION|EMPTY|SOCKET|FAILED)/.test(
+    const isExpected = /status of (401|403|503)|net::ERR_|WebSocket connection/.test(
       message.text(),
     );
     if (message.type() === 'error' && !isExpected) problems.push(message.text());
@@ -66,3 +66,18 @@ export const isShown = async (item) => {
     .poll(() => item.locator('img').evaluate((image) => image.naturalWidth), { timeout: TIMEOUT })
     .toBeGreaterThan(100);
 };
+
+/** Calls chat as Ada, without the page. */
+export async function asAda(method, path, body) {
+  const token = await (await fetch(`${PAGE}token?user=Ada&room=acme&role=admin`)).text();
+  const response = await fetch(`http://localhost:3701/v1${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body && { 'content-type': 'application/json' }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  expect(response.ok).toBe(true);
+  return response.status === 204 ? undefined : response.json();
+}

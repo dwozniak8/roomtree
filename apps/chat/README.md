@@ -1,8 +1,8 @@
 # Roomtree chat
 
-Messages in Roomtree rooms, with threads, mentions, attachments and unread counts. The
-[chat guide](../../docs/chat.md) shows how to use it, and the
-[OpenAPI document](../../docs/api/chat.yaml) lists its routes.
+Messages in Roomtree rooms, with threads, mentions, attachments and unread counts, delivered live. The
+[chat guide](../../docs/chat.md) shows how to use it, the [OpenAPI document](../../docs/api/chat.yaml) lists
+its routes, and the [AsyncAPI document](../../docs/api/chat-live.yaml) describes the live connection.
 
 ## Container
 
@@ -38,7 +38,27 @@ docker run -p 3701:3000 \
 
 The [integration guide](../../docs/integration.md#configure-the-services) describes all the variables.
 
+## Live connections
+
+- **`DATABASE_URL` must lead directly to PostgreSQL,** or to a pooler that keeps one connection for each client.
+  Chat hears of new messages with `LISTEN`, which does not work through PgBouncer in transaction mode. Each replica
+  uses one connection for it, besides the ten of its pool. Every 15 seconds it sends a notice to itself. If that
+  does not arrive, it logs `Lost the connection for notices` with the reason, and nothing is delivered live.
+- **Run as many replicas as you like.** They tell each other about changes through the database, and a client can
+  connect to any of them.
+- PostgreSQL commits transactions with `NOTIFY` one at a time. In our measurement on one laptop, 50 writers reached
+  about 1,700 writes per second in 50 rooms and 500 in one room, which is 11 to 15 % less than without `NOTIFY`.
+- Idle connections are cheap: in the same measurement the process grew from 161 MB to 295 MB with 10,000 of them.
+  Messages that wait for slow clients come on top, see the limits in [the chat guide](../../docs/chat.md).
+- Your proxy has to pass the connection on, see [the chat guide](../../docs/chat.md#your-proxy).
+- When the service stops, it tells its clients to connect again. They do so after different pauses, so another
+  replica is not asked by all of them at once.
+
 ## Backups
 
 Back up both databases. If you restore them to different moments, some messages can belong to rooms
 that no longer exist. Nobody can read those.
+
+Restart chat after you have restored its database. Clients that connect again notice that a room has gone back, and
+load it again. They cannot notice it if the room has already had as many new changes as were lost: then people have
+to reload the page.

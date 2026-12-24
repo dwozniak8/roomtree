@@ -20,28 +20,52 @@ export async function usersWithAccess(
   userIds: string[],
 ): Promise<UserAccess[]> {
   if (!userIds.length) return [];
-  const role = effectiveRole(users.id, rooms);
-  const rows = await db
-    .select({ userId: users.id, role, addedAt: memberships.addedAt })
+  return (await roomReaders(db, roomId, userIds))?.readers ?? [];
+}
+
+/** The same, with the space of the room. Undefined when there is no such room. */
+export async function roomReaders(
+  db: Db,
+  roomId: string,
+  userIds: string[],
+): Promise<{ spaceId: string; readers: UserAccess[] } | undefined> {
+  // The rule of `effective_role`, for one room and many people: the roles that count are in the
+  // rooms from the nearest private one down.
+  const { rows } = await db.execute<{
+    space_id: string;
+    user_id: string | null;
+    role: Role;
+    added_at: Date | null;
+  }>(sql`
+    select r.space_id, a.user_id, a.role, a.added_at
+    from ${rooms} r
+    left join lateral (
+      select m.user_id, max(m.role) as role,
+        max(m.added_at) filter (where m.room_id = r.id) as added_at
+      from ${memberships} m join ${users} u on u.id = m.user_id
+      where m.room_id = any (r.path[array_position(r.path, r.access_root_id):])
+        and m.user_id = any (${sql.param(userIds)}::text[]) and m.role is not null
+        and u.disabled_at is null and u.deleted_at is null
+      group by m.user_id
+    ) a on true
+    where r.id = ${roomId}`);
+  const [first] = rows;
+  if (!first) return undefined;
+  const readers = rows.flatMap(({ user_id: userId, role, added_at: addedAt }) =>
+    userId === null ? [] : { userId, role, addedAt: addedAt && new Date(addedAt) },
+  );
+  return { spaceId: first.space_id, readers };
+}
+
+/** Those of `userIds` who may not use anything: they are disabled, deleted or unknown. */
+export async function unwelcomeUsers(db: Db, userIds: string[]): Promise<string[]> {
+  if (!userIds.length) return [];
+  const welcome = await db
+    .select({ id: users.id })
     .from(users)
-    .innerJoin(rooms, eq(rooms.id, roomId))
-    .leftJoin(
-      memberships,
-      and(
-        eq(memberships.roomId, rooms.id),
-        eq(memberships.userId, users.id),
-        isNotNull(memberships.role),
-      ),
-    )
-    .where(
-      and(
-        inArray(users.id, userIds),
-        isNull(users.disabledAt),
-        isNull(users.deletedAt),
-        isNotNull(role),
-      ),
-    );
-  return rows as UserAccess[];
+    .where(and(inArray(users.id, userIds), isNull(users.disabledAt), isNull(users.deletedAt)));
+  const ids = new Set(welcome.map(({ id }) => id));
+  return userIds.filter((id) => !ids.has(id));
 }
 
 /** Rooms in the space of the actor in which they have a direct role. */

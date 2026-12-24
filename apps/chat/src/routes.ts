@@ -1,6 +1,5 @@
 import type { Database, Page } from '@roomtree/core';
 import {
-  attachment,
   attachments,
   createTurns,
   identityOf,
@@ -19,7 +18,10 @@ import {
 } from '@roomtree/service-kit';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { messageSchema, toBody, unreadSchema } from './bodies.js';
 import { listUnread, markRead, setFollowing } from './following.js';
+import { addLive } from './live/live.js';
+import type { LiveOptions } from './live/options.js';
 import {
   deleteMessage,
   editMessage,
@@ -40,38 +42,6 @@ const mentions = z
   .max(MAX_MENTIONS)
   .refine((ids) => new Set(ids).size === ids.length, 'The same person is mentioned twice');
 const number = z.coerce.number().int().min(0);
-
-const attachmentSchema = z.object(attachment.shape).meta({ id: 'Attachment' });
-
-const messageSchema = z
-  .object({
-    id: z.uuid(),
-    roomId: z.uuid(),
-    number: z.int().describe('Orders the messages of a room'),
-    changeNumber: z.int().describe('Number of the latest change'),
-    authorId: z.string().nullable().describe('Null for a system message'),
-    clientId: z.string().nullable(),
-    text: z.string(),
-    mentions: z.array(z.string()),
-    metadata: metadata.nullable(),
-    attachments: z
-      .array(attachmentSchema)
-      .describe('References to things in other services; they give no access'),
-    threadId: z.uuid().nullable(),
-    createdAt: z.iso.datetime(),
-    editedAt: z.iso.datetime().nullable(),
-    deletedAt: z.iso.datetime().nullable().describe('A deleted message has no content'),
-  })
-  .meta({ id: 'Message' });
-
-const unreadSchema = z
-  .object({
-    roomId: z.uuid(),
-    unreadCount: z.int().describe('Counting stops at 100'),
-    mentionCount: z.int().describe('Counting stops at 100'),
-    lastNumber: z.int(),
-  })
-  .meta({ id: 'UnreadRoom' });
 
 const newMessage = z
   .strictObject({
@@ -116,24 +86,20 @@ const messageQuery = z
 
 const unreadQuery = z.strictObject({ limit: pageQuery.shape.limit, cursor: z.uuid().optional() });
 
-function toBody(message: Message): z.infer<typeof messageSchema> {
-  return {
-    ...message,
-    createdAt: message.createdAt.toISOString(),
-    editedAt: message.editedAt?.toISOString() ?? null,
-    deletedAt: message.deletedAt?.toISOString() ?? null,
-  };
-}
-
 const toPageBody = <T extends Page<Message>>(page: T) => ({
   ...page,
   items: page.items.map(toBody),
 });
 
-export function chatRoutes(core: Database, db: Database): FastifyPluginAsyncZod {
+export function chatRoutes(
+  core: Database,
+  db: Database,
+  live?: Partial<LiveOptions>,
+): FastifyPluginAsyncZod {
   const dbs = { core, db };
   const [waitForList, waitForLargeList] = [createTurns(LISTS), createTurns(LARGE_LISTS)];
   return async (app) => {
+    addLive(app, dbs, live);
     app.get(
       '/v1/rooms/:id/messages',
       {

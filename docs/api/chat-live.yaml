@@ -1,0 +1,409 @@
+asyncapi: 3.0.0
+info:
+  title: Roomtree chat, live
+  version: 0.0.0
+  description: |-
+    Changes of open rooms and unread counts, as they happen. The guide explains how to use them:
+    https://github.com/roomtree-dev/roomtree/blob/main/docs/chat.md#live-messages
+
+    Every message is a JSON object with a `type`, in a text frame. Ignore a type or a field that you do
+    not know: later versions send more.
+
+    The service ends a connection with one of these codes. The reason is the name of the error.
+
+    - `1009`: A message has more than 16 KB.
+    - `1012`: The service is restarting; connect again after a random delay.
+    - `1013`: The service is busy, or a dependency is unavailable; connect again after a random delay.
+    - `4400`: A message does not match the protocol.
+    - `4401`: The token is missing, invalid or expired.
+    - `4403`: The user is disabled or deleted, or the token names another user or space.
+    - `4408`: The client reads too slowly; connect again and catch up.
+defaultContentType: application/json
+channels:
+  live:
+    address: /v1/live
+    messages:
+      authenticate:
+        $ref: "#/components/messages/authenticate"
+      open:
+        $ref: "#/components/messages/open"
+      close:
+        $ref: "#/components/messages/close"
+      ping:
+        $ref: "#/components/messages/ping"
+      authenticated:
+        $ref: "#/components/messages/authenticated"
+      opened:
+        $ref: "#/components/messages/opened"
+      refused:
+        $ref: "#/components/messages/refused"
+      change:
+        $ref: "#/components/messages/change"
+      unread:
+        $ref: "#/components/messages/unread"
+      closed:
+        $ref: "#/components/messages/closed"
+      resync:
+        $ref: "#/components/messages/resync"
+      pong:
+        $ref: "#/components/messages/pong"
+    bindings:
+      ws:
+        method: GET
+        bindingVersion: 0.1.0
+operations:
+  fromClient:
+    action: receive
+    channel:
+      $ref: "#/channels/live"
+    summary: What a client sends
+    messages:
+      - $ref: "#/channels/live/messages/authenticate"
+      - $ref: "#/channels/live/messages/open"
+      - $ref: "#/channels/live/messages/close"
+      - $ref: "#/channels/live/messages/ping"
+  toClient:
+    action: send
+    channel:
+      $ref: "#/channels/live"
+    summary: What the service sends
+    messages:
+      - $ref: "#/channels/live/messages/authenticated"
+      - $ref: "#/channels/live/messages/opened"
+      - $ref: "#/channels/live/messages/refused"
+      - $ref: "#/channels/live/messages/change"
+      - $ref: "#/channels/live/messages/unread"
+      - $ref: "#/channels/live/messages/closed"
+      - $ref: "#/channels/live/messages/resync"
+      - $ref: "#/channels/live/messages/pong"
+components:
+  messages:
+    authenticate:
+      name: authenticate
+      contentType: application/json
+      summary: A user token, first and again before it expires. A newer token must be for the same person and space
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: authenticate
+          token:
+            type: string
+            minLength: 1
+        required:
+          - type
+          - token
+        additionalProperties: false
+    open:
+      name: open
+      contentType: application/json
+      summary: Receive the changes of a room from now on. The answer is `opened` or `refused`
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: open
+          roomId:
+            type: string
+            format: uuid
+        required:
+          - type
+          - roomId
+        additionalProperties: false
+    close:
+      name: close
+      contentType: application/json
+      summary: Stop receiving them
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: close
+          roomId:
+            type: string
+            format: uuid
+        required:
+          - type
+          - roomId
+        additionalProperties: false
+    ping:
+      name: ping
+      contentType: application/json
+      summary: Asks for a `pong`, for clients that cannot see the pings of the WebSocket protocol
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: ping
+        required:
+          - type
+        additionalProperties: false
+    authenticated:
+      name: authenticated
+      contentType: application/json
+      summary: The token is accepted
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: authenticated
+          expiresAt:
+            type: string
+            format: date-time
+          expiresIn:
+            type: number
+            description: Seconds, for clients whose clock is wrong
+        required:
+          - type
+          - expiresAt
+          - expiresIn
+    opened:
+      name: opened
+      contentType: application/json
+      summary: The room is open
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: opened
+          roomId:
+            type: string
+            format: uuid
+          lastNumber:
+            type: integer
+            minimum: -9007199254740991
+            maximum: 9007199254740991
+            description: "Every later change follows as a `change`. If it is lower than what you knew when you asked, a backup was restored: drop the room and open it again"
+        required:
+          - type
+          - roomId
+          - lastNumber
+    refused:
+      name: refused
+      contentType: application/json
+      summary: The room cannot be opened
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: refused
+          roomId:
+            type: string
+            format: uuid
+          code:
+            type: string
+            enum:
+              - room_not_found
+              - too_many_open_rooms
+        required:
+          - type
+          - roomId
+          - code
+    change:
+      name: change
+      contentType: application/json
+      summary: A message was sent, edited or deleted, or its thread changed. It has its current state, whose `changeNumber` can already be higher than `number`
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: change
+          roomId:
+            type: string
+            format: uuid
+          number:
+            type: integer
+            minimum: -9007199254740991
+            maximum: 9007199254740991
+            description: Follows the number of the change before it
+          message:
+            $ref: "#/components/schemas/Message"
+        required:
+          - type
+          - roomId
+          - number
+          - message
+    unread:
+      name: unread
+      contentType: application/json
+      summary: What the person has not read in a room they follow, open or not. Zero also means that they do not follow it any more
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: unread
+          roomId:
+            type: string
+            format: uuid
+          unreadCount:
+            type: integer
+            minimum: -9007199254740991
+            maximum: 9007199254740991
+            description: Counting stops at 100
+          mentionCount:
+            type: integer
+            minimum: -9007199254740991
+            maximum: 9007199254740991
+            description: Counting stops at 100
+          lastNumber:
+            type: integer
+            minimum: -9007199254740991
+            maximum: 9007199254740991
+        required:
+          - type
+          - roomId
+          - unreadCount
+          - mentionCount
+          - lastNumber
+    closed:
+      name: closed
+      contentType: application/json
+      summary: The room was deleted, or the person has lost access to it. A person who is disabled can still get this for an open room
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: closed
+          roomId:
+            type: string
+            format: uuid
+        required:
+          - type
+          - roomId
+    resync:
+      name: resync
+      contentType: application/json
+      summary: Changes may be missing. Ask for them with `changedAfter`. It says nothing about the room, and also reaches a person who was just disabled
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: resync
+          roomId:
+            anyOf:
+              - type: string
+                format: uuid
+              - type: "null"
+            description: Null for all rooms and the unread counts
+        required:
+          - type
+          - roomId
+    pong:
+      name: pong
+      contentType: application/json
+      summary: The answer to `ping`
+      payload:
+        type: object
+        properties:
+          type:
+            type: string
+            const: pong
+        required:
+          - type
+  schemas:
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Orders the messages of a room
+        changeNumber:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Number of the latest change
+        authorId:
+          description: Null for a system message
+          type:
+            - string
+            - "null"
+        clientId:
+          type:
+            - string
+            - "null"
+        text:
+          type: string
+        mentions:
+          type: array
+          items:
+            type: string
+        metadata:
+          anyOf:
+            - type: object
+              propertyNames:
+                type: string
+              additionalProperties: {}
+            - type: "null"
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attachment"
+          description: References to things in other services; they give no access
+        threadId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+        createdAt:
+          type: string
+          format: date-time
+        editedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        deletedAt:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: A deleted message has no content
+      required:
+        - id
+        - roomId
+        - number
+        - changeNumber
+        - authorId
+        - clientId
+        - text
+        - mentions
+        - metadata
+        - attachments
+        - threadId
+        - createdAt
+        - editedAt
+        - deletedAt
+    Attachment:
+      type: object
+      properties:
+        type:
+          type: string
+          maxLength: 100
+          pattern: ^[a-z0-9-]+\.[a-z0-9-]+$
+          description: The service and the kind of thing, such as `drive.file`
+        id:
+          type: string
+          minLength: 1
+          maxLength: 255
+      required:
+        - type
+        - id

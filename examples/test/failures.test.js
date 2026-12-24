@@ -3,27 +3,23 @@ import { execFileSync } from 'node:child_process';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { isShown, message, open, openRoom, PAGE, room, tab, unique, write } from './browser.js';
+import {
+  asAda,
+  isShown,
+  message,
+  open,
+  openRoom,
+  PAGE,
+  room,
+  tab,
+  unique,
+  write,
+} from './browser.js';
 
 const compose = (...command) => {
   const file = fileURLToPath(new URL('../compose.yaml', import.meta.url));
   execFileSync('docker', ['compose', '-f', file, ...command], { stdio: 'ignore' });
 };
-
-/** Calls chat as Ada, without the page. */
-async function asAda(method, path, body) {
-  const token = await (await fetch(`${PAGE}token?user=Ada&room=acme&role=admin`)).text();
-  const response = await fetch(`http://localhost:3701/v1${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body && { 'content-type': 'application/json' }),
-    },
-    body: body && JSON.stringify(body),
-  });
-  expect(response.ok).toBe(true);
-  return response.status === 204 ? undefined : response.json();
-}
 
 test('chat works while drive is stopped, and the files come later', async () => {
   const page = await open('Ada');
@@ -170,15 +166,20 @@ test('a late answer does not appear in another room', async () => {
   const { items } = await asAda('GET', '/rooms');
   const rooms = await asAda('GET', `/rooms/${items[0].id}/children?limit=200`);
   const general = rooms.items.find(({ metadata }) => metadata.example === 'General');
-  await page.route(`**/rooms/${general.id}/messages`, (route) =>
-    isAnswered.then(() => route.continue()),
-  );
+  const messages = new RegExp(`/rooms/${general.id}/messages\\?`);
+  await page.route(messages, (route) => isAnswered.then(() => route.continue()));
+  const asked = page.waitForRequest(messages);
   await openRoom(page, 'General');
-  await openRoom(page, 'Management');
-  const answered = page.waitForResponse(`**/rooms/${general.id}/messages`);
+  await asked;
+  // Other tests count the unread messages of the other rooms.
+  await openRoom(page, 'acme');
+  const answered = page.waitForResponse(messages);
   answer();
-  await answered;
-  await page.waitForTimeout(300);
+  const late = await answered;
+  expect(await late.text()).toContain(text);
+  await late.finished();
+  // This is asked, answered and shown after the late answer.
+  await write(page, unique('Later'));
   expect(await message(page, text).count()).toBe(0);
 });
 

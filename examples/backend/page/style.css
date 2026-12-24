@@ -132,6 +132,29 @@ button.link {
 .status:empty {
   display: none;
 }
+.live {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.live::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.live[data-state="connected"]::before {
+  background: light-dark(#0a7d3c, #4cd08a);
+}
+.live[data-state="disconnected"],
+.live[data-state="stopped"] {
+  padding: 8px 12px;
+  border: 2px solid var(--amber);
+  border-radius: 6px;
+}
 .note {
   color: var(--soft);
   font-size: 15px;
@@ -656,6 +679,15 @@ dialog::backdrop {
 #messages .link {
   font-size: 14px;
   font-weight: 500;
+}
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+#messages small {
+  color: var(--soft);
+  font-size: 14px;
 }
 #messages .wanted {
   border: 2px solid var(--amber);
