@@ -1,7 +1,8 @@
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setTimeout } from 'node:timers/promises';
 import type { Database, Db } from '@roomtree/core';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
+import { sleep } from './sleep.js';
 
 /** What one replica tells all of them. It has no content, only what to look for. */
 export type Notice =
@@ -66,13 +67,13 @@ export function subscribe(
       onListening();
       const either = AbortSignal.any([signal, lost.signal]);
       while (!either.aborted) {
-        await sleep(probeMs, undefined, { signal: either }).catch(() => {});
+        await sleep(probeMs, either);
         // A lost network does not end a connection. Only a question without an answer shows it.
         if (!either.aborted) await client.query('select 1');
       }
     } finally {
       // Does not wait for a server that does not answer.
-      await Promise.race([client.end().catch(() => {}), sleep(1_000)]);
+      await Promise.race([client.end().catch(() => {}), setTimeout(1_000)]);
     }
   }
 
@@ -88,7 +89,7 @@ export function subscribe(
       } catch (error) {
         subscriber.onError(error);
       }
-      await sleep(waitMs, undefined, { signal }).catch(() => {});
+      await sleep(waitMs, signal);
       waitMs = Math.min(waitMs * 2, LONGEST_WAIT_MS);
     }
   };

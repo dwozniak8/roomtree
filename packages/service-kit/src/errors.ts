@@ -227,7 +227,8 @@ function sendProblem(reply: FastifyReply, code: ErrorCode, errors?: FieldErrors)
     .send(body);
 }
 
-function codeOf(error: unknown): ErrorCode {
+/** The code that stands for an error. */
+export function codeOf(error: unknown): ErrorCode {
   // Anything else thrown, such as a string, is a bug of ours.
   if (!(error instanceof Error)) return 'internal_error';
   if (error instanceof CoreError || error instanceof HttpError) return error.code;

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   type CoreEvent,
@@ -10,22 +11,31 @@ import {
 import { createApp, loadConfig } from '@roomtree/service-kit';
 import { createIssuer, emptyDatabase, ISSUER } from '@roomtree/testing';
 import { handleCoreEvent } from '../src/cleanup.js';
+import type { LiveOptions } from '../src/live/options.js';
 import { migrationsFolder } from '../src/migrations.js';
 import { chatRoutes } from '../src/routes.js';
 
 const KEY = 'test-server-key';
+export const ORIGIN = 'https://app.example.com';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 // biome-ignore lint/suspicious/noExplicitAny: the body of any response.
 type Response = { status: number; body: any };
 
+interface ReplicaOptions {
+  live?: Partial<LiveOptions> | undefined;
+  /** Another way to the same database of chat. */
+  databaseUrl?: string | undefined;
+}
+
 /** The chat service on its own databases, with shortcuts for calling it. */
-export async function testChat() {
+export async function testChat(live?: Partial<LiveOptions>) {
   const [coreUrl, ownUrl] = await Promise.all([emptyDatabase(), emptyDatabase()]);
   const issuer = await createIssuer();
   const core = createDatabase(coreUrl);
-  const db = createDatabase(ownUrl);
-  await Promise.all([migrate(core), migrate(db, migrationsFolder)]);
+  const empty = createDatabase(ownUrl);
+  await Promise.all([migrate(core), migrate(empty, migrationsFolder)]);
+  await empty.$client.end();
   await registerConsumer(core, 'chat');
   const config = loadConfig(
     {
@@ -35,21 +45,45 @@ export async function testChat() {
       JWT_ISSUER: ISSUER,
       JWT_PUBLIC_KEY: issuer.publicKeyPem,
       SERVER_KEY_HASHES: createHash('sha256').update(KEY).digest('hex'),
-      LOG_LEVEL: 'error',
+      LOG_LEVEL: 'info',
+      CORS_ORIGINS: ORIGIN,
     },
     { ownDatabase: true },
   );
-  const app = await createApp({
-    name: 'chat',
-    version: '0.0.0',
-    config,
-    db: core,
-    ownDb: db,
-    routes: chatRoutes(core, db),
-  });
 
-  await app.listen({ host: '127.0.0.1', port: 0 });
-  const { port } = app.server.address() as AddressInfo;
+  /** Starts one more service on the same databases. */
+  async function start({ live, databaseUrl = ownUrl }: ReplicaOptions = {}) {
+    const own = createDatabase(databaseUrl);
+    const logs: string[] = [];
+    const app = await createApp({
+      name: 'chat',
+      version: '0.0.0',
+      config,
+      db: core,
+      ownDb: own,
+      routes: chatRoutes(core, own, live),
+      logStream: { write: (line) => logs.push(line) },
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const { port } = app.server.address() as AddressInfo;
+    let closing: Promise<void> | undefined;
+    const close = () => {
+      closing ??= app.close().then(() => own.$client.end());
+      return closing;
+    };
+    replicas.push(close);
+    return {
+      app,
+      http: app.server as Server,
+      own,
+      logs,
+      port,
+      baseUrl: `http://127.0.0.1:${port}`,
+      close,
+    };
+  }
+  const replicas: (() => Promise<void>)[] = [];
+  const { app, own: db, http, baseUrl, logs } = await start({ live });
 
   async function call(
     headers: Record<string, string>,
@@ -100,7 +134,15 @@ export async function testChat() {
   return {
     /** The OpenAPI document as YAML. */
     document: () => app.swagger({ yaml: true }),
-    baseUrl: `http://127.0.0.1:${port}`,
+    baseUrl,
+    http,
+    logs,
+    replica: async (options?: ReplicaOptions) => {
+      const { app: _, ...rest } = await start(options);
+      return rest;
+    },
+    issuer,
+    ownUrl,
     core,
     db,
     server,
@@ -110,8 +152,8 @@ export async function testChat() {
       while (await consumeEvents(core, 'chat', (event: CoreEvent) => handleCoreEvent(event, db)));
     },
     close: async () => {
-      await app.close();
-      await Promise.all([core.$client.end(), db.$client.end()]);
+      await Promise.all(replicas.map((close) => close()));
+      await core.$client.end();
     },
   };
 }

@@ -20,8 +20,8 @@ import { authorizeThing, findReadable, HttpError, hideRoom } from '@roomtree/ser
 import { and, asc, desc, eq, gt, inArray, lt, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { follow, followAsAuthor } from './following.js';
-import { lockRoom, takeNumber } from './numbers.js';
-import { mentions, messages, now, roomState } from './schema.js';
+import { lastNumberOf, lockRoom, takeNumber } from './numbers.js';
+import { mentions, messages, now } from './schema.js';
 
 export interface Databases {
   core: Database;
@@ -150,7 +150,7 @@ export async function sendMessage(
   input: MessageInput,
 ): Promise<{ message: Message; created: boolean }> {
   if (input.metadata) assertMetadataSize(input.metadata);
-  await authorize(core, actor, roomId, 'member');
+  const { spaceId } = await authorize(core, actor, roomId, 'member');
   if (actor.kind === 'user' && input.authorId !== undefined) {
     throw new HttpError('author_not_allowed');
   }
@@ -169,7 +169,7 @@ export async function sendMessage(
     if (existing) return { message: existing, created: false };
     const { clientId = null, text, metadata = null, attachments } = input;
     const id = uuidv7();
-    const number = await takeNumber(tx, roomId, last);
+    const number = await takeNumber(tx, { id, roomId, spaceId }, last);
     await tx.insert(messages).values({
       ...{ id, roomId, number, changeNumber: number, authorId, clientId },
       ...{ text, metadata, attachments },
@@ -205,6 +205,12 @@ async function loadMessages(
   return { items: rows.map(({ more, ...message }) => message), more: rows.at(-1)?.more ?? false };
 }
 
+/** The first messages by ID, as many as a page can have. Those that do not exist are left out. */
+export function loadById(db: Database, ids: string[]) {
+  const candidates = sql`select * from unnest(${sql.param(ids)}::uuid[]) with ordinality`;
+  return loadMessages(db, candidates, ids.length);
+}
+
 /**
  * Those of the messages that exist and are accessible, in the order of `ids`. A deleted one is
  * among them without its content, as in the history. When they are too large together for a page,
@@ -223,8 +229,7 @@ export async function getMessages(
       .where(inArray(messages.id, known)),
   );
   if (!readable.length) return [];
-  const candidates = sql`select * from unnest(${sql.param(readable)}::uuid[]) with ordinality`;
-  const { items, more } = await loadMessages(db, candidates, readable.length);
+  const { items, more } = await loadById(db, readable);
   if (!more) return items;
   await waitForTurn();
   const rest = readable.slice(readable.indexOf(items.at(-1)?.id as string) + 1);
@@ -238,16 +243,21 @@ export async function getMessages(
  */
 async function changeMessage(
   db: Database,
-  { id, roomId }: Located,
+  room: RoomAccess,
+  id: string,
   change: (tx: Db, message: Message) => Promise<Partial<typeof messages.$inferInsert> | null>,
 ): Promise<Message> {
   try {
     return await db.transaction(async (tx) => {
-      const last = await lockRoom(tx, roomId);
+      const last = await lockRoom(tx, room.id);
       const current = await findMessage(tx, id);
       const values = await change(tx, current);
       if (!values) return current;
-      const changeNumber = await takeNumber(tx, roomId, last);
+      const changeNumber = await takeNumber(
+        tx,
+        { id, roomId: room.id, spaceId: room.spaceId },
+        last,
+      );
       await tx
         .update(messages)
         .set({ ...values, changeNumber })
@@ -273,7 +283,7 @@ export async function editMessage(
   }
   const readers = await findReaders(dbs.core, room.id, patch.mentions ?? []);
 
-  return changeMessage(dbs.db, message, async (tx, current) => {
+  return changeMessage(dbs.db, room, id, async (tx, current) => {
     if (current.deletedAt) throw new HttpError('message_deleted');
     const {
       text = current.text,
@@ -306,7 +316,7 @@ export async function deleteMessage(dbs: Databases, actor: Actor, id: string): P
     if (message.authorId !== actor.userId) throw new HttpError('not_message_author');
     if (room.role === 'viewer') throw new CoreError('insufficient_role');
   }
-  await changeMessage(dbs.db, message, async (tx, current) => {
+  await changeMessage(dbs.db, room, id, async (tx, current) => {
     if (current.deletedAt) {
       // Usually there is nothing left, see `fields`.
       await tx
@@ -327,10 +337,10 @@ export async function openThread(
   id: string,
   name: string,
 ): Promise<{ room: Room; created: boolean }> {
-  const { message } = await authorizeMessage(dbs, actor, id, 'member');
+  const { room } = await authorizeMessage(dbs, actor, id, 'member');
   let created: Room | undefined;
   // The room is created while the message is locked, so two people cannot open two threads.
-  const { threadId } = await changeMessage(dbs.db, message, async (tx, current) => {
+  const { threadId } = await changeMessage(dbs.db, room, id, async (tx, current) => {
     if (current.threadId) return null;
     if (current.deletedAt) throw new HttpError('message_deleted');
     created = await createChild(dbs.core, actor, current.roomId, { name, type: 'thread' });
@@ -358,10 +368,7 @@ export async function listMessages(
 ): Promise<Page<Message> & { lastNumber: number }> {
   await authorize(core, actor, roomId, 'viewer');
   // Read before the messages: every change up to this number is then in the result.
-  const [state] = await db
-    .select({ lastNumber: roomState.lastNumber })
-    .from(roomState)
-    .where(eq(roomState.roomId, roomId));
+  const lastNumber = await lastNumberOf(db, roomId);
   const [filter, order] =
     changedAfter === undefined
       ? [cursor === undefined ? undefined : lt(messages.number, cursor), desc(messages.number)]
@@ -374,5 +381,5 @@ export async function listMessages(
   );
   const last = items.at(-1);
   const next = changedAfter === undefined ? last?.number : last?.changeNumber;
-  return { items, nextCursor: more ? String(next) : null, lastNumber: state?.lastNumber ?? 0 };
+  return { items, nextCursor: more ? String(next) : null, lastNumber };
 }
