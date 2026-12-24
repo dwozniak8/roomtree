@@ -98,9 +98,21 @@ Status 422. The announced `size` is above the limit of this installation, `MAX_F
 
 **What to do:** Send a smaller file, or raise `MAX_FILE_BYTES`.
 
+## folder_name_taken
+
+Status 409. The parent folder, or the top of the room, already has a folder with this name. Names are compared exactly, so `Photos` and `photos` are different.
+
+**What to do:** Use another name, or the existing folder. To upload files into a path that may already exist, use `folderPath`.
+
+## folder_not_found
+
+Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read.
+
+**What to do:** Load the folders of the room again. If the folder was just deleted, choose another one.
+
 ## insufficient_role
 
-Status 403. The user can see the room, but their role does not allow this action.
+Status 403. The user can see the room, but their role does not allow this action. In `drive`, only the person who created a folder and admins can rename or move it.
 
 **What to do:** Give them a higher role, or hide the action from them. No role lets a user delete a space: do that from your backend with the server key. [Rooms and permissions](integration.md#rooms-and-permissions) lists what each role can do.
 
@@ -109,6 +121,12 @@ Status 403. The user can see the room, but their role does not allow this action
 Status 500. Something failed that we did not expect.
 
 **What to do:** Find the `requestId` in the logs of the service. If it looks like a bug, open an issue without any private data.
+
+## invalid_folder_move
+
+Status 422. The request would put a folder into itself or into a folder below it, or would make more than 32 levels of folders. Creating a folder can give this error too.
+
+**What to do:** Choose another parent folder.
 
 ## invalid_link
 
@@ -166,9 +184,9 @@ Status 422. `metadata` is larger than 16 KB, or nested too deeply.
 
 ## not_file_uploader
 
-Status 403. You can see the file, but only its uploader or an admin of the room can change or delete it.
+Status 403. You can see the file, but only its uploader or an admin of the room can change or delete it. A folder that contains someone else's file gives this error too when it is deleted, even while that file is still being uploaded and not visible to you.
 
-**What to do:** Show these actions only to the uploader and to admins of the room.
+**What to do:** Show these actions only to the uploader and to admins of the room. For a folder, delete your own files in it, or ask an admin.
 
 ## not_message_author
 
@@ -202,7 +220,7 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room.
 
 **What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
 

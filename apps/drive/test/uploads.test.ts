@@ -55,7 +55,7 @@ async function announce(size: number, input: object = {}) {
   const { id: space, room, as } = await drive.space({ ada: 'member' });
   const ada = as('ada');
   const { body } = await ada('POST', `/v1/rooms/${room}/files`, { name: 'x', size, ...input });
-  return { space, room, ada, id: body.id as string };
+  return { space, room, ada, id: body.id as string, folder: body.folderId as string };
 }
 
 type Person = Awaited<ReturnType<typeof announce>>['ada'];
@@ -241,13 +241,14 @@ test('the cleanup leaves an object alone for two hours, longer than an upload ca
 
 test.each([
   ['the role is removed', 404, 'DELETE', (at: At) => `/v1/rooms/${at.space}/members/ada`],
+  ['its folder is deleted', 404, 'DELETE', (at: At) => `/v1/folders/${at.folder}`],
   ['the file is deleted', 404, 'DELETE', (at: At) => `/v1/files/${at.id}`],
   ['the room is deleted', 404, 'DELETE', (at: At) => `/v1/rooms/${at.room}`],
   ['the user is deleted', 404, 'DELETE', () => '/v1/users/ada'],
   ['the user is disabled', 404, 'PUT', () => '/v1/users/ada'],
   ['the uploader becomes a viewer', 403, 'PUT', (at: At) => `/v1/rooms/${at.space}/members/ada`],
 ] as const)('%s during the upload', async (_name, status, method, url) => {
-  const at = await announce(5);
+  const at = await announce(5, { folderPath: ['a', 'b'] });
   const body = url(at).includes('members') ? { role: 'viewer' } : { name: 'Ada', disabled: true };
   afterPut = () => drive.server(method, url(at), method === 'PUT' ? body : undefined);
   try {
@@ -266,7 +267,26 @@ interface At {
   space: string;
   room: string;
   id: string;
+  folder: string;
 }
+
+test('a file that is moved during its upload arrives in its new folder', async () => {
+  const { room, ada, id, folder } = await announce(5, { folderPath: ['a', 'b'] });
+  const other = (await ada('POST', `/v1/rooms/${room}/folders`, { name: 'new' })).body.id;
+  afterPut = async () => {
+    expect((await ada('PATCH', `/v1/files/${id}`, { folderId: other })).status).toBe(200);
+    expect((await ada('DELETE', `/v1/folders/${folder}`)).status).toBe(204);
+  };
+  try {
+    expect(await drive.send(ada, id, 'hello')).toMatchObject({
+      status: 200,
+      body: { folderId: other },
+    });
+  } finally {
+    afterPut = undefined;
+  }
+  await expectConsistent();
+});
 
 test('uploads to a room that is being deleted leave nothing behind', async () => {
   const { room, as } = await drive.space({ ada: 'member' });
@@ -301,7 +321,7 @@ test('the cleanup cannot take an object while its upload is being finished', asy
   await expectConsistent();
 });
 
-test('a killed replica leaves nothing that the cleanup does not find', async () => {
+test('a killed replica leaves nothing that the cleanup does not find', async ({ signal }) => {
   const { variables, core, db, issuer } = await driveEnvironment();
   const main = fileURLToPath(new URL('../dist/main.js', import.meta.url));
   let child: ChildProcess | undefined;
@@ -309,12 +329,18 @@ test('a killed replica leaves nothing that the cleanup does not find', async () 
     // The root `pnpm test` builds dist first.
     child = spawn(process.execPath, [main], {
       env: { ...variables, PORT: '0' },
-      stdio: ['ignore', 'pipe', 'inherit'],
+      // If it inherited an output, a server that outlives a cancelled run would keep Vitest waiting.
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
+      killSignal: 'SIGKILL',
     });
+    child.on('error', () => {});
     let output = '';
-    child.stdout?.on('data', (chunk) => {
-      output += chunk;
-    });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.on('data', (chunk) => {
+        output += chunk;
+      });
+    }
     const port = await vi.waitFor(
       () => {
         const found = output.match(/listening at http:\/\/[^:]+:(\d+)/i)?.[1];

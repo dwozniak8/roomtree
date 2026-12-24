@@ -14,7 +14,10 @@ type KitErrorCode =
   | 'file_already_uploaded'
   | 'file_not_found'
   | 'file_too_large'
+  | 'folder_name_taken'
+  | 'folder_not_found'
   | 'internal_error'
+  | 'invalid_folder_move'
   | 'invalid_link'
   | 'invalid_range'
   | 'invalid_server_key'
@@ -53,8 +56,14 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   file_already_uploaded: { status: 409, title: 'The file already has its content' },
   file_not_found: { status: 404, title: 'The file does not exist or is not accessible' },
   file_too_large: { status: 422, title: 'The file is larger than this installation allows' },
+  folder_name_taken: { status: 409, title: 'There is already a folder with this name' },
+  folder_not_found: { status: 404, title: 'The folder does not exist or is not accessible' },
   insufficient_role: { status: 403, title: 'Your role in this room does not allow this' },
   internal_error: { status: 500, title: 'Unexpected server error' },
+  invalid_folder_move: {
+    status: 422,
+    title: 'The folder would be inside itself or more than 32 levels deep',
+  },
   invalid_link: { status: 403, title: 'The link is not valid or has expired' },
   invalid_range: { status: 416, title: 'The requested range is outside the file' },
   invalid_server_key: { status: 401, title: 'The server key is not valid' },

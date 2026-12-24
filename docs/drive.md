@@ -1,7 +1,7 @@
 # Drive
 
 The `drive` service adds files to your rooms: uploading, showing, downloading and deleting them, with a
-storage limit. This page has two people share a file on your computer, then explains what your
+storage limit. This page has two people share files on your computer, then explains what your
 application has to know.
 
 You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700,
@@ -69,20 +69,52 @@ LINK=$(curl -fsS "$DRIVE/v1/rooms/$ROOM/files" -H "Authorization: Bearer $BEN" |
 curl -fsS "$LINK" | diff - hello.txt
 ```
 
-### 5. Take the access away
+### 5. Upload a directory
 
-Ada removes Ben from the room. The link that he already has stops working at once:
+A file can also name the folders it belongs to. Drive creates the missing ones:
+
+```sh
+mkdir -p Trip/Beach
+echo "Sand" > Trip/Beach/sand.txt
+echo "Plan" > Trip/plan.txt
+
+find Trip -type f | while read -r FILE_PATH; do
+  ID=$(jq -n --arg path "$FILE_PATH" --argjson size "$(wc -c < "$FILE_PATH")" \
+    '($path | split("/")) as $parts | {name: $parts[-1], folderPath: $parts[:-1], size: $size}' |
+    curl -fsS "$DRIVE/v1/rooms/$ROOM/files" \
+      -H "Authorization: Bearer $ADA" -H "Content-Type: application/json" -d @- |
+    jq -er .id)
+  curl -fsS -T "$FILE_PATH" "$DRIVE/v1/files/$ID/content" -H "Authorization: Bearer $ADA" | jq -r .name
+done
+```
+
+Ben browses the folders and downloads a file from one of them:
+
+```sh
+FOLDER=$(curl -fsS "$DRIVE/v1/rooms/$ROOM/folders" -H "Authorization: Bearer $BEN" |
+  jq -er '.items[] | select(.name == "Beach") | .id')
+
+SAND=$(curl -fsS "$DRIVE/v1/rooms/$ROOM/files?folderId=$FOLDER" -H "Authorization: Bearer $BEN" |
+  jq -er '.items[0].links.download')
+
+curl -fsS "$SAND" | diff - Trip/Beach/sand.txt
+```
+
+### 6. Take the access away
+
+Ada removes Ben from the room. The links that he already has stop working at once:
 
 ```sh
 curl -fsS -X DELETE "$DRIVE/v1/rooms/$ROOM/members/ben" -H "Authorization: Bearer $ADA"
 
 curl -sS "$LINK" | jq -e '.code == "file_not_found"'
+curl -sS "$SAND" | jq -e '.code == "file_not_found"'
 ```
 
-### 6. Clean up
+### 7. Clean up
 
 ```sh
-rm hello.txt
+rm -r hello.txt Trip
 docker compose -f examples/compose.yaml down --volumes
 ```
 
@@ -90,22 +122,24 @@ docker compose -f examples/compose.yaml down --volumes
 
 The [OpenAPI document](api/drive.yaml) describes every route and field.
 
-| You want to                 | Do this                      | Who                                       |
-| --------------------------- | ---------------------------- | ----------------------------------------- |
-| list the files of a room    | `GET /v1/rooms/{id}/files`   | `viewer`                                  |
-| announce a file             | `POST /v1/rooms/{id}/files`  | `member`                                  |
-| send its content            | `PUT /v1/files/{id}/content` | its uploader, if still a `member`         |
-| load one file               | `GET /v1/files/{id}`         | `viewer`                                  |
-| load up to 100 files by ID  | `GET /v1/files?ids=a,b,c`    | `viewer`                                  |
-| change its name or metadata | `PATCH /v1/files/{id}`       | its uploader as a `member`, or an `admin` |
-| delete it                   | `DELETE /v1/files/{id}`      | its uploader as a `member`, or an `admin` |
-| read the used space         | `GET /v1/spaces/{id}/usage`  | the server key                            |
+| You want to                                | Do this                      | Who                                       |
+| ------------------------------------------ | ---------------------------- | ----------------------------------------- |
+| list the files of a room                   | `GET /v1/rooms/{id}/files`   | `viewer`                                  |
+| announce a file                            | `POST /v1/rooms/{id}/files`  | `member`                                  |
+| send its content                           | `PUT /v1/files/{id}/content` | its uploader, if still a `member`         |
+| load one file                              | `GET /v1/files/{id}`         | `viewer`                                  |
+| load up to 100 files by ID                 | `GET /v1/files?ids=a,b,c`    | `viewer`                                  |
+| rename or move it, or replace its metadata | `PATCH /v1/files/{id}`       | its uploader as a `member`, or an `admin` |
+| delete it                                  | `DELETE /v1/files/{id}`      | its uploader as a `member`, or an `admin` |
+| read the used space                        | `GET /v1/spaces/{id}/usage`  | the server key                            |
 
 Your backend can do all of this with the [server key](integration.md#server-key-optional).
 
 - A file belongs to one room, and everyone who can read the room can read the file. For files with other
   permissions, create a private child room.
 - The list has only uploaded files, the latest announced first. Names are not unique.
+- `GET /v1/rooms/{id}/files` lists all files of the room. With `folderId` it lists only those directly in
+  that folder, and with `folderId=root` only those in no folder.
 - `GET /v1/files?ids=…` leaves out files that are missing or not accessible, without saying which.
 - **`contentType`** is what the uploader claims. Drive does not check it.
 - **`metadata`** is a JSON object of your own, up to 16 KB. Any uploader can put anything in it, so do
@@ -114,15 +148,37 @@ Your backend can do all of this with the [server key](integration.md#server-key-
   after the person has left or was deleted.
 - The content of a file never changes. For new content, upload a new file.
 
-**Deleting is permanent.** There is no trash and there are no versions. Deleting a room deletes its files
-too. Your backups can still contain them.
+**Deleting is permanent.** There is no trash and there are no versions. Deleting a folder or a room
+deletes everything in it. Your backups can still contain them.
+
+## Folders
+
+Folders organise the files of one room. **They have no permissions:** whoever can read the room sees all
+of its folders. For a part with other permissions, create a private child room.
+
+| You want to                    | Do this                       | Who                                                     |
+| ------------------------------ | ----------------------------- | ------------------------------------------------------- |
+| list the folders of a room     | `GET /v1/rooms/{id}/folders`  | `viewer`                                                |
+| create one                     | `POST /v1/rooms/{id}/folders` | `member`                                                |
+| rename or move it              | `PATCH /v1/folders/{id}`      | its creator as a `member`, or an `admin`                |
+| delete it and everything in it | `DELETE /v1/folders/{id}`     | a `member` if all files in it are theirs, or an `admin` |
+
+- The list has the folders of every level, page by page, each with its `parentId`. Load all pages, then
+  build the tree. A folder can come before the one it is in.
+- Names are unique within a parent and are compared exactly: `Photos` and `photos` are two folders.
+- Folders can be 32 levels deep.
+- `parentId` in a `PATCH` moves a folder, and `folderId` moves a file. `null` stands for the top of the
+  room. Nothing can move to another room.
+- If a folder contains someone else's file, a `member` cannot delete it, even while that file is still
+  being uploaded. The error is [`not_file_uploader`](errors.md#not_file_uploader).
 
 ## Upload
 
 In a frontend, use [`uploadFile` of the SDK](../packages/sdk/README.md#upload-a-file). It shows progress
 and repeats after a failure. If you write your own:
 
-1. `POST /v1/rooms/{id}/files` with `name` and `size` in bytes. An error such as
+1. `POST /v1/rooms/{id}/files` with `name` and `size` in bytes, and `folderId` for a file in a folder.
+   An error such as
    [`space_full`](errors.md#space_full) comes here, before anything is sent. If you add `sha256`, drive
    refuses content that differs.
 2. `PUT /v1/files/{id}/content` with the raw bytes as the body, not as a form. The file is visible to
@@ -140,6 +196,19 @@ and repeats after a failure. If you write your own:
 - An announced file without content is deleted after 24 hours. Until then its size counts towards the
   limit of the space, so delete it if you give up.
 - An interrupted upload cannot be continued, only repeated.
+
+### A whole directory
+
+[`uploadDirectory` of the SDK](../packages/sdk/README.md#upload-a-directory) takes a chosen or dropped
+directory. There is no special request for it: every file is uploaded as above, with its folders in
+`folderPath`, such as `["Trip", "Beach"]`. They start at `folderId`, or at the top of the room.
+
+- `POST` finds these folders and creates the missing ones, so the files can come in any order and at the
+  same time.
+- A directory whose name exists already is added to that folder. Nothing is replaced, so uploading it
+  twice gives every file twice.
+- If some files fail, the others stay. Repeat only the failed ones.
+- Browsers leave out empty directories.
 
 ## Show and download files
 

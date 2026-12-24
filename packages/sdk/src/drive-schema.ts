@@ -197,8 +197,44 @@ export interface paths {
     delete: operations['deleteFile'];
     options?: never;
     head?: never;
-    /** Change the name or metadata */
+    /** Rename a file, move it to another folder, or replace its metadata */
     patch: operations['updateFile'];
+    trace?: never;
+  };
+  '/v1/rooms/{id}/folders': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Folders of a room at every level, oldest first */
+    get: operations['listFolders'];
+    put?: never;
+    /** Create a folder */
+    post: operations['createFolder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/v1/folders/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Delete a folder for good, with everything in it */
+    delete: operations['deleteFolder'];
+    options?: never;
+    head?: never;
+    /** Rename a folder or move it within its room */
+    patch: operations['updateFolder'];
     trace?: never;
   };
   '/v1/spaces/{id}/usage': {
@@ -308,6 +344,8 @@ export interface components {
       id: string;
       /** Format: uuid */
       roomId: string;
+      /** @description Null at the top of the room */
+      folderId: string | null;
       /** @description Null for a file of the server key */
       uploaderId: string | null;
       name: string;
@@ -336,6 +374,21 @@ export interface components {
         expiresAt: string;
       } | null;
     };
+    Folder: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      roomId: string;
+      /** @description Null at the top of the room */
+      parentId: string | null;
+      name: string;
+      /** @description Null for a folder of the server key */
+      createdBy: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      updatedAt: string;
+    };
   };
   responses: never;
   parameters: never;
@@ -348,6 +401,7 @@ export type Room = components['schemas']['Room'];
 export type Member = components['schemas']['Member'];
 export type User = components['schemas']['User'];
 export type File = components['schemas']['File'];
+export type Folder = components['schemas']['Folder'];
 export type $defs = Record<string, never>;
 export interface operations {
   getMe: {
@@ -895,6 +949,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        /** @description Only the files directly in this folder, or with `root` at the top of the room */
+        folderId?: string | 'root';
       };
       header?: never;
       path: {
@@ -940,6 +996,10 @@ export interface operations {
       content: {
         'application/json': {
           name: string;
+          /** @description Null or missing for the top of the room */
+          folderId?: string | null;
+          /** @description Names of folders below `folderId`; missing ones are created */
+          folderPath?: string[];
           /** @description In bytes */
           size: number;
           /** @default application/octet-stream */
@@ -1080,6 +1140,8 @@ export interface operations {
       content: {
         'application/json': {
           name?: string;
+          /** @description Null moves it to the top of the room */
+          folderId?: string | null;
           /** @description Replaces the stored object */
           metadata?: {
             [key: string]: unknown;
@@ -1095,6 +1157,150 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['File'];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listFolders: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Default Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['Folder'][];
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  createFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          name: string;
+          /** @description Null or missing for the top of the room */
+          parentId?: string | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Default Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Folder'];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Done */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateFolder: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          name?: string;
+          /** @description Null moves it to the top of the room */
+          parentId?: string | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Default Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Folder'];
         };
       };
       /** @description Error */

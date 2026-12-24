@@ -1,14 +1,35 @@
 import type { Client } from 'openapi-fetch';
+import { notify } from './callback.js';
 import { createTypedClient, type RoomtreeOptions } from './client.js';
+import {
+  type DirectoryResult,
+  type DirectoryUpload,
+  type UploadSteps,
+  uploadDirectory,
+} from './directory.js';
 import type { File, Problem, paths } from './drive-schema.js';
-import { sendContent } from './send.js';
+import { sendContent, TEMPORARY } from './send.js';
 
 export type { RoomtreeOptions } from './client.js';
-export type { File, Member, Problem, paths, Room, User } from './drive-schema.js';
+export {
+  type ChosenFile,
+  type DirectoryProgress,
+  type DirectoryResult,
+  type DirectoryUpload,
+  type FailedFile,
+  type FileWithPath,
+  filesFromEvent,
+  type UploadedFile,
+} from './directory.js';
+export type { File, Folder, Member, Problem, paths, Room, User } from './drive-schema.js';
 
 export interface Upload {
   /** The room that gets the file, as an ID assigned by Roomtree. */
   roomId: string;
+  /** A folder in the room. The file goes to the top of the room without it. */
+  folderId?: string | null | undefined;
+  /** Names of folders below `folderId`. Missing ones are created. */
+  folderPath?: string[] | undefined;
   /** For example a `File` from `<input type="file">`. */
   file: Blob & { readonly name?: string };
   /** Defaults to the name of `file`. */
@@ -20,7 +41,7 @@ export interface Upload {
   metadata?: Record<string, unknown> | undefined;
   /**
    * Called while the content is sent. It starts again from 0 when the transfer is repeated. Outside
-   * a browser it is called only at the end.
+   * a browser it is called only at the end. An exception in it is logged with `console.error`.
    */
   onProgress?: ((progress: { sentBytes: number; totalBytes: number }) => void) | undefined;
   /** Stops the upload. The returned promise then rejects with the reason. */
@@ -41,13 +62,22 @@ export interface Drive extends Client<paths> {
    * call, and throws when the connection still fails after the last repetition.
    */
   uploadFile(upload: Upload): Promise<UploadResult>;
+  /**
+   * Uploads many files, four at a time, and creates the folders in their paths. A problem of one
+   * file does not stop the others. When all would fail, because access is gone or drive cannot be
+   * reached, it stops. It does not throw: `failed` has every file that was not sent, also after
+   * `signal` was aborted.
+   */
+  uploadDirectory(upload: DirectoryUpload): Promise<DirectoryResult>;
 }
 
 /** Creates a client for `drive`. It behaves like the one of `createRoomtree`. */
 export function createDrive(options: RoomtreeOptions): Drive {
   const client = createTypedClient<paths>(options);
+  const send = (upload: Upload, steps?: UploadSteps) => uploadFile(client, options, upload, steps);
   return Object.assign(client, {
-    uploadFile: (upload: Upload) => uploadFile(client, options, upload),
+    uploadFile: (upload: Upload) => send(upload),
+    uploadDirectory: (upload: DirectoryUpload) => uploadDirectory(send, upload),
   });
 }
 
@@ -55,8 +85,10 @@ async function uploadFile(
   client: Client<paths>,
   options: RoomtreeOptions,
   upload: Upload,
+  steps?: UploadSteps,
 ): Promise<UploadResult> {
-  const { roomId, file, name = file.name, sha256, metadata, onProgress, signal } = upload;
+  const { roomId, folderId, folderPath, file, name = file.name } = upload;
+  const { sha256, metadata, onProgress, signal } = upload;
   const contentType = upload.contentType ?? file.type;
   if (!name) throw new TypeError('The file has no name, so `name` is required');
   const announced = await repeat(upload, () =>
@@ -65,6 +97,8 @@ async function uploadFile(
       body: {
         name,
         size: file.size,
+        ...(folderId && { folderId }),
+        ...(folderPath?.length && { folderPath }),
         ...(contentType && { contentType }),
         ...(sha256 && { sha256 }),
         ...(metadata && { metadata }),
@@ -74,18 +108,20 @@ async function uploadFile(
   );
   if (!announced.data) return announced;
   const path = { id: announced.data.id };
+  steps?.announced();
   let result: UploadResult | undefined;
   let isStored = false;
   try {
     result = await repeat(upload, () =>
       sendContent(options, path.id, file, {
         signal,
-        onProgress: (sentBytes) => onProgress?.({ sentBytes, totalBytes: file.size }),
+        onProgress: (sentBytes) => notify(onProgress, { sentBytes, totalBytes: file.size }),
       }),
     );
     // An earlier attempt succeeded, but its answer was lost.
     if (result.error?.code === 'file_already_uploaded') {
       isStored = true;
+      steps?.stored(path.id);
       result = await repeat(upload, () => client.GET('/v1/files/{id}', { params: { path } }));
       return result;
     }
@@ -97,8 +133,6 @@ async function uploadFile(
     }
   }
 }
-
-const TEMPORARY = [408, 429, 502, 503, 504];
 
 type Answer<T> = { data?: T | undefined; error?: Problem | undefined };
 

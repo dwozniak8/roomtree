@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { text } from 'node:stream/consumers';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createDrive } from '../src/drive.js';
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void;
@@ -78,6 +78,19 @@ test('a file is announced, then sent', async () => {
   expect(sent).toBe('hello');
   expect(progress.slice(-2)).toEqual([5, 5]);
   expect(requests).toEqual(['POST /v1/rooms/r1/files', 'PUT /v1/files/f1/content']);
+});
+
+test('a file is announced for a folder', async () => {
+  let input: unknown;
+  const { drive } = await script(
+    async (request, response) => {
+      input = JSON.parse(await text(request));
+      await announced(request, response);
+    },
+    json(200, { id: 'f1' }),
+  );
+  await drive.uploadFile({ ...upload, folderId: 'd1', folderPath: ['a', 'b'] });
+  expect(input).toMatchObject({ name: 'a.txt', folderId: 'd1', folderPath: ['a', 'b'] });
 });
 
 test('a transfer is repeated after a lost connection and while a dependency is down', async () => {
@@ -157,4 +170,20 @@ test('an upload can be aborted', async () => {
     'stopped',
   );
   expect(requests.at(-1)).toBe('DELETE /v1/files/f1');
+});
+
+test('an exception in onProgress does not send the file again', async () => {
+  const { requests, drive } = await script(announced, json(200, { id: 'f1' }));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const broken = new Error('broken callback');
+    const onProgress = () => {
+      throw broken;
+    };
+    expect((await drive.uploadFile({ ...quick, onProgress })).data).toEqual({ id: 'f1' });
+    expect(requests).toHaveLength(2);
+    expect(log).toHaveBeenCalledWith(broken);
+  } finally {
+    log.mockRestore();
+  }
 });

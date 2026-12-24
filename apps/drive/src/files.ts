@@ -11,12 +11,14 @@ import {
   usersWithAccess,
 } from '@roomtree/core';
 import { HttpError } from '@roomtree/service-kit';
-import { and, desc, eq, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import type { Connected } from './connect.js';
+import { assertFolder, inFolder, type Place } from './folders.js';
 import type { LinkClaims } from './links.js';
 import { removeFiles } from './removal.js';
-import { files, now, roomState, spaceUsage } from './schema.js';
+import { authorizeAgain, hideRoom, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
+import { files, now, spaceUsage } from './schema.js';
 
 export interface Drive extends Connected {
   core: Database;
@@ -25,7 +27,7 @@ export interface Drive extends Connected {
 
 type Metadata = Record<string, unknown>;
 
-export interface FileInput {
+export interface FileInput extends Place {
   name: string;
   size: number;
   contentType: string;
@@ -35,17 +37,14 @@ export interface FileInput {
 
 export interface FilePatch {
   name?: string | undefined;
+  /** Null moves the file to the top of the room. */
+  folderId?: string | null | undefined;
   metadata?: Metadata | undefined;
 }
 
 export type File = typeof files.$inferSelect;
 
 const notFound = () => new HttpError('file_not_found');
-
-/** The caller asked for a file, so a room that is missing or hidden must not be mentioned. */
-function hideRoom(error: unknown): unknown {
-  return error instanceof CoreError && error.code === 'room_not_found' ? notFound() : error;
-}
 
 export async function findFile(db: Db, id: string): Promise<File | undefined> {
   if (!isUuid(id)) return undefined;
@@ -58,14 +57,14 @@ const isVisible = (file: File, actor: Actor) =>
   file.uploadedAt !== null || actor.kind === 'server' || file.uploaderId === actor.userId;
 
 /** Loads a file and the actor's role in its room. No access looks like no file. */
-async function authorizeFile({ core, db }: Drive, actor: Actor, id: string) {
+async function authorizeFile({ core, db }: { core: Db; db: Db }, actor: Actor, id: string) {
   const file = await findFile(db, id);
   if (!file || !isVisible(file, actor)) throw notFound();
   try {
     const { role } = await authorize(core, actor, file.roomId, 'viewer');
     return { file, role };
   } catch (error) {
-    throw hideRoom(error);
+    throw hideRoom(error, 'file_not_found');
   }
 }
 
@@ -83,37 +82,31 @@ function assertUploader(file: File, actor: Actor, role: Role | null): void {
 }
 
 /** Loads a file for whoever may change or delete it. */
-async function authorizeChange(drive: Drive, actor: Actor, id: string): Promise<File> {
+async function authorizeChange(
+  drive: { core: Db; db: Db },
+  actor: Actor,
+  id: string,
+): Promise<File> {
   const { file, role } = await authorizeFile(drive, actor, id);
   if (role !== 'admin') assertUploader(file, actor, role);
   return file;
 }
 
 /**
- * Checks once more that the uploader may add to the room. Unlike at the start of the request, this
- * also has to notice a person who was disabled or deleted in the meantime.
+ * Locks the row of a file and then checks again whether the actor may change or delete it. While
+ * the request was waiting, the person may have been removed, or an admin may have become a member.
  */
-export async function assertStillMember({ core }: Drive, actor: Actor, roomId: string) {
-  if (actor.kind === 'user') {
-    const [access] = await usersWithAccess(core, roomId, [actor.userId]);
-    if (!access) throw notFound();
-  }
-  try {
-    await authorize(core, actor, roomId, 'member');
-  } catch (error) {
-    throw hideRoom(error);
-  }
-}
-
-/** Keeps the room from being cleaned up until the transaction ends. */
-async function lockRoom(tx: Db, roomId: string): Promise<void> {
-  await tx.insert(roomState).values({ roomId }).onConflictDoNothing();
-  const [state] = await tx
-    .select({ deletedAt: roomState.deletedAt })
-    .from(roomState)
-    .where(eq(roomState.roomId, roomId))
-    .for('share');
-  if (!state || state.deletedAt) throw new CoreError('room_not_found');
+async function lockForChange(
+  core: Database,
+  tx: Transaction,
+  actor: Actor,
+  { id, roomId }: File,
+): Promise<void> {
+  await tx.select({ id: files.id }).from(files).where(eq(files.id, id)).for('update');
+  await authorizeAgain(core, actor, roomId, 'member').catch((error) => {
+    throw hideRoom(error, 'file_not_found');
+  });
+  await authorizeChange({ core, db: tx }, actor, id);
 }
 
 async function reserve(tx: Db, spaceId: string, size: number, limit: number | null) {
@@ -137,7 +130,7 @@ export async function createFile(
   roomId: string,
   input: FileInput,
 ): Promise<File> {
-  const { core, db, maxFileBytes, maxSpaceBytes } = drive;
+  const { core, maxFileBytes, maxSpaceBytes } = drive;
   if (input.metadata) assertMetadataSize(input.metadata);
   const { spaceId } = await authorize(core, actor, roomId, 'member');
   if (input.size > maxFileBytes) {
@@ -147,8 +140,7 @@ export async function createFile(
   }
   const { name, size, contentType, sha256, metadata = {} } = input;
   const uploaderId = actor.kind === 'user' ? actor.userId : null;
-  return db.transaction(async (tx) => {
-    await lockRoom(tx, roomId);
+  return inFolder(drive, actor, roomId, input, async (tx, folderId) => {
     await reserve(tx, spaceId, size, maxSpaceBytes);
     const [file] = await tx
       .insert(files)
@@ -156,6 +148,7 @@ export async function createFile(
         id: uuidv7(),
         roomId,
         spaceId,
+        folderId,
         uploaderId,
         name,
         size,
@@ -210,14 +203,21 @@ async function existingRooms(core: Database, actor: Actor, roomIds: string[]): P
   return found;
 }
 
-/** The uploaded files of a room, newest first. */
+/** The uploaded files of a room or of one folder, newest first. */
 export async function listFiles(
   { core, db }: Drive,
   actor: Actor,
   roomId: string,
-  { limit, cursor }: { limit: number; cursor?: string | undefined },
+  query: {
+    limit: number;
+    cursor?: string | undefined;
+    /** Null is the top of the room. */
+    folderId?: string | null | undefined;
+  },
 ): Promise<Page<File>> {
+  const { limit, cursor, folderId } = query;
   await authorize(core, actor, roomId, 'viewer');
+  if (folderId) await assertFolder(db, roomId, folderId);
   // The IDs are ordered by the time at which the files were announced.
   const rows = await db
     .select()
@@ -225,6 +225,8 @@ export async function listFiles(
     .where(
       and(
         eq(files.roomId, roomId),
+        folderId === null ? isNull(files.folderId) : undefined,
+        folderId ? eq(files.folderId, folderId) : undefined,
         isNotNull(files.uploadedAt),
         cursor === undefined ? undefined : lt(files.id, cursor),
       ),
@@ -239,23 +241,37 @@ export async function updateFile(
   drive: Drive,
   actor: Actor,
   id: string,
-  { name, metadata }: FilePatch,
+  { name, metadata, folderId }: FilePatch,
 ): Promise<File> {
   if (metadata) assertMetadataSize(metadata);
-  await authorizeChange(drive, actor, id);
-  const [file] = await drive.db
-    .update(files)
-    .set({ name, metadata, updatedAt: now as never })
-    .where(eq(files.id, id))
-    .returning();
+  const before = await authorizeChange(drive, actor, id);
+  const { roomId } = before;
+  const file = await inRoom(drive.db, roomId, async (tx) => {
+    if (folderId !== undefined) {
+      await lockExistingRoom(tx, roomId, 'share').catch((error) => {
+        throw hideRoom(error, 'file_not_found');
+      });
+    }
+    await lockForChange(drive.core, tx, actor, before);
+    if (folderId) await assertFolder(tx, roomId, folderId);
+    const [updated] = await tx
+      .update(files)
+      .set({ name, metadata, folderId, updatedAt: now as never })
+      .where(eq(files.id, id))
+      .returning();
+    return updated;
+  });
   if (!file) throw notFound();
   return file;
 }
 
 /** Deletes a file for good. */
 export async function deleteFile(drive: Drive, actor: Actor, id: string): Promise<void> {
-  await authorizeChange(drive, actor, id);
-  if (!(await removeFiles(drive.db, eq(files.id, id)))) throw notFound();
+  const file = await authorizeChange(drive, actor, id);
+  await inRoom(drive.db, file.roomId, async (tx) => {
+    await lockForChange(drive.core, tx, actor, file);
+    await removeFiles(tx, eq(files.id, id));
+  });
 }
 
 export async function getUsage({ core, db, maxSpaceBytes }: Drive, actor: Actor, spaceId: string) {
@@ -278,7 +294,7 @@ export async function getLinkedFile(
   const { objectId, sha256 } = file;
   if (userId === null) {
     await authorize(core, { kind: 'server' }, file.roomId, 'viewer').catch((error) => {
-      throw hideRoom(error);
+      throw hideRoom(error, 'file_not_found');
     });
   } else if (!(await usersWithAccess(core, file.roomId, [userId])).length) {
     throw notFound();

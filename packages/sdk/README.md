@@ -78,6 +78,45 @@ else image.src = data.links.inline;
 - In a browser it sends the content with `XMLHttpRequest`, because `fetch` cannot report progress. Your
   own `fetch` option is then not used for the content. In Node.js, `onProgress` is called only at the
   end.
+- An exception in `onProgress` is logged with `console.error` and does not change the upload.
+
+### Upload a directory
+
+`uploadDirectory` sends many files, four at a time, and creates their folders. `filesFromEvent` reads
+them from a drop or from an `<input type="file" webkitdirectory>`:
+
+```ts
+import { createDrive, filesFromEvent } from '@roomtree/sdk/drive';
+
+element.addEventListener('dragover', (event) => event.preventDefault());
+element.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  // Before any other `await`: afterwards, the browser gives no access to the files.
+  const files = await filesFromEvent(event);
+  const { failed } = await drive.uploadDirectory({
+    roomId,
+    files,
+    onProgress: ({ sentBytes, totalBytes }) => showProgress(sentBytes / totalBytes),
+  });
+  for (const { path, error } of failed) console.error(path, error);
+});
+```
+
+- `uploaded` has the `path`, the `id` and the `data` of each stored file. `data` is `null` in one rare case:
+  the file is stored, but the connection failed before its details arrived.
+- `failed` has the `file`, its `path` and the `error`: the answer of drive, or an `Error` if there was
+  none. Pass `failed` as `files` to try these again.
+- A problem of one file, such as its size, does not stop the others. The upload ends early when all others
+  would fail too: when access is gone, or when a file has used up its repetitions because nothing
+  answered or because drive could not announce it. `failed` then also has the files that were not tried.
+- If the connection is lost just after drive has stored a file, and stays lost, the SDK cannot know that
+  the file is there. It is then in `failed`, and trying it again stores it a second time.
+- `uploadDirectory` does not throw, also when `signal` stops it.
+- A dropped file or directory that the browser cannot read is also in `failed`, without a `file`. From an
+  `<input>`, browsers leave out such directories without an error.
+- `folderId` puts everything into an existing folder. `retries` and `retryDelayMs` work as for one file.
+- For files from elsewhere, pass `{ file, path }`, with a path such as `Trip/Beach/sand.txt`.
+- `filesFromEvent` leaves out `.DS_Store` and `Thumbs.db`. Browsers leave out empty directories.
 
 The [drive guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/drive.md) explains files,
 links and limits.

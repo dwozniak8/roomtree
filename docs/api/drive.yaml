@@ -172,6 +172,12 @@ components:
         roomId:
           type: string
           format: uuid
+        folderId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: Null at the top of the room
         uploaderId:
           description: Null for a file of the server key
           type:
@@ -234,6 +240,7 @@ components:
       required:
         - id
         - roomId
+        - folderId
         - uploaderId
         - name
         - contentType
@@ -244,6 +251,42 @@ components:
         - updatedAt
         - uploadedAt
         - links
+    Folder:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        parentId:
+          anyOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: Null at the top of the room
+        name:
+          type: string
+        createdBy:
+          description: Null for a folder of the server key
+          type:
+            - string
+            - "null"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - roomId
+        - parentId
+        - name
+        - createdBy
+        - createdAt
+        - updatedAt
 paths:
   /v1/me:
     get:
@@ -875,6 +918,18 @@ paths:
           name: cursor
           required: false
         - schema:
+            anyOf:
+              - type: string
+                format: uuid
+              - type: string
+                enum:
+                  - root
+          in: query
+          name: folderId
+          required: false
+          description: Only the files directly in this folder, or with `root` at the top
+            of the room
+        - schema:
             type: string
           in: path
           name: id
@@ -920,6 +975,21 @@ paths:
                   minLength: 1
                   maxLength: 255
                   pattern: ^[^/\\\p{Cc}]+$
+                folderId:
+                  description: Null or missing for the top of the room
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+                folderPath:
+                  description: Names of folders below `folderId`; missing ones are created
+                  maxItems: 32
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 255
+                    pattern: ^[^/\\\p{Cc}]+$
                 size:
                   type: integer
                   minimum: 0
@@ -1022,7 +1092,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
     patch:
       operationId: updateFile
-      summary: Change the name or metadata
+      summary: Rename a file, move it to another folder, or replace its metadata
       requestBody:
         required: true
         content:
@@ -1035,6 +1105,12 @@ paths:
                   minLength: 1
                   maxLength: 255
                   pattern: ^[^/\\\p{Cc}]+$
+                folderId:
+                  description: Null moves it to the top of the room
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
                 metadata:
                   description: Replaces the stored object
                   type: object
@@ -1065,6 +1141,162 @@ paths:
     delete:
       operationId: deleteFile
       summary: Delete a file for good
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "204":
+          description: Done
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/rooms/{id}/folders:
+    get:
+      operationId: listFolders
+      summary: Folders of a room at every level, oldest first
+      parameters:
+        - schema:
+            default: 50
+            type: integer
+            minimum: 1
+            maximum: 200
+          in: query
+          name: limit
+          required: false
+        - schema:
+            type: string
+            format: uuid
+          in: query
+          name: cursor
+          required: false
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Folder"
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+                required:
+                  - items
+                  - nextCursor
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      operationId: createFolder
+      summary: Create a folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  pattern: ^[^/\\\p{Cc}]+$
+                parentId:
+                  description: Null or missing for the top of the room
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+              required:
+                - name
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Folder"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /v1/folders/{id}:
+    patch:
+      operationId: updateFolder
+      summary: Rename a folder or move it within its room
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  pattern: ^[^/\\\p{Cc}]+$
+                parentId:
+                  description: Null moves it to the top of the room
+                  anyOf:
+                    - type: string
+                      format: uuid
+                    - type: "null"
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a2
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Folder"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteFolder
+      summary: Delete a folder for good, with everything in it
       parameters:
         - schema:
             type: string

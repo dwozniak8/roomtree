@@ -1,7 +1,8 @@
 import type { CoreEvent, Database } from '@roomtree/core';
 import { and, asc, eq, inArray, lte, notExists, type SQL, sql } from 'drizzle-orm';
 import { removeFiles } from './removal.js';
-import { files, now, objects, roomState } from './schema.js';
+import { lockRoom } from './rooms.js';
+import { deletedRooms, files, folders, now, objects } from './schema.js';
 import type { Storage } from './storage.js';
 
 /** How many objects are deleted from the storage at once. */
@@ -10,19 +11,18 @@ const BATCH = 20;
 const RETRY = sql`${now} + interval '1 minute'`;
 
 /**
- * Removes the files of a deleted room. Repeating it changes nothing, and it does not need the
+ * Removes the files and folders of a deleted room. Repeating it changes nothing, and it does not need the
  * storage. The files of a deleted user stay with their rooms.
  */
 export async function handleCoreEvent(event: CoreEvent, db: Database): Promise<void> {
   if (event.type !== 'room.deleted') return;
   const { roomId } = event.payload;
   await db.transaction(async (tx) => {
-    // The row stays, also for a room without files: it stops a file that is on its way.
-    await tx
-      .insert(roomState)
-      .values({ roomId, deletedAt: now })
-      .onConflictDoUpdate({ target: roomState.roomId, set: { deletedAt: now } });
+    // Waits for the files that are being added now, and stops all later ones.
+    await lockRoom(tx, roomId, 'update');
+    await tx.insert(deletedRooms).values({ roomId }).onConflictDoNothing();
     await removeFiles(tx, eq(files.roomId, roomId));
+    await tx.delete(folders).where(eq(folders.roomId, roomId));
   });
 }
 
@@ -36,13 +36,15 @@ export async function cleanUp(db: Database, storage: Storage, signal: AbortSigna
 
 /** One file at a time, so that replicas never wait for each other in a circle. */
 async function removeWaitingFile(db: Database): Promise<boolean> {
-  const removed = await removeFiles(
-    db,
-    sql`id = (
-      select id from ${files}
-      where uploaded_at is null and created_at < ${now} - interval '24 hours'
-      order by created_at limit 1 for update skip locked
-    )`,
+  const removed = await db.transaction((tx) =>
+    removeFiles(
+      tx,
+      sql`id = (
+        select id from ${files}
+        where uploaded_at is null and created_at < ${now} - interval '24 hours'
+        order by created_at limit 1 for update skip locked
+      )`,
+    ),
   );
   return removed > 0;
 }
