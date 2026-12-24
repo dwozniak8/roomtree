@@ -27,7 +27,8 @@ docker compose -f examples/compose.yaml up --build --wait
 ```
 
 Then open <http://localhost:3710>. The [example page](examples/README.md) lets you play four people who
-write to each other and share files, and shows the HTTP request behind every action.
+write to each other and share files, and shows the HTTP requests of
+what they do.
 
 > [!WARNING]
 > The backend of the example gives a token to anyone who asks. It listens only on your computer. Never
