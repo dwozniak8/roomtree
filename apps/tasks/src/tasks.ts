@@ -9,13 +9,21 @@ import {
   type RoomAccess,
   usersWithAccess,
 } from '@roomtree/core';
-import { authorizeThing, HttpError, normalizeAttachment } from '@roomtree/service-kit';
+import {
+  authorizeAgain,
+  authorizeThing,
+  busy,
+  HttpError,
+  normalizeAttachment,
+} from '@roomtree/service-kit';
 import { and, count, eq, or, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { lock } from './locks.js';
 import { attachments, now, tasks } from './schema.js';
 
 export const MAX_ATTACHMENTS = 100;
+/** Each new try needs somebody who creates and deletes the same task meanwhile. */
+const MAX_TRIES = 5;
 
 export interface Databases {
   core: Database;
@@ -90,7 +98,9 @@ async function findTask(db: Db, id: string): Promise<Task> {
   return task;
 }
 
+const located = { id: tasks.id, roomId: tasks.roomId, authorId: tasks.authorId };
 type Located = Pick<Task, 'id' | 'roomId' | 'authorId'>;
+type Locked = Located & Pick<Task, 'assigneeId'>;
 
 /**
  * Finds a task and checks the role in its room. No access looks like no task, also in the time it
@@ -103,10 +113,7 @@ async function authorizeTask(
   minimum: Role,
 ): Promise<{ task: Located; room: RoomAccess }> {
   if (!isUuid(id)) throw new HttpError('task_not_found');
-  const [task] = await db
-    .select({ id: tasks.id, roomId: tasks.roomId, authorId: tasks.authorId })
-    .from(tasks)
-    .where(eq(tasks.id, id));
+  const [task] = await db.select(located).from(tasks).where(eq(tasks.id, id));
   const room = await authorizeThing(core, actor, task?.roomId, minimum, 'task_not_found');
   if (!task) throw new HttpError('task_not_found');
   return { task, room };
@@ -153,19 +160,25 @@ export async function createTask(
   return db.transaction(async (tx) => {
     await lock(tx, 'room', room.id, 'share');
     if (assigneeId !== null) await lock(tx, 'person', assigneeId, 'share');
-    // Again, because the room may have been deleted before the lock.
-    await authorize(core, actor, room.id, 'member');
+    // Again, because the room or the role may have been lost before the lock.
+    await authorizeAgain(core, actor, room.id, 'member');
     if (assigneeId !== null) await assertAssignable(core, room.id, assigneeId);
     const id = uuidv7();
+    const insert = () =>
+      tx
+        .insert(tasks)
+        .values({
+          ...{ id, roomId: room.id, authorId, clientId },
+          ...{ title, description, assigneeId, metadata },
+        })
+        .onConflictDoNothing();
     // Waits for a request with the same `clientId` that is not finished.
-    const { rowCount } = await tx
-      .insert(tasks)
-      .values({
-        ...{ id, roomId: room.id, authorId, clientId },
-        ...{ title, description, assigneeId, metadata },
-      })
-      .onConflictDoNothing();
-    if (!rowCount) return { task: (await findCreated(tx)) as Task, created: false };
+    for (let tries = 1; !(await insert()).rowCount; tries += 1) {
+      const task = await findCreated(tx);
+      if (task) return { task, created: false };
+      // It was deleted between the two statements, so its `clientId` is free again.
+      if (tries === MAX_TRIES) throw busy();
+    }
     if (input.attachments.length) {
       await tx.insert(attachments).values(
         input.attachments.map((reference) => ({
@@ -184,33 +197,52 @@ export async function getTask(dbs: Databases, actor: Actor, id: string): Promise
   return findTask(dbs.db, task.id);
 }
 
-/** Locks a task until the end of the transaction, so that changes to it follow one another. */
-async function lockTask(tx: Db, id: string): Promise<{ assigneeId: string | null }> {
-  const [task] = await tx
-    .select({ assigneeId: tasks.assigneeId })
-    .from(tasks)
-    .where(eq(tasks.id, id))
-    .for('update');
-  if (!task) throw new HttpError('task_not_found');
-  return task;
+/**
+ * Changes a task while its row is locked, so that changes to it follow one another. The role is
+ * checked before and after the wait for the lock, because the person may have lost it meanwhile.
+ */
+async function changeLocked<T>(
+  { core, db }: Databases,
+  actor: Actor,
+  id: string,
+  change: (tx: Db, task: Locked, room: RoomAccess) => Promise<T>,
+  /** Whose lock is needed. It is taken before the one of the row, as everywhere. */
+  person?: string | null,
+): Promise<T> {
+  const { task } = await authorizeTask({ core, db }, actor, id, 'member');
+  return db.transaction(async (tx) => {
+    if (person) await lock(tx, 'person', person, 'share');
+    const [current] = await tx
+      .select({ ...located, assigneeId: tasks.assigneeId })
+      .from(tasks)
+      .where(eq(tasks.id, task.id))
+      .for('update');
+    if (!current) throw new HttpError('task_not_found');
+    const room = await authorizeThing(
+      core,
+      actor,
+      current.roomId,
+      'member',
+      'task_not_found',
+      authorizeAgain,
+    );
+    return change(tx, current, room);
+  });
 }
 
 /** Changes the given fields and no others. When all of them have their value, nothing changes. */
 export async function changeTask(
-  { core, db }: Databases,
+  dbs: Databases,
   actor: Actor,
   id: string,
   patch: TaskPatch,
 ): Promise<Task> {
   const { title, description, assigneeId, metadata, state } = patch;
   if (metadata) assertMetadataSize(metadata);
-  const { task } = await authorizeTask({ core, db }, actor, id, 'member');
-  return db.transaction(async (tx) => {
-    if (assigneeId) await lock(tx, 'person', assigneeId, 'share');
-    const current = await lockTask(tx, task.id);
+  const change = async (tx: Db, task: Locked) => {
     // Someone who has lost access since stays assigned, also when a form sends all its fields.
-    if (assigneeId && assigneeId !== current.assigneeId) {
-      await assertAssignable(core, task.roomId, assigneeId);
+    if (assigneeId && assigneeId !== task.assigneeId) {
+      await assertAssignable(dbs.core, task.roomId, assigneeId);
     }
     const differs: (SQL | undefined)[] = [
       title === undefined ? undefined : sql`${tasks.title} <> ${title}`,
@@ -239,15 +271,17 @@ export async function changeTask(
       })
       .where(and(eq(tasks.id, task.id), or(...differs)));
     return findTask(tx, task.id);
-  });
+  };
+  return changeLocked(dbs, actor, id, change, assigneeId);
 }
 
 export async function deleteTask(dbs: Databases, actor: Actor, id: string): Promise<void> {
-  const { task, room } = await authorizeTask(dbs, actor, id, 'member');
-  if (actor.kind === 'user' && room.role !== 'admin' && task.authorId !== actor.userId) {
-    throw new CoreError('insufficient_role');
-  }
-  await dbs.db.delete(tasks).where(eq(tasks.id, task.id));
+  await changeLocked(dbs, actor, id, async (tx, task, room) => {
+    if (actor.kind === 'user' && room.role !== 'admin' && task.authorId !== actor.userId) {
+      throw new CoreError('insufficient_role');
+    }
+    await tx.delete(tasks).where(eq(tasks.id, task.id));
+  });
 }
 
 const isThing = (taskId: string, reference: Reference) => {
@@ -265,9 +299,7 @@ export async function attach(
   id: string,
   reference: Reference,
 ): Promise<{ task: Task; created: boolean }> {
-  const { task } = await authorizeTask(dbs, actor, id, 'member');
-  return dbs.db.transaction(async (tx) => {
-    await lockTask(tx, task.id);
+  return changeLocked(dbs, actor, id, async (tx, task) => {
     const [existing] = await tx.select().from(attachments).where(isThing(task.id, reference));
     if (existing) return { task: await findTask(tx, task.id), created: false };
     const [total] = await tx
@@ -291,9 +323,7 @@ export async function detach(
   id: string,
   reference: Reference,
 ): Promise<void> {
-  const { task } = await authorizeTask(dbs, actor, id, 'member');
-  await dbs.db.transaction(async (tx) => {
-    await lockTask(tx, task.id);
+  await changeLocked(dbs, actor, id, async (tx, task) => {
     const { rowCount } = await tx.delete(attachments).where(isThing(task.id, reference));
     if (rowCount) await touch(tx, task.id);
   });
