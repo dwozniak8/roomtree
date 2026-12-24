@@ -33,7 +33,11 @@ export interface LiveOptions {
    * its last minute.
    */
   token: () => string | Promise<string>;
-  /** `reason` is the name of an error when the service has ended the connection. */
+  /**
+   * `reason` is the name of an error when the service has ended the connection. Every attempt that
+   * ends with a reason is a call, so `disconnected` can come several times. After `invalid_token`,
+   * `token` has to return another one.
+   */
   onState?: ((state: LiveState, reason: string) => void) | undefined;
   /** Gets all followed rooms with something unread, whenever that has changed. */
   onUnread?: ((rooms: UnreadRoom[]) => void) | undefined;
@@ -65,6 +69,8 @@ const RENEW_BEFORE_MS = 45_000;
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 /** The user is disabled or deleted, or the token has changed to another user or space. */
 const REFUSED = 4403;
+/** The token is not accepted, for example because your server has a new key. */
+const TOKEN_REFUSED = 4401;
 
 /** Opens a live connection to chat, and opens it again whenever it is lost. */
 export function connectChat(options: LiveOptions): LiveChat {
@@ -75,11 +81,12 @@ export function connectChat(options: LiveOptions): LiveChat {
   const unread = onUnread && new Unread(chat, work, onUnread, () => state !== 'stopped');
   let state: LiveState = 'connecting';
   let failures = 0;
+  let lastCode = 0;
   let connection: Connection | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   function setState(next: LiveState, reason = ''): void {
-    if (state === next) return;
+    if (state === next && !reason) return;
     state = next;
     notify(() => onState?.(next, reason), undefined);
   }
@@ -101,7 +108,11 @@ export function connectChat(options: LiveOptions): LiveChat {
           stop(reason);
           return;
         }
-        failures = state === 'connected' && Date.now() - started > GOOD_MS ? 0 : failures + 1;
+        const wasGood = state === 'connected' && Date.now() - started > GOOD_MS;
+        // The service answers, so a new token is tried soon. If that one fails too, the pauses grow.
+        const isNews = code === TOKEN_REFUSED && lastCode !== TOKEN_REFUSED;
+        failures = wasGood || isNews ? 0 : failures + 1;
+        lastCode = code;
         setState('disconnected', reason);
         retry = setTimeout(connect, randomDelay(retryDelayMs, failures));
       },

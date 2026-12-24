@@ -145,6 +145,8 @@ function showCounts(counts = view.counts) {
 }
 
 function showLive(state) {
+  // The same state can come again, and a screen reader should not repeat it.
+  if (byId('live').dataset.state === state) return;
   byId('live').textContent = LIVE_TEXT[state];
   byId('live').dataset.state = state;
 }

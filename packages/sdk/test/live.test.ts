@@ -233,6 +233,43 @@ test('it stops when the service refuses the user', async () => {
   expect(closed).toEqual([]);
 });
 
+test('it says each time that the token was refused, so that the next one can be new', async () => {
+  const chat = service();
+  let current = 'old';
+  let refusals = 0;
+  const token = () => current;
+  const { live } = connect(chat, {
+    token,
+    onState: (_state, reason) => {
+      if (reason === 'invalid_token') refusals += 1;
+      // Your server needs a moment before it has a new key.
+      if (refusals === 2) current = 'new';
+    },
+  });
+  await settle();
+  socket().accept();
+  await vi.advanceTimersByTimeAsync(11_000);
+  socket().onclose?.({ code: 1012, reason: 'restarting' });
+  await vi.advanceTimersByTimeAsync(2_000);
+  for (const delay of [4_000, 8_000, 16_000]) {
+    socket().onclose?.({ code: 1006, reason: '' });
+    await vi.advanceTimersByTimeAsync(delay);
+  }
+  // The service works again, so a new token is tried soon.
+  socket().onclose?.({ code: 4401, reason: 'invalid_token' });
+  expect(refusals).toBe(1);
+  const count = sockets.length;
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(sockets).toHaveLength(count + 1);
+  socket().onclose?.({ code: 4401, reason: 'invalid_token' });
+  expect(refusals).toBe(2);
+  await vi.advanceTimersByTimeAsync(4_000);
+  socket().onopen?.();
+  expect(socket().sent).toEqual([{ type: 'authenticate', token: 'new' }]);
+  socket().accept();
+  expect(live.state).toBe('connected');
+});
+
 test('a token that cannot be had and a socket that never answers count as failures', async () => {
   const chat = service();
   let isBroken = true;

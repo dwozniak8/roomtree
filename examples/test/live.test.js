@@ -9,7 +9,9 @@ const compose = (...command) => {
   execFileSync('docker', ['compose', '-f', file, ...command], { stdio: 'ignore' });
 };
 const state = (page) => page.locator('#live');
-const isLive = (page) => state(page).getByText('Live', { exact: true }).waitFor();
+/** After a lost connection, the client waits for up to 30 seconds before it tries again. */
+const isLive = (page) =>
+  state(page).getByText('Live', { exact: true }).waitFor({ timeout: 60_000 });
 /** Nothing on the page asks for messages or counts any more, so what arrives is live. */
 const noLists = (page) =>
   page.route(/\/v1\/(rooms\/[^/]+\/messages\?|unread)/, (one) => one.abort());
@@ -132,8 +134,9 @@ test('it goes on after the server of the page has a new key', async () => {
   await expect
     .poll(async () => (await fetch(PAGE).catch(() => ({}))).ok, { timeout: 20_000 })
     .toBe(true);
+  const isLost = state(page).getByText('The connection is lost').waitFor();
   compose('restart', 'chat');
-  await state(page).getByText('The connection is lost').waitFor();
+  await isLost;
   await isLive(page);
   expect(tokens).toBeGreaterThan(0);
   await write(page, unique('With a new key'));

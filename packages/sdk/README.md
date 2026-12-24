@@ -96,7 +96,7 @@ const room = live.openRoom(roomId, {
   does not wait.
 - `token` is called for every request and connection, and about 45 seconds before the token of the
   connection expires. Renew a cached token before its last minute. When `onState` gets the
-  reason `invalid_token`, do not use the cached one again.
+  reason `invalid_token`, do not use the cached one again. It comes with every refused attempt.
 - `stopped` means that the service has refused the user, and the client does not try again.
 - `room.close()` and `live.close()` end it. No function is called afterwards.
 - An exception in one of your functions is logged with `console.error` and changes nothing else.
