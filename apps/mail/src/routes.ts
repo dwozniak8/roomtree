@@ -21,6 +21,7 @@ import {
   type Mailbox,
   openMailbox,
   openMailboxes,
+  reopenMailbox,
   updateMailbox,
 } from './mailboxes.js';
 import { findMessages, getAttachment, getMessage, listFolders, listMessages } from './messages.js';
@@ -96,6 +97,7 @@ const address = z
     address: z.string().describe('Empty when the message has no usable one'),
   })
   .meta({ id: 'MailAddress' });
+const people = z.array(address).max(100).describe('At most the first 100; see `incomplete`');
 
 const summaryFields = {
   id: z.string().describe('Changes when the message is moved'),
@@ -106,14 +108,19 @@ const summaryFields = {
     .nullable()
     .describe('Stays the same when the message is moved; null without a usable `Message-ID`'),
   subject: z.string(),
-  from: z.array(address),
-  to: z.array(address),
+  from: people,
+  to: people,
   date: z.iso.datetime().nullable().describe('What the sender claims'),
   receivedAt: z.iso.datetime().nullable().describe('When the mail server got it'),
   size: z.int().describe('In bytes, with attachments'),
   read: z.boolean(),
   flagged: z.boolean(),
   answered: z.boolean(),
+  incomplete: z
+    .array(z.enum(['subject', 'from', 'replyTo', 'to', 'cc', 'bcc']))
+    .describe(
+      'Fields that are longer than what is returned, or may be. At most 100 people are returned for each, and fewer if their names and addresses have more than 10000 characters; at most 255 characters of a name and 1000 of the subject; and only what is in the first 64 KB of the header',
+    ),
 };
 const summarySchema = z.object(summaryFields).meta({ id: 'MailMessageSummary' });
 
@@ -130,15 +137,19 @@ const attachmentSchema = z
 const messageSchema = z
   .object({
     ...summaryFields,
-    cc: z.array(address),
-    bcc: z.array(address),
-    replyTo: z.array(address),
+    cc: people,
+    bcc: people,
+    replyTo: people,
     text: z.string().nullable(),
     html: z
       .string()
       .nullable()
       .describe('Cleaned, but still from a stranger: display it only in a sandboxed `iframe`'),
-    hasRemoteImages: z.boolean().describe('Whether `html` had images from the internet'),
+    hasRemoteImages: z
+      .boolean()
+      .describe(
+        'Whether `html` had an `<img src>` from the internet. Other ways to load an image, such as CSS backgrounds, `srcset` and video posters, are always removed and not counted',
+      ),
     attachments: z.array(attachmentSchema),
   })
   .meta({ id: 'MailMessage' });
@@ -318,7 +329,9 @@ export function mailRoutes(
               items: z.array(summarySchema),
               unavailable: z
                 .array(z.string())
-                .describe('References whose mailbox cannot be read at the moment'),
+                .describe(
+                  'References that were not found while their mailbox, or a folder of it, cannot be read',
+                ),
             }),
           },
         },
@@ -352,7 +365,9 @@ export function mailRoutes(
         const { actor } = identityOf(request);
         const { id, messageId, partId } = request.params;
         const mailbox = await openMailbox(mail, actor, id);
-        const { attachment, content } = await getAttachment(mail, mailbox, messageId, partId);
+        const { attachment, content } = await getAttachment(mail, mailbox, messageId, partId, () =>
+          reopenMailbox(mail, actor, id),
+        );
         return reply
           .headers({
             'content-type': 'application/octet-stream',

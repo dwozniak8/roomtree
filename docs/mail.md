@@ -163,11 +163,18 @@ the server key:
   `reference`: `GET /v1/messages` finds it in any folder, also in the trash. It is `null` for the rare
   message without a usable `Message-ID`.
 - In the answer of `GET /v1/messages`, `unavailable` has the references whose mailbox cannot be read at the
-  moment. Any other missing one was deleted, or this person has no access. If several messages have the
+  moment, or that were not found while one of its folders could not be opened. Any other missing one was
+  deleted, or this person has no access. If several messages have the
   same `Message-ID`, the first to arrive counts.
 - References can be long. Ask for up to 100 at once, and for fewer if they do not fit into an address of
   16 KB.
 - The name and address of a sender are only a claim, as in every email.
+- Each address field has at most 100 people, and fewer if their names and addresses have more than 10,000
+  characters together. A name has at most 255 characters and a subject 1,000. Mail reads the first 64 KB of a
+  header. `incomplete` names the fields that are longer, or that may
+  be, for example `["to"]`. Show "and more" next to those.
+- A download checks every 10 seconds whether the person can still open the mailbox, and breaks off when they
+  cannot. Until then, and for what is already on its way, it continues.
 
 ## Show a message
 
@@ -191,13 +198,16 @@ frame.srcdoc = `<!doctype html><meta charset="utf-8">${await mail.loadImages(mes
 - **Never put `html` into your page itself,** for example with `innerHTML`. It could cover your page and
   imitate it.
 - `loadImages` of the SDK puts the images that came with the message into the HTML. They then work in the
-  iframe, which cannot load them itself.
+  iframe, which cannot load them itself. It loads at most 50 images of up to 5 MB each, and adds at most
+  25 MB in total, where an image that appears twice counts twice. The rest stays out.
 - Images from the internet tell the sender who has read the message and when, so mail removes them, and
   `hasRemoteImages` is `true`. Offer a button that loads the message again with `remoteImages=true`.
+  Only `<img src>` counts. CSS backgrounds, the `background` attribute, `srcset` and video posters are always
+  removed, also with `remoteImages=true`, and do not set `hasRemoteImages`.
 - If your page has a Content Security Policy, it also applies to the iframe. Allow
   `style-src-attr 'unsafe-inline'` for the styles, and `data:` in `img-src` for the images.
 - Without `html`, show `text` as text.
-- A text above `MAX_MESSAGE_BYTES`, or one that takes too long to prepare, gives
+- A text above `MAX_MESSAGE_BYTES`, one that takes too long to prepare, or more than 1,000 attachments give
   [`message_too_large`](errors.md#message_too_large).
 
 An attachment is always sent as a download, and its `name` and `type` are what the sender claims. The
@@ -231,4 +241,5 @@ Whoever controls the running service can read every mailbox. Protect it like you
   the text 1.5 seconds, on an Apple M3.
 - Messages are prepared in separate threads with limits for time and memory, because a crafted one must not
   stop the service. Give a replica 2 GB of memory: with eight
-  messages of 25 MB opened at once, it used 1.6 GB, and otherwise about 130 MB.
+  messages of 25 MB opened at once, it used 1.6 GB, with 30 lists of 200 crafted messages at once 0.7 GB, and
+  otherwise about 130 MB.

@@ -33,6 +33,8 @@ export interface Structure {
 
 /** A message is made of a few. The rest of a crafted one is listed as attachments. */
 const MAX_TEXTS = 50;
+/** Longer names are cut. A longer `Content-ID` is left out, because nothing would match it. */
+const MAX_NAME = 255;
 const TOKEN = /^[\w!#$&^.+-]{1,100}$/;
 
 /** Divides the parts of a message into its text and its attachments. */
@@ -60,6 +62,7 @@ export function describe(root: MessageStructureObject): Structure {
       return;
     }
     encodings.set(part, encoding);
+    const contentId = node.id?.trim().replace(/^<(.*)>$/, '$1') || null;
     attachments.push({
       id: part,
       name: cleanName(name) || (type === 'message/rfc822' ? 'message.eml' : 'attachment'),
@@ -69,7 +72,7 @@ export function describe(root: MessageStructureObject): Structure {
           : 'application/octet-stream',
       // Base64 has lines of 76 characters and a line break for 57 bytes.
       size: encoding === 'base64' ? Math.floor((size * 57) / 78) : size,
-      contentId: node.id?.trim().replace(/^<(.*)>$/, '$1') || null,
+      contentId: contentId && contentId.length > MAX_NAME ? null : contentId,
     });
   };
 
@@ -81,7 +84,7 @@ export function describe(root: MessageStructureObject): Structure {
 /** Without characters that lead to another folder, or that hide the real ending of the name. */
 function cleanName(name = ''): string {
   const visible = name.replace(/[\p{Cc}\p{Bidi_Control}]/gu, '').replace(/[/\\]/g, '_');
-  const short = visible.toWellFormed().trim().slice(0, 255);
+  const short = visible.toWellFormed().trim().slice(0, MAX_NAME);
   return /^\.*$/.test(short) ? '' : short;
 }
 
