@@ -1,8 +1,7 @@
-import { HttpError } from '@roomtree/service-kit';
+import { busy, createPlaces, HttpError } from '@roomtree/service-kit';
 import pLimit from 'p-limit';
 import { Piscina } from 'piscina';
 import type { Content, cleanOutgoing, Header, parseContent, parseHeaders } from './parse.js';
-import { busy, createPlaces } from './places.js';
 
 /** Each kind of work has its own threads, so that messages that take long do not stop the lists. */
 const THREADS = 2;
@@ -91,7 +90,7 @@ export function createReader({
   const large = pLimit(LARGE_AT_ONCE);
   const pages = createPlaces({
     atOnce: PAGES_AT_ONCE,
-    perMailbox: PAGES_PER_MAILBOX,
+    perKey: PAGES_PER_MAILBOX,
     queue,
     waitMs,
   });

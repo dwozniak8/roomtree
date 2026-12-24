@@ -23,6 +23,7 @@ type KitErrorCode =
   | 'folder_name_taken'
   | 'folder_not_found'
   | 'internal_error'
+  | 'invalid_assignee'
   | 'invalid_folder_move'
   | 'invalid_link'
   | 'invalid_range'
@@ -45,7 +46,9 @@ type KitErrorCode =
   | 'service_unavailable'
   | 'size_mismatch'
   | 'space_full'
+  | 'task_not_found'
   | 'token_expired'
+  | 'too_many_attachments'
   | 'unsupported_media_type'
   | 'validation_failed';
 
@@ -79,6 +82,7 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   folder_not_found: { status: 404, title: 'The folder does not exist or is not accessible' },
   insufficient_role: { status: 403, title: 'Your role in this room does not allow this' },
   internal_error: { status: 500, title: 'Unexpected server error' },
+  invalid_assignee: { status: 422, title: 'This person cannot be assigned in this room' },
   invalid_folder_move: {
     status: 422,
     title: 'The folder would be inside itself or more than 32 levels deep',
@@ -112,8 +116,10 @@ export const ERRORS: Record<ErrorCode, { status: number; title: string }> = {
   size_mismatch: { status: 422, title: 'The content is not as long as announced' },
   space_cannot_be_private: { status: 422, title: 'A space cannot be private' },
   space_full: { status: 422, title: 'The file does not fit into the storage limit of the space' },
+  task_not_found: { status: 404, title: 'The task does not exist or is not accessible' },
   token_expired: { status: 401, title: 'The user token has expired' },
   token_room_not_found: { status: 403, title: 'The room in the token does not exist' },
+  too_many_attachments: { status: 422, title: 'The task would have too many attachments' },
   unsupported_media_type: { status: 415, title: 'Send the request body as application/json' },
   user_deleted: { status: 403, title: 'The user has been deleted' },
   user_disabled: { status: 403, title: 'The user is disabled' },
@@ -149,6 +155,33 @@ export class HttpError extends Error {
   }
 }
 
+/** Too much is waiting. Nothing is broken, so the log has only warnings about it, and few. */
+export class BusyError extends HttpError {
+  constructor() {
+    super('service_unavailable', { cause: new Error('Too much is waiting') });
+  }
+}
+
+const BUSY_LOG_MS = 10_000;
+/** How many refusals of each server are not in the log yet. */
+const unlogged = new WeakMap<object, number>();
+
+/** Logs the first refusal, and then how many more there were in the next ten seconds. */
+function logBusy(error: BusyError, { log, server: app }: FastifyRequest): void {
+  const count = unlogged.get(app.server);
+  if (count !== undefined) {
+    unlogged.set(app.server, count + 1);
+    return;
+  }
+  unlogged.set(app.server, 0);
+  log.warn({ err: error }, error.code);
+  setTimeout(() => {
+    const refused = unlogged.get(app.server);
+    unlogged.delete(app.server);
+    if (refused) app.log.warn({ refused }, error.code);
+  }, BUSY_LOG_MS).unref();
+}
+
 export function handleError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
   // `complete` is false when the connection closed before the whole body arrived. The error then
   // looks like a lost connection to a dependency, but there is nobody to answer.
@@ -159,7 +192,8 @@ export function handleError(error: unknown, request: FastifyRequest, reply: Fast
     return;
   }
   const code = codeOf(error);
-  if (ERRORS[code].status >= 500) request.log.error({ err: error }, code);
+  if (error instanceof BusyError) logBusy(error, request);
+  else if (ERRORS[code].status >= 500) request.log.error({ err: error }, code);
   // Tells the adopter why a token was refused. The client only gets the code.
   if (code === 'invalid_token' && error instanceof Error && error.cause instanceof Error) {
     request.log.info({ reason: error.cause.message }, code);

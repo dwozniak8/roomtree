@@ -1,12 +1,19 @@
-// Files of drive: saving our examples, showing them, and sending them to the chat.
+// Files of drive: saving our examples, showing them, and sending them to the chat or to a task.
 import { byId, el } from './dom.js';
 import { dataOf, explain } from './session.js';
+import { addToTask } from './task-form.js';
 
 /** The only files that this page uploads. */
 const EXAMPLES = [
   { name: 'office-plan.png', type: 'image/png' },
   { name: 'budget.csv', type: 'text/csv' },
 ];
+
+/**
+ * Whether an ID can belong to a message or a file. Anyone who attaches things can write what they
+ * want, and one ID with a comma would make a request for many IDs fail for all of them.
+ */
+export const isUuid = (id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
 
 /** Links work for an hour. */
 export const hasFreshLinks = (file) => Date.parse(file.links.expiresAt) - Date.now() > 60_000;
@@ -100,7 +107,9 @@ function fileItem(view, file, showMessages) {
   });
   const requests = el('div');
   requests.dataset.requests = place;
-  const actions = el('div', { className: 'actions' }, el('label', {}, 'Send to ', target), send);
+  const task = addToTask(view, { type: 'drive.file', id: file.id }, file.name);
+  const label = el('label', {}, 'Send to ', target);
+  const actions = el('div', { className: 'actions' }, label, send, task);
   const item = el('li', { file }, preview(file), actions, status, requests);
   item.dataset.id = file.id;
   return item;

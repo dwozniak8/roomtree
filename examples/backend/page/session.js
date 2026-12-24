@@ -3,10 +3,12 @@ import { showRequests } from './requests.js';
 import { createChat } from './sdk/chat.js';
 import { createDrive } from './sdk/drive.js';
 import { createMail } from './sdk/mail.js';
+import { createTasks } from './sdk/tasks.js';
 
 const CHAT = 'http://localhost:3701';
 const DRIVE = 'http://localhost:3702';
 const MAIL = 'http://localhost:3703';
+const TASKS = 'http://localhost:3704';
 
 /** In your application, this is a request to your own backend, which knows who is signed in. */
 export function tokenPath({ name, room, role }) {
@@ -55,6 +57,7 @@ export async function openSession(person) {
         chat: createChat({ baseUrl: CHAT, token, fetch }),
         drive: createDrive({ baseUrl: DRIVE, token, fetch }),
         mail: createMail({ baseUrl: MAIL, token, fetch }),
+        tasks: createTasks({ baseUrl: TASKS, token, fetch }),
         /** The SDK sends the content of a file without `fetch`, to know the progress. */
         recordContent: (file) =>
           record(

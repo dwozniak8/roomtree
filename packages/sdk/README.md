@@ -170,6 +170,29 @@ const html = message && (await mail.loadImages(message));
   `POST …/attachments/{partId}/save`. See
   [the mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#files-from-drive).
 
+## Tasks
+
+`@roomtree/sdk/tasks` has a client for the `tasks` service, and the types `Task` and `Attachment`:
+
+```ts
+import { createTasks } from '@roomtree/sdk/tasks';
+
+const tasks = createTasks({ baseUrl: 'https://tasks.example.com', token: getToken });
+
+const { data: task } = await tasks.POST('/v1/rooms/{id}/tasks', {
+  params: { path: { id: roomId } },
+  body: { title: message.text, attachments: [{ type: 'chat.message', id: message.id }] },
+});
+const { data: mine } = await tasks.GET('/v1/tasks', {
+  params: { query: { assigneeId: 'me', state: 'todo' } },
+});
+```
+
+`attachment` is a list, so one request finds the tasks of all messages on the screen:
+``{ attachment: messages.map(({ id }) => `chat.message:${id}`) }``. The
+[tasks guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/tasks.md) shows how to open what is
+attached.
+
 ## In your backend
 
 ```ts
@@ -190,5 +213,5 @@ The server key gives full access to every space. Never send it to a browser.
 
 ## Changing the API
 
-`src/schema.ts`, `src/chat-schema.ts`, `src/drive-schema.ts` and `src/mail-schema.ts` are generated. After changing a route, run
-`pnpm generate` in the repository root and commit the result.
+`src/schema.ts` and the files `src/*-schema.ts` are generated. After changing a route, run `pnpm generate`
+in the repository root and commit the result.

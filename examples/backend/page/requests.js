@@ -75,6 +75,7 @@ const setText = (element, text) => {
 function shorten(path) {
   const short = path
     .replaceAll('%2C', ',')
+    .replaceAll('%3A', ':')
     .replace(/([\da-f]{4})[\da-f]{4}-[\da-f-]{22,27}([\da-f]{4})/g, '$1…$2');
   return short.length > 80 ? `${short.slice(0, 79)}…` : short;
 }

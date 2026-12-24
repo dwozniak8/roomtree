@@ -4,7 +4,7 @@ The `chat` service adds messages to your rooms: history, threads, mentions, atta
 page has two people talk on your computer, then explains what your application has to know.
 
 You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700
-to 3703 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
+to 3704 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
 
 ## Try it
 
@@ -194,9 +194,12 @@ there.
   token of the reader.
 - **Show what the service leaves out as unavailable.** The thing was deleted, or this person has no access
   to it. The service does not say which.
+- **Ask only for IDs that can be right.** Every member can send any text as an ID. One with commas counts as
+  several and can make the request fail for all files on the screen, so show a file whose ID is not a UUID
+  as unavailable without asking.
 - **Show an unknown `type` as an unsupported attachment.** A newer version of your frontend may have sent it.
 - **Your own types** work too, such as `acme.invoice`: two parts of lowercase letters, digits and `-`, at
-  most 100 characters. An `id` has up to 255 characters.
+  most 100 characters. An `id` has up to 255 characters, and is not `.` or `..`.
 
 **Chat checks only the format.** It does not know whether the type or the thing exists, and an attachment
 gives nobody access. Everyone who can read the message can see the ID.
@@ -212,7 +215,7 @@ Every change in a room takes the next number: a new message, an edit, a deletion
 of its latest change.
 
 1. `GET /v1/rooms/{id}/messages` returns the newest messages first. Pass `nextCursor` as `cursor` to
-   get older ones.
+   get older ones. A page of long messages has [fewer than `limit`](integration.md#conventions).
 2. Remember `lastNumber` from the first page.
 3. Later, ask for `?changedAfter=` with that number. You get every message that was sent, edited or
    deleted since, in its current state. While `nextCursor` is not `null`, repeat the request with it

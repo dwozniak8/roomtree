@@ -7,7 +7,7 @@
          that of the import map below. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data: http://localhost:3702; connect-src 'self' http://localhost:3701 http://localhost:3702 http://localhost:3703; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data: http://localhost:3702; connect-src 'self' http://localhost:3701 http://localhost:3702 http://localhost:3703 http://localhost:3704; base-uri 'none'; form-action 'none'"
     >
     <title>Roomtree example</title>
     <link rel="icon" href="logo.svg">
@@ -20,7 +20,7 @@
       <div class="brand">
         <img src="logo.svg" alt="" width="30" height="30">
         <h1>Roomtree example</h1>
-        <p>Chat, Drive and Mail, seen by four people. Everything here runs on your computer.</p>
+        <p>Chat, Drive, Mail and Tasks, seen by four people. Everything here runs on your computer.</p>
       </div>
       <section class="server" aria-labelledby="server-title">
         <div>
@@ -80,6 +80,7 @@
             <button type="button" role="tab" id="chat-tab" aria-controls="chat">Chat</button>
             <button type="button" role="tab" id="drive-tab" aria-controls="drive">Drive</button>
             <button type="button" role="tab" id="mail-tab" aria-controls="mail">Mail</button>
+            <button type="button" role="tab" id="tasks-tab" aria-controls="tasks-panel">Tasks</button>
           </div>
         </div>
         <p id="work-status" class="status" role="status"></p>
@@ -151,8 +152,55 @@
           <p id="mail-form-status" class="status" role="status"></p>
           <div data-requests="mail-send"></div>
         </section>
+        <section role="tabpanel" id="tasks-panel" aria-labelledby="tasks-tab" hidden>
+          <p class="note">
+            A task belongs to a room, and everyone in it can finish it. “Add to task” is next to every
+            message, file and email. A task gives no access to what is attached to it.
+          </p>
+          <div class="actions">
+            <label>
+              Show
+              <select id="task-scope">
+                <option value="mine">My tasks in all rooms</option>
+                <option value="room">Tasks of this room</option>
+              </select>
+            </label>
+            <label>
+              State
+              <select id="task-state">
+                <option value="todo">To do</option>
+                <option value="done">Done</option>
+              </select>
+            </label>
+            <button type="button" id="new-task">New task</button>
+          </div>
+          <p id="task-status" class="status" role="status"></p>
+          <div data-requests="task-change"></div>
+          <ul id="tasks" aria-label="Tasks" tabindex="-1"></ul>
+          <p id="tasks-note" class="note"></p>
+          <div data-requests="tasks"></div>
+        </section>
       </div>
     </main>
+    <dialog id="task-dialog" aria-labelledby="task-form-title">
+      <form id="task-form">
+        <h2 id="task-form-title">Add to task</h2>
+        <div id="task-fields">
+          <label id="task-choice">Task <select name="task"></select></label>
+          <div id="task-new">
+            <label>Title <input name="title" required maxlength="500" autocomplete="off"></label>
+            <label>Assigned to <select name="assigneeId"></select></label>
+            <p id="task-form-note" class="note"></p>
+          </div>
+        </div>
+        <p id="task-form-status" class="status" role="status"></p>
+        <div class="actions">
+          <button type="submit" id="task-save">Add</button>
+          <button type="button" id="task-cancel" class="plain">Cancel</button>
+        </div>
+        <div data-requests="task-add"></div>
+      </form>
+    </dialog>
     <footer class="page">
       <a href="https://github.com/roomtree-dev/roomtree/tree/main/examples/backend/page">Code of this page</a>
       <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/integration.md">Integration guide</a>

@@ -15,8 +15,8 @@ The only exception is a request that is not valid HTTP.
 
 Use `code` in your program: it is stable between minor versions, also before 1.0, while `title` can
 change. The logs of the service contain the same `requestId`. The errors `validation_failed`,
-`attachment_unavailable`, `file_too_large` and `message_too_large` also have `errors`, a list of `field` and
-`message`.
+`attachment_unavailable`, `file_too_large`, `message_too_large` and `too_many_attachments` also have `errors`,
+a list of `field` and `message`.
 
 The [SDK](../packages/sdk/README.md) has one code of its own, `unexpected_response`, for a redirect
 or a response that did not come from Roomtree.
@@ -149,7 +149,7 @@ Status 404. The folder does not exist, was deleted, is in another room, or is in
 
 ## insufficient_role
 
-Status 403. The user can see the room, but their role does not allow this action. In `drive`, only the person who created a folder and admins can rename or move it.
+Status 403. The user can see the room, but their role does not allow this action. In `drive`, only the person who created a folder and admins can rename or move it. In `tasks`, only the author of a task and admins can delete it.
 
 **What to do:** Give them a higher role, or hide the action from them. No role lets a user delete a space: do that from your backend with the server key. [Rooms and permissions](integration.md#rooms-and-permissions) lists what each role can do.
 
@@ -158,6 +158,12 @@ Status 403. The user can see the room, but their role does not allow this action
 Status 500. Something failed that we did not expect.
 
 **What to do:** Find the `requestId` in the logs of the service. If it looks like a bug, open an issue without any private data.
+
+## invalid_assignee
+
+Status 422. The person cannot be assigned to a task of this room: they are not at least a `member` of it. The answer does not say whether they exist.
+
+**What to do:** Offer the people from `GET /v1/rooms/{id}/members` whose `role` is `member` or `admin`, or give the person that role first.
 
 ## invalid_folder_move
 
@@ -299,7 +305,7 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room. In `mail`, too many messages or attachments are waiting to be prepared, sent or saved.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room. In `chat` and `tasks`, too many lists were requested at once, by this person, by the server key or by all. The log has a warning about that, and counts repeated ones. In `mail`, too many messages or attachments are waiting to be prepared, sent or saved.
 
 **What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
 
@@ -321,6 +327,12 @@ Status 422. With this file, the space would exceed its storage limit, `MAX_SPACE
 
 **What to do:** Delete files that are no longer needed, or raise the limit. Your backend can read the used space with `GET /v1/spaces/{id}/usage`.
 
+## task_not_found
+
+Status 404. The task does not exist, was deleted, or is in a room that the user cannot access. The answer does not say which.
+
+**What to do:** Check the ID, and check that the person is a member of the room.
+
 ## token_expired
 
 Status 401. The `exp` time of the user token has passed.
@@ -332,6 +344,12 @@ Status 401. The `exp` time of the user token has passed.
 Status 403. The room in `roomId` does not exist or was deleted, and the token cannot create it.
 
 **What to do:** Check `roomId`. To create a space, issue a new token with a `role`. An ID assigned by Roomtree cannot be used again after its room is deleted.
+
+## too_many_attachments
+
+Status 422. A task can have at most 100 attachments. The entry in `errors` states the limit.
+
+**What to do:** Detach something first, or create another task.
 
 ## unsupported_media_type
 

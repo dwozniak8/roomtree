@@ -13,20 +13,45 @@ export const metadata = z.record(z.string(), z.unknown());
 const MAX_ATTACHMENTS = 20;
 const MAX_IDS = 100;
 
-/** Give it an `id` with `meta` in a service that returns it, so that only its document has it. */
-export const attachment = z.strictObject({
-  type: z
-    .string()
-    .max(100)
-    .regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'Must be a service and a kind, such as drive.file')
-    .describe('The service and the kind of thing, such as `drive.file`'),
-  id: z.string().min(1).max(255),
-});
+/**
+ * An address loses the parts `.` and `..`, so nothing could be done with such a thing. Unpaired
+ * surrogates are not text: PostgreSQL gets another character instead, the same for all of them.
+ */
+const isUsableId = (id: string) => id !== '.' && id !== '..' && id.isWellFormed();
+
+/**
+ * A service that returns it uses only `shape`, without the check of the ID, and gives it an `id`
+ * with `meta`, so that only its document has it.
+ */
+export const attachment = z
+  .strictObject({
+    type: z
+      .string()
+      .max(100)
+      .regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'Must be a service and a kind, such as drive.file')
+      .describe('The service and the kind of thing, such as `drive.file`'),
+    id: z.string().min(1).max(255),
+  })
+  .refine(({ id }) => isUsableId(id), {
+    path: ['id'],
+    message: 'Must be valid Unicode, and not . or ..',
+  });
+
+type Reference = z.infer<typeof attachment>;
+
+/** The case of a UUID means nothing, but it may in an ID of another application. */
+export function normalizeAttachment({ type, id }: Reference): Reference {
+  return { type, id: z.guid().safeParse(id).success ? id.toLowerCase() : id };
+}
 
 /** A type contains no space, so two different references never look the same. */
-function keyOf({ type, id }: z.infer<typeof attachment>): string {
-  // The case of a UUID means nothing, but it may in an ID of another application.
-  return `${type} ${z.guid().safeParse(id).success ? id.toLowerCase() : id}`;
+function keyOf(reference: Reference): string {
+  const { type, id } = normalizeAttachment(reference);
+  return `${type} ${id}`;
+}
+
+function areDifferent(list: Reference[]): boolean {
+  return new Set(list.map(keyOf)).size === list.length;
 }
 
 /**
@@ -36,10 +61,12 @@ function keyOf({ type, id }: z.infer<typeof attachment>): string {
 export const attachments = z
   .array(attachment)
   .max(MAX_ATTACHMENTS)
-  .refine(
-    (list) => new Set(list.map(keyOf)).size === list.length,
-    'The same thing is attached twice',
-  );
+  .refine(areDifferent, 'The same thing is attached twice');
+
+/** For a service that has a limit of its own. */
+export const anyAttachments = z
+  .array(attachment)
+  .refine(areDifferent, 'The same thing is attached twice');
 
 /** For loading things by ID. What is missing or inaccessible is left out of the response. */
 export const idsQuery = z.strictObject({

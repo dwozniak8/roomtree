@@ -172,8 +172,8 @@ curl https://chat.example.com/v1/me -H "Authorization: Bearer $TOKEN"
 
 Set `CORS_ORIGINS` to your frontend's origin, so that the browser allows these requests. Then use
 the [SDK](../packages/sdk/README.md) or any HTTP client. The OpenAPI documents of
-[`dashboard`](api/dashboard.yaml), [`chat`](api/chat.yaml), [`drive`](api/drive.yaml) and [`mail`](api/mail.yaml)
-describe every `/v1` route, and the SDK covers all of them. It is not on npm yet: its
+[`dashboard`](api/dashboard.yaml), [`chat`](api/chat.yaml), [`drive`](api/drive.yaml),
+[`mail`](api/mail.yaml) and [`tasks`](api/tasks.yaml) describe every `/v1` route, and the SDK covers all of them. It is not on npm yet: its
 [README](../packages/sdk/README.md#install) says how to build it from this repository.
 
 ### Find room IDs
@@ -189,7 +189,14 @@ assigned: `/v1/rooms/acme` gives [`room_not_found`](errors.md#room_not_found). G
 ### Conventions
 
 - Lists return `items` and `nextCursor`, 50 items by default and at most 200 (`limit`). Pass
-  `nextCursor` as `cursor` to get the next page. It is `null` on the last page.
+  `nextCursor` as `cursor` to get the next page. It is `null` on the last page. Only this tells you that
+  nothing follows: a page of messages or tasks ends at about 1 MB, so it can have fewer items than `limit`.
+- Each person can load three lists of messages or tasks at once, and the server key 20. More requests
+  wait for up to 5 seconds, and then get [`service_unavailable`](errors.md#service_unavailable). Up to 200
+  requests with the server key can wait. A client that has not read such a list after 30 seconds is
+  disconnected, and can ask for fewer items.
+- Messages or tasks by ID that are larger than 1 MB together have to be read within 10 seconds. Ask for
+  fewer IDs if your users have slow connections.
 - Accept fields you do not know. Responses can gain new ones in a minor version.
 - Send `Content-Type: application/json` only with a body. A `DELETE` with this header and no body
   gives [`bad_request`](errors.md#bad_request).

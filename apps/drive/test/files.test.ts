@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recordQueries } from '@roomtree/testing';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { sha256, type TestDrive, testDrive } from './helpers.js';
 
@@ -75,6 +76,34 @@ test('files are listed newest first, page by page', async () => {
   expect(await ada('GET', `/v1/rooms/${room}/files?folder=x`)).toMatchObject(
     problem(400, 'validation_failed'),
   );
+});
+
+test('hidden files and folders take the same queries as missing ones', async () => {
+  const { id: space, room, as } = await drive.space({ ada: 'member', bob: 'admin' });
+  const [ada, bob] = [as('ada'), as('bob')];
+  const body = { name: 'x', isPrivate: true };
+  const secret = (await bob('POST', `/v1/rooms/${space}/children`, body)).body.id;
+  const file = await drive.upload(bob, secret, 'x');
+  const folder = (await bob('POST', `/v1/rooms/${secret}/folders`, { name: 'x' })).body;
+  // In a room of Ada, but not uploaded yet: only Bob can see it.
+  const announced = { name: 'y', size: 1, contentType: 'text/plain' };
+  const waiting = (await bob('POST', `/v1/rooms/${room}/files`, announced)).body;
+  const requests = [
+    ['GET', '/v1/files/', file.id],
+    ['GET', '/v1/files?ids=', file.id],
+    ['GET', '/v1/files/', waiting.id],
+    ['DELETE', '/v1/folders/', folder.id],
+  ] as const;
+  for (const [method, url, id] of requests) {
+    const load = async (one: string) => {
+      const databases = { core: drive.core, drive: drive.db };
+      const queries = await recordQueries(databases, () => ada(method, `${url}${one}`));
+      // Metadata can be long, and reading it takes longer than finding nothing.
+      expect(JSON.stringify(queries), url).not.toContain('metadata');
+      return queries.map(({ text }) => text);
+    };
+    expect(await load(id), url).toEqual(await load(randomUUID()));
+  }
 });
 
 test('files are loaded by ID, and what cannot be read is left out', async () => {

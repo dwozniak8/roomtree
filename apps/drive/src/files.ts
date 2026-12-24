@@ -1,6 +1,5 @@
 import {
   type Actor,
-  accessibleRooms,
   assertMetadataSize,
   authorize,
   CoreError,
@@ -10,14 +9,20 @@ import {
   type Role,
   usersWithAccess,
 } from '@roomtree/core';
-import { HttpError } from '@roomtree/service-kit';
+import {
+  authorizeAgain,
+  authorizeThing,
+  findReadable,
+  HttpError,
+  hideRoom,
+} from '@roomtree/service-kit';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import type { Connected } from './connect.js';
 import { assertFolder, inFolder, type Place } from './folders.js';
 import type { LinkClaims } from './links.js';
 import { removeFiles } from './removal.js';
-import { authorizeAgain, hideRoom, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
+import { inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, now, spaceUsage } from './schema.js';
 
 export interface Drive extends Connected {
@@ -52,20 +57,31 @@ export async function findFile(db: Db, id: string): Promise<File | undefined> {
   return file;
 }
 
+/** What access depends on. */
+const located = {
+  id: files.id,
+  roomId: files.roomId,
+  uploaderId: files.uploaderId,
+  uploadedAt: files.uploadedAt,
+};
+type Located = Pick<File, keyof typeof located>;
+
 /** Until its content arrives, a file is visible only to its uploader and the server. */
-const isVisible = (file: File, actor: Actor) =>
+const isVisible = (file: Located, actor: Actor) =>
   file.uploadedAt !== null || actor.kind === 'server' || file.uploaderId === actor.userId;
 
-/** Loads a file and the actor's role in its room. No access looks like no file. */
+/**
+ * Loads a file and the actor's role in its room. No access looks like no file, also in the time it
+ * takes, so the metadata, which can be long, is loaded last.
+ */
 async function authorizeFile({ core, db }: { core: Db; db: Db }, actor: Actor, id: string) {
-  const file = await findFile(db, id);
-  if (!file || !isVisible(file, actor)) throw notFound();
-  try {
-    const { role } = await authorize(core, actor, file.roomId, 'viewer');
-    return { file, role };
-  } catch (error) {
-    throw hideRoom(error, 'file_not_found');
-  }
+  if (!isUuid(id)) throw notFound();
+  const [found] = await db.select(located).from(files).where(eq(files.id, id));
+  const visible = found && isVisible(found, actor) ? found : undefined;
+  const { role } = await authorizeThing(core, actor, visible?.roomId, 'viewer', 'file_not_found');
+  const file = visible && (await findFile(db, id));
+  if (!file) throw notFound();
+  return { file, role };
 }
 
 /** Loads a file for its uploader, if they are still a member, or for the server. */
@@ -103,9 +119,7 @@ async function lockForChange(
   { id, roomId }: File,
 ): Promise<void> {
   await tx.select({ id: files.id }).from(files).where(eq(files.id, id)).for('update');
-  await authorizeAgain(core, actor, roomId, 'member').catch((error) => {
-    throw hideRoom(error, 'file_not_found');
-  });
+  await authorizeThing(core, actor, roomId, 'member', 'file_not_found', authorizeAgain);
   await authorizeChange({ core, db: tx }, actor, id);
 }
 
@@ -167,23 +181,13 @@ export async function getFile(drive: Drive, actor: Actor, id: string): Promise<F
 
 /** Those of the files that exist and are visible, in the order of `ids`. */
 export async function getFiles(drive: Drive, actor: Actor, ids: string[]): Promise<File[]> {
-  const { core, db } = drive;
-  const rows = await db
-    .select()
-    .from(files)
-    .where(
-      inArray(
-        files.id,
-        ids.filter((id) => isUuid(id)),
-      ),
-    );
-  const visible = rows.filter((file) => isVisible(file, actor));
-  const roomIds = [...new Set(visible.map((file) => file.roomId))];
-  const readable = new Set(await accessibleRooms(core, actor, roomIds));
-  const found = new Map(
-    visible.filter((file) => readable.has(file.roomId)).map((file) => [file.id, file]),
-  );
-  return [...new Set(ids.map((id) => id.toLowerCase()))].flatMap((id) => found.get(id) ?? []);
+  const readable = await findReadable(drive.core, actor, ids, async (known) => {
+    const found = await drive.db.select(located).from(files).where(inArray(files.id, known));
+    return found.filter((file) => isVisible(file, actor));
+  });
+  if (!readable.length) return [];
+  const found = await drive.db.select().from(files).where(inArray(files.id, readable));
+  return readable.flatMap((id) => found.filter((file) => file.id === id));
 }
 
 /** The uploaded files of a room or of one folder, newest first. */

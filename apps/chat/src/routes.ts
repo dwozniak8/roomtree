@@ -2,8 +2,11 @@ import type { Database, Page } from '@roomtree/core';
 import {
   attachment,
   attachments,
+  createTurns,
   identityOf,
   idsQuery,
+  LARGE_LISTS,
+  LISTS,
   metadata,
   name,
   noContent,
@@ -129,11 +132,13 @@ const toPageBody = <T extends Page<Message>>(page: T) => ({
 
 export function chatRoutes(core: Database, db: Database): FastifyPluginAsyncZod {
   const dbs = { core, db };
+  const [waitForList, waitForLargeList] = [createTurns(LISTS), createTurns(LARGE_LISTS)];
   return async (app) => {
     app.get(
       '/v1/rooms/:id/messages',
       {
         config: { access: 'any' },
+        preHandler: waitForList,
         schema: {
           operationId: 'listMessages',
           summary: 'History of a room, newest first, or its changes since a number',
@@ -172,6 +177,7 @@ export function chatRoutes(core: Database, db: Database): FastifyPluginAsyncZod 
       '/v1/messages',
       {
         config: { access: 'any' },
+        preHandler: waitForList,
         schema: {
           operationId: 'getMessages',
           summary: 'Messages by ID; those that are missing or not accessible are left out',
@@ -179,8 +185,10 @@ export function chatRoutes(core: Database, db: Database): FastifyPluginAsyncZod 
           response: { 200: z.object({ items: z.array(messageSchema) }) },
         },
       },
-      async (request) => {
-        const items = await getMessages(dbs, request.actor, request.query.ids.split(','));
+      async (request, reply) => {
+        const items = await getMessages(dbs, request.actor, request.query.ids.split(','), () =>
+          waitForLargeList(request, reply),
+        );
         return { items: items.map(toBody) };
       },
     );

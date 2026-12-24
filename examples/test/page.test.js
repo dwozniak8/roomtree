@@ -347,7 +347,7 @@ test('an email that attacks its reader does nothing', async () => {
 
 test('visitors cannot add files of their own', async () => {
   const page = await open('Ada');
-  for (const name of ['Chat', 'Drive', 'Mail']) {
+  for (const name of ['Chat', 'Drive', 'Mail', 'Tasks']) {
     await tab(page, name).click();
     expect(await page.locator('input[type=file], [contenteditable]').count()).toBe(0);
     const isTaken = await page.evaluate(() => {
@@ -461,7 +461,7 @@ test('the page works on a phone and with a keyboard', async () => {
   await page.keyboard.type(text);
   await page.keyboard.press('Enter');
   await message(page, text).waitFor();
-  for (const name of ['Chat', 'Drive', 'Mail']) {
+  for (const name of ['Chat', 'Drive', 'Mail', 'Tasks']) {
     await tab(page, name).click();
     const width = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(width).toBeLessThanOrEqual(390);

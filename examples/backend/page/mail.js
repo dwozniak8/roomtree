@@ -2,6 +2,7 @@
 import { byId, el } from './dom.js';
 import { closeForm, openForm } from './mail-form.js';
 import { dataOf, explain } from './session.js';
+import { addToTask } from './task-form.js';
 
 let assigning;
 /** In your application, your server assigns a mailbox when it creates an account. */
@@ -55,6 +56,7 @@ export async function refreshMail(view) {
     }),
   );
   if (view.isOver) return;
+  view.mailboxes = lists.map(({ mailbox }) => mailbox);
   const container = byId('mailboxes');
   const ids = mailboxes.map(({ id }) => id).join();
   // The same elements stay, so that nobody loses the focus.
@@ -170,6 +172,18 @@ function openMessage(view, mailbox, { id: messageId, read }) {
   });
 }
 
+/** Opens an email from a task, wherever it is now. */
+export async function openEmail(view, reference) {
+  await refreshMail(view);
+  const params = { query: { ids: reference } };
+  const { items } = await dataOf(view.session.start('').mail.GET('/v1/messages', { params }));
+  if (view.isOver) return;
+  const [message] = items;
+  const mailbox = view.mailboxes.find(({ id }) => id === message?.mailboxId);
+  if (!mailbox) throw new Error('This email is not available any more');
+  await openMessage(view, mailbox, message);
+}
+
 /** Marks or moves a message, which then can have another ID. */
 async function change(mail, { mailboxId: id, id: messageId }, body) {
   const params = { path: { id, messageId } };
@@ -195,6 +209,11 @@ function showMessage(view, mailbox, message, html) {
   );
   byId('mail-actions').replaceChildren(
     ...(mailbox.canChange ? messageActions(view, mailbox, message) : []),
+    // Its `id` changes when it is moved, so a task needs the `reference`. The subject is not a
+    // suggestion for the title, because the room of the task may not know this email.
+    ...(message.reference
+      ? [addToTask(view, { type: 'mail.message', id: message.reference })]
+      : []),
   );
   byId('mail-message').hidden = false;
   byId('mail-subject').focus();

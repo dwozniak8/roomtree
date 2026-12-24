@@ -1,14 +1,4 @@
-import {
-  type Actor,
-  authorize,
-  CoreError,
-  type Database,
-  type Db,
-  hasPgCode,
-  type Role,
-  type RoomAccess,
-  usersWithAccess,
-} from '@roomtree/core';
+import { CoreError, type Database, hasPgCode } from '@roomtree/core';
 import { HttpError } from '@roomtree/service-kit';
 import { eq, sql } from 'drizzle-orm';
 import pLimit, { type LimitFunction } from 'p-limit';
@@ -94,30 +84,4 @@ export async function lockExistingRoom(
   // A new statement, so it sees what was committed while this one was waiting.
   const [deleted] = await tx.select().from(deletedRooms).where(eq(deletedRooms.roomId, roomId));
   if (deleted) throw new CoreError('room_not_found');
-}
-
-/**
- * Checks access once more, after a request has waited. Unlike at the start of a request, this also
- * has to notice a person who was disabled or deleted in the meantime.
- */
-export async function authorizeAgain(
-  core: Db,
-  actor: Actor,
-  roomId: string,
-  minimum: Role,
-): Promise<RoomAccess> {
-  if (actor.kind === 'user' && !(await usersWithAccess(core, roomId, [actor.userId])).length) {
-    throw new CoreError('room_not_found');
-  }
-  return authorize(core, actor, roomId, minimum);
-}
-
-/**
- * For a caller who asked for a file or folder: a room that is missing or hidden must not be
- * mentioned.
- */
-export function hideRoom(error: unknown, code: 'file_not_found' | 'folder_not_found'): unknown {
-  return error instanceof CoreError && error.code === 'room_not_found'
-    ? new HttpError(code)
-    : error;
 }

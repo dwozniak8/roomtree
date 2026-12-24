@@ -63,22 +63,46 @@ export async function directRooms(
 }
 
 /**
- * Those of `roomIds` that are in the space of the actor and accessible to them. The server can
- * access every room that exists.
+ * All rooms in the space of the actor that they can read. A service that searches in many rooms
+ * asks for them first and searches only there: an answer that depends on other rooms, if only in
+ * its time, tells what is hidden in them.
  */
-export async function accessibleRooms(db: Db, actor: Actor, roomIds: string[]): Promise<string[]> {
-  if (!roomIds.length) return [];
+export async function readableRooms(db: Db, actor: User): Promise<string[]> {
+  const own = sql`array(
+    select ${memberships.roomId} from ${memberships}
+    where ${memberships.userId} = ${actor.userId} and ${memberships.role} is not null
+  )`;
   const rows = await db
     .select({ id: rooms.id })
     .from(rooms)
     .where(
       and(
-        // One parameter, however many rooms there are.
-        sql`${rooms.id} = any(${sql.param(roomIds)}::uuid[])`,
-        ...(actor.kind === 'user'
-          ? [eq(rooms.spaceId, actor.spaceId), isNotNull(effectiveRole(actor.userId, rooms))]
-          : []),
+        eq(rooms.spaceId, actor.spaceId),
+        // Everything below a room with a direct role, from the index.
+        sql`${rooms.path} && ${own}`,
+        // The rule of `effective_role`, without its call for every room: a role counts only from
+        // the nearest private room down.
+        sql`${rooms.path}[array_position(${rooms.path}, ${rooms.accessRootId}):] && ${own}`,
       ),
     );
   return rows.map((row) => row.id);
+}
+
+/**
+ * Those of `roomIds` that are in the space of the actor and accessible to them. The server can
+ * access every room that exists.
+ */
+export async function accessibleRooms(db: Db, actor: Actor, roomIds: string[]): Promise<string[]> {
+  if (!roomIds.length) return [];
+  const isAccessible =
+    actor.kind === 'user'
+      ? and(eq(rooms.spaceId, actor.spaceId), isNotNull(effectiveRole(actor.userId, rooms)))
+      : undefined;
+  // Inaccessible rooms are left out only here, so that they take as long as the others.
+  const rows = await db
+    .select({ id: rooms.id, isAccessible: sql<boolean>`${isAccessible ?? sql`true`}` })
+    .from(rooms)
+    // One parameter, however many rooms there are.
+    .where(sql`${rooms.id} = any(${sql.param(roomIds)}::uuid[])`);
+  return rows.filter((row) => row.isAccessible).map((row) => row.id);
 }

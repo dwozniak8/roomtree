@@ -178,6 +178,7 @@ export async function testDrive({
     installation,
     port,
     db,
+    core,
     storage,
     logs,
     origin,

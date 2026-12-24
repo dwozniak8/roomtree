@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Actor } from '@roomtree/core';
-import { HttpError } from '@roomtree/service-kit';
+import { authorizeAgain, authorizeThing, HttpError } from '@roomtree/service-kit';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { discardObject } from './cleanup.js';
 import { authorizeUploader, type Drive, type File } from './files.js';
-import { authorizeAgain, hideRoom, inRoom, type Transaction } from './rooms.js';
+import { inRoom, type Transaction } from './rooms.js';
 import { files, now, objects } from './schema.js';
 import { receive } from './transfer.js';
 
@@ -64,9 +64,7 @@ async function finish(
       .for('update');
     if (!current) throw new HttpError('file_not_found');
     // The person may have lost access during the upload.
-    await authorizeAgain(core, actor, roomId, 'member').catch((error) => {
-      throw hideRoom(error, 'file_not_found');
-    });
+    await authorizeThing(core, actor, roomId, 'member', 'file_not_found', authorizeAgain);
     if (current.uploadedAt) throw new HttpError('file_already_uploaded');
     const { rowCount } = await tx
       .update(objects)

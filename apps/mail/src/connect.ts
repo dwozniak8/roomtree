@@ -1,8 +1,7 @@
-import type { Config } from '@roomtree/service-kit';
+import { type Config, createPlaces, type Places } from '@roomtree/service-kit';
 import type { MailConfig } from './config.js';
 import { createDrive, type Drive, type DriveSettings } from './drive.js';
 import { createImap, type Imap, type ImapSettings } from './imap.js';
-import { createPlaces, type Places } from './places.js';
 import { createReader, type Reader } from './reader.js';
 import { createSecrets, type Secrets } from './secrets.js';
 import { createSmtp, type Smtp, type SmtpSettings } from './smtp.js';
@@ -11,7 +10,7 @@ import { createSmtp, type Smtp, type SmtpSettings } from './smtp.js';
  * A message has its place from when its attachments are loaded until its copy is saved, and an
  * attachment while it is copied to drive.
  */
-const PLACES = { perMailbox: 2, waitMs: 30_000 };
+const PLACES = { perKey: 2, waitMs: 30_000 };
 
 /** What mail needs besides its databases. */
 export interface Connected {
