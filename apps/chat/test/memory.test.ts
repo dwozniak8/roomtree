@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { type TestChat, testChat } from './helpers.js';
 
 let chat: TestChat;
@@ -101,4 +101,33 @@ test('one person cannot have all lists at once', async () => {
   }
   await Promise.all(greedy);
   expect(statuses.filter((status) => status === 200)).toHaveLength(53);
+});
+
+test('one person loads only one large answer by ID at once', async () => {
+  const { room, as } = await chat.space({ ada: 'member' });
+  const ids = await fill(room, 15);
+  const pool = chat.db.$client;
+  const query = pool.query as (...parameters: unknown[]) => Promise<unknown>;
+  let [running, most, total] = [0, 0, 0];
+  const spy = vi.spyOn(pool, 'query').mockImplementation((async (
+    ...parameters: [{ text: string }, unknown]
+  ) => {
+    // The rest of the messages, after those that fit into a page.
+    const isRest = / in \(/.test(parameters[0].text) && !/recursive/.test(parameters[0].text);
+    if (!isRest || !/"metadata"/.test(parameters[0].text)) return query.apply(pool, parameters);
+    running += 1;
+    total += 1;
+    most = Math.max(most, running);
+    await sleep(100);
+    running -= 1;
+    return query.apply(pool, parameters);
+  }) as never);
+  try {
+    const url = `/v1/messages?ids=${ids.join(',')}`;
+    const answers = await Promise.all([1, 2, 3].map(() => as('ada')('GET', url)));
+    expect(answers.map(({ body }) => body.items.length)).toEqual(Array(3).fill(ids.length));
+  } finally {
+    spy.mockRestore();
+  }
+  expect({ most, total }).toEqual({ most: 1, total: 3 });
 });
