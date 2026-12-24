@@ -113,7 +113,8 @@
         <section role="tabpanel" id="mail" aria-labelledby="mail-tab" hidden>
           <p class="note">
             The server of this page has given Ada a mailbox, and another one to General, which everyone
-            in that room can read. You read real messages from a mail server on your computer.
+            in that room can read. These are real messages on a mail server on your computer. It
+            delivers to ada@example.test and general@example.test, and never to the internet.
           </p>
           <ul id="mailboxes" aria-label="Messages"></ul>
           <div data-requests="mail"></div>
@@ -121,11 +122,30 @@
             <h3 id="mail-subject" tabindex="-1">No message yet</h3>
             <p id="mail-from"></p>
             <p id="mail-note" class="note"></p>
+            <div id="mail-actions" class="actions"></div>
             <div id="mail-content"></div>
             <ul id="mail-attachments" aria-label="Attachments"></ul>
           </article>
           <p id="mail-status" class="status" role="status"></p>
           <div data-requests="mail-message"></div>
+          <form id="mail-form" aria-labelledby="mail-form-title" hidden>
+            <h3 id="mail-form-title" tabindex="-1">New message</h3>
+            <fieldset id="mail-fields">
+              <label>
+                To
+                <input name="to" required maxlength="1000" autocomplete="off">
+              </label>
+              <label>Subject <input name="subject" maxlength="200" autocomplete="off"></label>
+              <label>Text <textarea name="text" rows="5" maxlength="10000"></textarea></label>
+            </fieldset>
+            <p id="mail-quote" class="note"></p>
+            <div class="actions">
+              <button type="submit">Send</button>
+              <button type="button" id="mail-cancel" class="plain">Cancel</button>
+            </div>
+          </form>
+          <p id="mail-form-status" class="status" role="status"></p>
+          <div data-requests="mail-send"></div>
         </section>
       </div>
     </main>

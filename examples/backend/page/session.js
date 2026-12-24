@@ -70,7 +70,10 @@ export async function openSession(person) {
 /** Returns the data of a call, or throws an error that a person can read. */
 export async function dataOf(call) {
   const { data, error } = await call;
-  if (error) throw new Error(`${error.title} (${error.code})`);
+  if (error) {
+    const details = (error.errors ?? []).map(({ message }) => `. ${message}`).join('');
+    throw new Error(`${error.title} (${error.code})${details}`);
+  }
   return data;
 }
 

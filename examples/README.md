@@ -25,7 +25,8 @@ Then open <http://localhost:3710>.
 1. As Ada, write in General. Open a second window as Ben and answer.
 2. As Ada, open Management and its Drive tab. Save our example files and send one to General.
 3. As Ada, open the Mail tab. She has a mailbox of her own, and General shares another one. Read the
-   message that attacks its reader: nothing happens.
+   message that attacks its reader: nothing happens. Write to `general@example.test`, and answer as Cleo.
+   The mail server delivers only to `ada@example.test` and `general@example.test`, never to the internet.
 4. As Cleo, open General. The message is there, but the file is unavailable: it belongs to a room that
    she cannot see. In the Mail tab she finds only the mailbox of General.
 

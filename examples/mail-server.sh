@@ -36,6 +36,9 @@ if [ ! -f "$accounts" ]; then
   done >"$accounts.new"
   mv "$accounts.new" "$accounts"
 fi
+# It delivers only to its own mailboxes. Anyone who has signed in could write to the whole internet otherwise.
+echo "submission/inet/smtpd_recipient_restrictions=reject_unauth_destination,permit_sasl_authenticated,reject" \
+  >/tmp/docker-mailserver/postfix-master.cf
 for user in ada general office; do
   if [ ! -d "/var/mail/$domain/$user" ]; then
     mkdir -p "/var/mail/$domain/$user"/{cur,new,tmp}

@@ -1,7 +1,8 @@
 // The example page. Start reading here: `openPerson` signs someone in and `openRoom` shows a room.
 import { byId, el } from './dom.js';
 import { refreshFiles, saveExamples } from './files.js';
-import { closeMessage, refreshMail } from './mail.js';
+import { closeMail, refreshMail } from './mail.js';
+import { prepareForm } from './mail-form.js';
 import { refreshMessages, sendMessage } from './messages.js';
 import { people, prepareRooms, savePerson, withoutCopies } from './people.js';
 import { clearRequests } from './requests.js';
@@ -20,7 +21,7 @@ function replaceView(next) {
   view = { isOver: false, ...next };
   byId('messages').replaceChildren();
   byId('files').replaceChildren();
-  closeMessage();
+  closeMail();
   for (const status of document.querySelectorAll('[role=status]')) status.replaceChildren();
   return view;
 }
@@ -235,6 +236,8 @@ byId('save-files').addEventListener('click', async ({ target }) => {
   if (isSaved) status.textContent = `Saved in ${mine.room.name}`;
   target.disabled = false;
 });
+
+prepareForm(explain, (mine) => run(byId('work-status'), () => refreshMail(mine)));
 
 /** Prepares the rooms once, or again after a failure. */
 let preparing;

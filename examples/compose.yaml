@@ -175,6 +175,8 @@ services:
       DATABASE_URL: *mail-database
       IMAP_HOST: mail-server
       IMAP_PORT: 143
+      SMTP_HOST: mail-server
+      SMTP_PORT: 587
       # Only these two containers are in the network. Leave this out in your own installation.
       MAIL_TLS: "off"
       <<: *shared
@@ -204,7 +206,7 @@ services:
     hostname: mail.example.test
     networks: [mail]
     environment:
-      # Reading mail needs none of these.
+      # The example needs none of these.
       ENABLE_AMAVIS: 0
       ENABLE_OPENDKIM: 0
       ENABLE_OPENDMARC: 0
@@ -217,7 +219,7 @@ services:
       - mail-files:/var/mail
       - mail-credentials:/credentials
     healthcheck:
-      test: ss -ltn | grep -q ':143 '
+      test: ss -ltn | grep -q ':143 ' && ss -ltn | grep -q ':587 '
       interval: 1s
       retries: 60
 

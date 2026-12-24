@@ -87,12 +87,14 @@ pre {
 }
 button,
 input,
-select {
+select,
+textarea {
   min-height: 44px;
   font: inherit;
 }
 input,
-select {
+select,
+textarea {
   padding: 8px 12px;
   border: 2px solid var(--soft);
   border-radius: 6px;
@@ -111,6 +113,11 @@ button {
 button:disabled {
   opacity: 0.6;
   cursor: progress;
+}
+button.plain {
+  border: 2px solid var(--soft);
+  background: none;
+  color: var(--ink);
 }
 button.link {
   min-height: 24px;
@@ -452,6 +459,55 @@ button.letter:hover {
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
+.unread {
+  box-shadow: inset 4px 0 var(--blue);
+}
+.subject {
+  font-weight: 500;
+}
+.unread .sender,
+.unread .subject {
+  font-weight: 700;
+}
+.marks {
+  grid-column: 2;
+  color: var(--soft);
+}
+.marks:empty {
+  display: none;
+}
+.folder {
+  justify-content: space-between;
+  margin-block: 8px;
+}
+.folder select {
+  max-width: 260px;
+}
+#mail-form:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#mail-fields {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#mail-fields label {
+  font-weight: 600;
+}
+#mail-fields input,
+#mail-fields textarea {
+  display: block;
+  width: 100%;
+  font-weight: 400;
+}
+#mail-quote:empty,
+#mail-actions:empty,
 #mail-note:empty,
 #mail-attachments:empty {
   display: none;

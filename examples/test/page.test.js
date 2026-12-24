@@ -122,6 +122,100 @@ test('Ada reads her mailbox and the shared one, and Cleo only the shared one', a
   await page.getByText('No mailbox for this person').waitFor();
 });
 
+const article = (page) => page.getByRole('article');
+const folder = (page, mailbox) => page.getByLabel(`Folder of ${mailbox}`);
+const sentTo = async (page, to, subject, text) => {
+  const form = page.getByRole('form', { name: /message/i });
+  if (to) await form.getByLabel('To').fill(to);
+  if (subject) await form.getByLabel('Subject').fill(subject);
+  await form.getByLabel('Text').fill(text);
+  await form.getByRole('button', { name: 'Send' }).click();
+};
+
+test('people write emails, answer and forward them', async () => {
+  const page = await open('Ada');
+  await tab(page, 'Mail').click();
+  const subject = unique('Lunch');
+  await page.getByRole('button', { name: 'Write from ada@example.test' }).click();
+  await sentTo(page, 'general@example.test, bob@example.com', subject, 'Pizza & <b>salad</b>?');
+  // The mail server of the example sends nothing to the internet.
+  await page.getByText(/^Sent\. Not to bob@example\.com: .*Relay access denied/).waitFor();
+
+  await become(page, 'Cleo');
+  await letter(page, subject).click();
+  await article(page).getByText('Pizza & <b>salad</b>?').waitFor();
+  await article(page).getByRole('button', { name: 'Answer' }).click();
+  await sentTo(page, '', '', 'Yes, please');
+  await page.getByText(/^Sent\./).waitFor();
+  await letter(page, new RegExp(`${subject}.*answered`)).waitFor();
+
+  await become(page, 'Ada');
+  await letter(page, `Re: ${subject}`).click();
+  await article(page).getByText('Yes, please').waitFor();
+  await article(page).getByText('> Pizza & <b>salad</b>?').waitFor();
+
+  await letter(page, /Order 1042/)
+    .last()
+    .click();
+  await article(page).getByRole('button', { name: 'Forward' }).click();
+  const forwarded = unique('Fwd: Order');
+  await sentTo(page, 'ada@example.test', forwarded, 'For you');
+  await page.getByText(/^Sent\./).waitFor();
+  await letter(page, forwarded).click();
+  await article(page).getByRole('button', { name: 'Download order-1042.csv' }).waitFor();
+});
+
+test('an email whose answer is lost is not sent twice', async () => {
+  const page = await open('Ada');
+  await tab(page, 'Mail').click();
+  const subject = unique('Once');
+  await page.getByRole('button', { name: 'Write from ada@example.test' }).click();
+  // The service sends it, but the page never hears of it.
+  const pattern = /\/v1\/mailboxes\/[^/]+\/messages$/;
+  await page.route(pattern, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await sentTo(page, 'ada@example.test', subject, 'Hello');
+  await page.getByText('No answer, so it may have been sent').waitFor();
+  problems.splice(0);
+  await page.unroute(pattern);
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.getByText(/^Sent\./).waitFor();
+  await letter(page, subject).waitFor();
+  await page.waitForTimeout(3_500);
+  expect(await letter(page, subject).count()).toBe(1);
+});
+
+test('an email is flagged, moved, and deleted in two steps', async () => {
+  const page = await open('Ada');
+  await tab(page, 'Mail').click();
+  const subject = unique('Old news');
+  await page.getByRole('button', { name: 'Write from ada@example.test' }).click();
+  await sentTo(page, 'ada@example.test', subject, 'Hello');
+  await letter(page, new RegExp(`${subject}.*unread`)).click();
+  await letter(page, new RegExp(`${subject}$`)).waitFor();
+  const button = (name) => article(page).getByRole('button', { name, exact: true });
+  await button('Flag').click();
+  await letter(page, new RegExp(`${subject}.*flagged`)).waitFor();
+  await article(page).getByLabel('Move to').selectOption('Junk');
+  await button('Move').click();
+  await letter(page, subject).waitFor({ state: 'detached' });
+  await folder(page, 'ada@example.test').selectOption('Junk');
+  await letter(page, subject).click();
+  await button('Delete').click();
+  await letter(page, subject).waitFor({ state: 'detached' });
+  await folder(page, 'ada@example.test').selectOption('Trash');
+  await letter(page, subject).click();
+  // Only from here it is for good, so the page asks first.
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await button('Delete').click();
+  await letter(page, subject).waitFor();
+  page.once('dialog', (dialog) => dialog.accept());
+  await button('Delete').click();
+  await letter(page, subject).waitFor({ state: 'detached' });
+});
+
 test('an email that attacks its reader does nothing', async () => {
   const page = await open('Ada');
   const asked = [];
