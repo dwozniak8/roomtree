@@ -134,3 +134,25 @@ test('a storage that accepts connections but never answers does not hang drive',
   });
   silent.close();
 });
+
+test.each([
+  ['is usable, so another replica made it', 200],
+  ['belongs to someone else', 403],
+])('a bucket that already exists %s', async (_case, status) => {
+  // Versity Gateway answers this for a moment while another replica creates the same bucket.
+  const exists = '<Error><Code>BucketAlreadyExists</Code></Error>';
+  let isFirst = true;
+  const taken = createHttpServer((request, response) => {
+    if (request.method === 'PUT') return void response.writeHead(409).end(exists);
+    response.writeHead(isFirst ? 404 : status).end();
+    isFirst = false;
+  });
+  await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve));
+  const { port } = taken.address() as AddressInfo;
+  const endpoint = `http://127.0.0.1:${port}`;
+  const start = createStorage({ ...settingsOf('storage'), endpoint }).prepare();
+  if (status === 200) await start;
+  else await expect(start).rejects.toThrow(/could not be created \(BucketAlreadyExists\)/);
+  taken.closeAllConnections();
+  taken.close();
+});
