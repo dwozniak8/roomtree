@@ -43,6 +43,7 @@ async function lists(options: Partial<TurnOptions> = {}) {
     await db.$client.end();
   });
   const connections: Socket[] = [];
+  let refused = 0;
   app.server.on('connection', (socket: Socket) => connections.push(socket));
   await app.listen({ host: '127.0.0.1', port: 0 });
   const { port } = app.server.address() as { port: number };
@@ -62,8 +63,14 @@ async function lists(options: Partial<TurnOptions> = {}) {
       hold = promise;
       return resolve;
     },
-    get: async (sub: string) =>
-      (await fetch(`http://127.0.0.1:${port}/v1/list`, { headers: await headers(sub) })).status,
+    get: async (sub: string) => {
+      const url = `http://127.0.0.1:${port}/v1/list`;
+      const { status } = await fetch(url, { headers: await headers(sub) });
+      if (status === 503) refused += 1;
+      return status;
+    },
+    /** Waits for so many refusals. It takes less time than a request may wait for its place. */
+    untilRefused: (count: number) => expect.poll(() => refused, { timeout: 5_000 }).toBe(count),
     inject: async (sub: string) =>
       (await app.inject({ url: '/v1/list', headers: await headers(sub) })).statusCode,
     /** Sends requests on one connection and reads nothing. */
@@ -85,12 +92,12 @@ async function lists(options: Partial<TurnOptions> = {}) {
 }
 
 test('one person has a few places, and waits while others go on', async () => {
-  const { get, inject, pause, running, seen } = await lists();
+  const { get, inject, pause, running, seen, untilRefused } = await lists();
   const goOn = pause();
   const greedy = Array.from({ length: 6 }, () => get('ada'));
   await expect.poll(running).toBe(2);
   // A quarter of the line and the places: the rest is refused at once.
-  expect(await Promise.race(greedy)).toBe(503);
+  await untilRefused(2);
   const ben = get('ben');
   await expect.poll(running).toBe(3);
   expect(seen).toEqual(['ada', 'ada', 'ben']);
@@ -101,12 +108,12 @@ test('one person has a few places, and waits while others go on', async () => {
 });
 
 test('the server key has a line of its own, and leaves places for people', async () => {
-  const { get, pause, running, seen } = await lists();
+  const { get, pause, running, seen, untilRefused } = await lists();
   const goOn = pause();
   // Two have places, four wait, and the rest is refused.
   const all = Array.from({ length: 8 }, () => get(SERVER));
   await expect.poll(running).toBe(2);
-  expect(await Promise.race(all)).toBe(503);
+  await untilRefused(2);
   const ada = get('ada');
   await expect.poll(running).toBe(3);
   expect(seen).toEqual(['server', 'server', 'ada']);
@@ -146,11 +153,10 @@ test('people who do not read large answers only delay the next person', async ()
 });
 
 test('refused lists are warnings, and many of them are few lines in the log', async () => {
-  const { get, logs, pause, running } = await lists();
+  const { get, logs, pause, untilRefused } = await lists();
   const goOn = pause();
   const all = Array.from({ length: 54 }, () => get('ada'));
-  await expect.poll(running).toBe(2);
-  await sleep(200);
+  await untilRefused(50);
   goOn();
   const answers = await Promise.all(all);
   expect(answers.filter((status) => status === 503)).toHaveLength(50);
