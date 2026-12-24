@@ -139,9 +139,9 @@ test('a backend can load two hundred lists at once, and a person is not kept wai
 });
 
 test('people who do not read large answers only delay the next person', async () => {
-  // Ten times faster than in a service.
+  // Five times faster than in a service.
   const { sendMs, waitMs, ...sizes } = LARGE_LISTS;
-  const times = { sendMs: sendMs / 10, waitMs: waitMs / 10 };
+  const times = { sendMs: sendMs / 5, waitMs: waitMs / 5 };
   const { connectOnly, get, seen } = await lists({ ...sizes, ...times });
   const unread = Array.from({ length: LARGE_LISTS.atOnce }, (_, n) => `idle${n}`);
   for (const sub of unread) await connectOnly(sub);
@@ -166,22 +166,20 @@ test('refused lists are warnings, and many of them are few lines in the log', as
 });
 
 test('an answer keeps its place until it is read, but not forever', async () => {
-  const { connectOnly, get } = await lists({ sendMs: 600, waitMs: 200 });
+  const { connectOnly, connections, get, seen } = await lists({ sendMs: 3_000, waitMs: 200 });
   const sockets = [await connectOnly('ada'), await connectOnly('ada')];
-  await sleep(100);
+  await expect.poll(() => seen.length).toBe(2);
   // Nobody has read what these two get, so it is still in memory.
   expect(await get('ada')).toBe(503);
   expect(await get('ben')).toBe(200);
-  await sleep(500);
+  // The first two connections are those that do not read.
+  const areCut = () => connections.slice(0, 2).every(({ destroyed }) => destroyed);
+  await expect.poll(areCut, { timeout: 10_000 }).toBe(true);
   expect(await get('ada')).toBe(200);
   // The connections were cut in the middle of their answers.
   const read = async (socket: Socket) => {
-    let bytes = 0;
-    socket.on('data', (data) => {
-      bytes += data.length;
-    });
-    await new Promise((resolve) => socket.once('close', resolve).resume());
-    return bytes;
+    if (!socket.closed) await new Promise((resolve) => socket.once('close', resolve).resume());
+    return socket.bytesRead;
   };
   for (const socket of sockets) expect(await read(socket)).toBeLessThan(LARGE.length);
 });
@@ -244,14 +242,16 @@ test('a connection that stays open keeps nothing of its earlier requests', async
 });
 
 test('no work is done for somebody who left while waiting', async () => {
-  const { connectOnly, get, pause, running, seen } = await lists();
+  const { connectOnly, connections, get, pause, running, seen } = await lists();
   const goOn = pause();
   const first = [get('ada'), get('ada')];
   await expect.poll(running).toBe(2);
+  const before = connections.length;
   const socket = await connectOnly('ada');
+  await expect.poll(() => connections[before]?.bytesRead ?? 0).toBeGreaterThan(0);
   await sleep(50);
   socket.destroy();
-  await sleep(50);
+  await expect.poll(() => connections[before]?.destroyed).toBe(true);
   goOn();
   expect(await Promise.all(first)).toEqual([200, 200]);
   expect(await get('ada')).toBe(200);
