@@ -193,7 +193,7 @@ assigned: `/v1/rooms/acme` gives [`room_not_found`](errors.md#room_not_found). G
   nothing follows: a page of messages or tasks ends at about 1 MB, so it can have fewer items than `limit`.
 - Each person can load three lists of messages or tasks at once, and so can the server key. More requests
   wait for up to 5 seconds, and then get [`service_unavailable`](errors.md#service_unavailable). A client
-  that has not read such a list after 30 seconds is disconnected.
+  that has not read such a list after 30 seconds is disconnected, and can ask for fewer items or IDs.
 - Accept fields you do not know. Responses can gain new ones in a minor version.
 - Send `Content-Type: application/json` only with a body. A `DELETE` with this header and no body
   gives [`bad_request`](errors.md#bad_request).
