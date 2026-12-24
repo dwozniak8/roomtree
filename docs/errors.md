@@ -14,8 +14,8 @@ The only exception is a request that is not valid HTTP.
 ```
 
 Use `code` in your program: it is stable between minor versions, also before 1.0, while `title` can
-change. The logs of the service contain the same `requestId`. The errors `validation_failed` and
-`file_too_large` also have `errors`, a list of `field` and `message`.
+change. The logs of the service contain the same `requestId`. The errors `validation_failed`,
+`file_too_large` and `message_too_large` also have `errors`, a list of `field` and `message`.
 
 The [SDK](../packages/sdk/README.md) has one code of its own, `unexpected_response`, for a redirect
 or a response that did not come from Roomtree.
@@ -25,6 +25,12 @@ or a response that did not come from Roomtree.
 Status 400. The request has both a user token and a server key.
 
 **What to do:** Send only one of them.
+
+## attachment_not_found
+
+Status 404. The email has no attachment with this ID.
+
+**What to do:** Take the ID from `attachments` of the same message.
 
 ## author_not_allowed
 
@@ -106,7 +112,7 @@ Status 409. The parent folder, or the top of the room, already has a folder with
 
 ## folder_not_found
 
-Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read.
+Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read. In `mail`, the mailbox has no such folder.
 
 **What to do:** Load the folders of the room again. If the folder was just deleted, choose another one.
 
@@ -152,6 +158,36 @@ Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`
 
 **What to do:** Read the `reason` in the log entry with the same `requestId`, and compare the token with [the claims](integration.md#sign-user-tokens). For key problems, see [Publish your public key](integration.md#publish-your-public-key).
 
+## mail_server_unavailable
+
+Status 503. The mail server cannot be reached, did not answer within 30 seconds, broke the connection, or has no valid certificate.
+
+**What to do:** Try again after a moment. If it continues, read the `cause` in the log entry with the same `requestId`, and check `IMAP_HOST`, `IMAP_PORT` and [the certificate](mail.md#connect-your-mail-server).
+
+## mailbox_address_taken
+
+Status 409. The address is already assigned to a person or a room, perhaps in another space. Upper and lower case do not matter.
+
+**What to do:** Find the mailbox with `GET /v1/mailboxes` and the server key. To give it to someone else, delete it there first; its mail stays on the mail server.
+
+## mailbox_login_failed
+
+Status 422. The mail server refused the `username` and `password`, so nothing was saved.
+
+**What to do:** Create the mailbox on the mail server first, and check whether the server expects the whole address as the username.
+
+## mailbox_not_found
+
+Status 404. The mailbox does not exist, belongs to another person or space, or to a room that the user cannot read. All of them look the same on purpose.
+
+**What to do:** List the mailboxes that the person can open with `GET /v1/mailboxes`.
+
+## mailbox_unavailable
+
+Status 503. The mail server refuses the stored password, or none of the keys in `MAIL_ENCRYPTION_KEYS` can decrypt it. The log names the mailbox. After a refusal the service waits a minute before it tries the same password again.
+
+**What to do:** Save the current password with `PATCH /v1/mailboxes/{id}`. If it affects every mailbox, check [the keys](mail.md#replace-the-encryption-key).
+
 ## membership_not_found
 
 Status 404. The person has no role of their own in this room. They may have an inherited one.
@@ -172,9 +208,15 @@ Status 409. The message has been deleted, so it cannot be edited or get a thread
 
 ## message_not_found
 
-Status 404. The message does not exist, or the caller has no access to its room. Both look the same on purpose.
+Status 404. The message does not exist, or the caller has no access to its room. Both look the same on purpose. In `mail`, the email was moved or deleted, or its folder was created again.
 
-**What to do:** Check the ID, and that the token is for the space of the room.
+**What to do:** Check the ID, and that the token is for the space of the room. In `mail`, load the list again.
+
+## message_too_large
+
+Status 422. The text of the email is above the limit of this installation, `MAX_MESSAGE_BYTES`, which `errors` states, or the email is too complex to be displayed safely.
+
+**What to do:** Show the header from the list, and suggest opening the email in another program.
 
 ## metadata_too_large
 

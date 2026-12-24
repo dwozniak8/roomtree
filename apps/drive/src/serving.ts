@@ -18,16 +18,6 @@ export function displayedType(claimed: string): string | null {
   return DISPLAYED.get(type) ?? null;
 }
 
-export function contentDisposition(kind: 'attachment' | 'inline', name: string): string {
-  // `%` too, because some browsers decode it here.
-  const ascii = name.replace(/[^\x20-\x7e]|["\\%]/g, '_');
-  const encoded = encodeURIComponent(name.toWellFormed()).replace(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
-}
-
 /**
  * The part of a file of `size` bytes that a `Range` header asks for. Undefined means the whole
  * file: without the header, and also for several ranges or a malformed one, as RFC 9110 allows.
