@@ -24,7 +24,7 @@ const notice = (number: number): Notice => ({
 });
 
 /** One replica that listens. `starts` counts how often it began to. */
-async function replica(options: { probeMs?: number } = {}) {
+async function replica(options: { probeMs?: number; probeLimitMs?: number } = {}) {
   const heard: Notice[] = [];
   let starts = 0;
   const { close } = subscribe(
@@ -89,12 +89,10 @@ test('after losing its connection, a replica listens again and says so', async (
 
 test('a network that is lost without a word is noticed', async () => {
   const { hostname, port } = new URL(db.$client.options.connectionString as string);
-  let isLost = false;
   const links = new Set<Socket>();
+  const dead = new Set<Socket>();
   const proxy = createServer((client) => {
-    // What was connected when the network was lost stays silent. Later connections work.
     const server = connect(Number(port), hostname);
-    let isDead = false;
     const link = { client, server };
     for (const [from, to] of [
       [link.client, link.server],
@@ -103,8 +101,7 @@ test('a network that is lost without a word is noticed', async () => {
       links.add(from);
       from.on('error', () => {}).on('close', () => to.destroy());
       from.on('data', (data) => {
-        isDead ||= isLost;
-        if (!isDead) to.write(data);
+        if (!dead.has(from)) to.write(data);
       });
     }
   });
@@ -114,11 +111,10 @@ test('a network that is lost without a word is noticed', async () => {
   const direct = db;
   db = createDatabase(through.toString());
   try {
-    const { heard, starts } = await replica({ probeMs: 1_000 });
-    isLost = true;
+    const { heard, starts } = await replica({ probeMs: 1_000, probeLimitMs: 2_000 });
+    // What is connected stays silent from now on, also in the pool. Later connections work.
+    for (const link of links) dead.add(link);
     await publish(direct, notice(1));
-    await expect.poll(() => links.size).toBeGreaterThan(2);
-    isLost = false;
     await expect.poll(starts).toBe(2);
     await publish(direct, notice(2));
     await expect.poll(() => heard).toEqual([notice(2)]);
@@ -135,4 +131,81 @@ test('nothing is left open after closing', async () => {
   const { close } = await replica();
   await close();
   await expect.poll(listeners).toEqual([]);
+});
+
+test('a pooler that loses the notices is an error with an explanation', async () => {
+  const { hostname, port } = new URL(db.$client.options.connectionString as string);
+  let isLosing = true;
+  const links = new Set<Socket>();
+  // PgBouncer in transaction mode: everything works, but the notices do not come through.
+  const pooler = createServer((client) => {
+    const server = connect(Number(port), hostname);
+    let rest = Buffer.alloc(0);
+    server.on('data', (data) => {
+      rest = Buffer.concat([rest, data]);
+      // Every message has its type, and its length without the type.
+      while (rest.length >= 5 && rest.length > rest.readInt32BE(1)) {
+        const end = rest.readInt32BE(1) + 1;
+        const isNotice = rest[0] === 'A'.charCodeAt(0);
+        if (!isNotice || !isLosing) client.write(rest.subarray(0, end));
+        rest = rest.subarray(end);
+      }
+    });
+    client.on('data', (data) => server.write(data));
+    for (const [one, other] of [
+      [client, server],
+      [server, client],
+    ] as const) {
+      links.add(one);
+      one.on('error', () => {}).on('close', () => other.destroy());
+    }
+  });
+  await new Promise<void>((resolve) => pooler.listen(0, '127.0.0.1', resolve));
+  const through = new URL(db.$client.options.connectionString as string);
+  through.host = `127.0.0.1:${(pooler.address() as AddressInfo).port}`;
+  const behind = createDatabase(through.toString());
+  const errors: unknown[] = [];
+  let starts = 0;
+  const { close } = subscribe(
+    behind,
+    {
+      onNotice() {},
+      onStart: () => {
+        starts += 1;
+      },
+      onError: (error) => errors.push(error),
+    },
+    { probeMs: 100, probeLimitMs: 1_000 },
+  );
+  try {
+    await expect.poll(() => errors.length).toBeGreaterThan(0);
+    expect(String(errors[0])).toMatch(/DATABASE_URL.*directly to PostgreSQL/);
+    expect(starts).toBe(0);
+    isLosing = false;
+    await expect.poll(() => starts).toBeGreaterThan(0);
+    // It is also noticed later.
+    const count = errors.length;
+    isLosing = true;
+    await expect.poll(() => errors.length).toBeGreaterThan(count);
+  } finally {
+    await close();
+    for (const link of links) link.destroy();
+    pooler.close();
+    await behind.$client.end().catch(() => {});
+  }
+});
+
+test('nobody hears the probes of others', async () => {
+  const [one, two] = [await replica({ probeMs: 50 }), await replica({ probeMs: 50 })];
+  const all: string[] = [];
+  const raw = await db.$client.connect();
+  try {
+    raw.on('notification', ({ payload = '' }) => all.push(payload));
+    await raw.query('listen roomtree_chat');
+    await expect.poll(() => new Set(all).size).toBeGreaterThan(1);
+  } finally {
+    raw.release(true);
+  }
+  expect([one.heard, two.heard]).toEqual([[], []]);
+  expect([one.starts(), two.starts()]).toEqual([1, 1]);
 });
