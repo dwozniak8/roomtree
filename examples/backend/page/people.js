@@ -28,6 +28,21 @@ export function savePerson(index, person) {
 }
 
 /**
+ * Two browsers that open the page for the first time together create its rooms twice. Everyone uses
+ * the oldest ones. Other rooms stay as they are.
+ */
+export function withoutCopies(rooms) {
+  const purposes = new Set();
+  return rooms
+    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .filter(({ metadata: { example } }) => {
+      const isCopy = example !== undefined && purposes.has(example);
+      purposes.add(example);
+      return !isCopy;
+    });
+}
+
+/**
  * Creates the rooms of Acme when they are missing. `General` is for all three. `Management` is
  * private, and Cleo is not in it.
  */

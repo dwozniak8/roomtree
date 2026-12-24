@@ -271,6 +271,13 @@ nav {
   color: var(--soft);
   font-size: 15px;
 }
+#setup {
+  color: var(--soft);
+  font-size: 15px;
+}
+#setup:not(:has(details)) {
+  display: none;
+}
 #rooms button {
   display: flex;
   gap: 8px;
@@ -292,6 +299,7 @@ nav {
   padding-left: 34px;
 }
 #rooms small {
+  flex-shrink: 0;
   color: var(--soft);
   font-weight: 500;
 }
@@ -335,7 +343,7 @@ nav {
 }
 [role="log"] {
   overflow-y: auto;
-  height: clamp(180px, 100vh - 620px, 460px);
+  height: clamp(160px, 100vh - 644px, 460px);
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
