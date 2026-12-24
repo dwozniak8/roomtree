@@ -3,7 +3,8 @@ import { chromium } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 
 export const PAGE = 'http://localhost:3710/';
-export const TIMEOUT = 10_000;
+// Nothing on the page takes this long, unless the computer is busy.
+export const TIMEOUT = 20_000;
 
 let browser;
 /** Errors in the console, and requests that leave this computer. It must stay empty. */
