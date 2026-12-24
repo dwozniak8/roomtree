@@ -23,10 +23,21 @@ export const attachment = z.strictObject({
   id: z.string().min(1).max(255),
 });
 
+type Reference = z.infer<typeof attachment>;
+
+/** The case of a UUID means nothing, but it may in an ID of another application. */
+export function normalizeAttachment({ type, id }: Reference): Reference {
+  return { type, id: z.guid().safeParse(id).success ? id.toLowerCase() : id };
+}
+
 /** A type contains no space, so two different references never look the same. */
-function keyOf({ type, id }: z.infer<typeof attachment>): string {
-  // The case of a UUID means nothing, but it may in an ID of another application.
-  return `${type} ${z.guid().safeParse(id).success ? id.toLowerCase() : id}`;
+function keyOf(reference: Reference): string {
+  const { type, id } = normalizeAttachment(reference);
+  return `${type} ${id}`;
+}
+
+function areDifferent(list: Reference[]): boolean {
+  return new Set(list.map(keyOf)).size === list.length;
 }
 
 /**
@@ -36,10 +47,12 @@ function keyOf({ type, id }: z.infer<typeof attachment>): string {
 export const attachments = z
   .array(attachment)
   .max(MAX_ATTACHMENTS)
-  .refine(
-    (list) => new Set(list.map(keyOf)).size === list.length,
-    'The same thing is attached twice',
-  );
+  .refine(areDifferent, 'The same thing is attached twice');
+
+/** For a service that has a limit of its own. */
+export const anyAttachments = z
+  .array(attachment)
+  .refine(areDifferent, 'The same thing is attached twice');
 
 /** For loading things by ID. What is missing or inaccessible is left out of the response. */
 export const idsQuery = z.strictObject({

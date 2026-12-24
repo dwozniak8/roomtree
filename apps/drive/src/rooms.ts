@@ -111,13 +111,3 @@ export async function authorizeAgain(
   }
   return authorize(core, actor, roomId, minimum);
 }
-
-/**
- * For a caller who asked for a file or folder: a room that is missing or hidden must not be
- * mentioned.
- */
-export function hideRoom(error: unknown, code: 'file_not_found' | 'folder_not_found'): unknown {
-  return error instanceof CoreError && error.code === 'room_not_found'
-    ? new HttpError(code)
-    : error;
-}

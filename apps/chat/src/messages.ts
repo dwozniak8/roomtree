@@ -1,6 +1,5 @@
 import {
   type Actor,
-  accessibleRooms,
   assertMetadataSize,
   authorize,
   CoreError,
@@ -15,7 +14,7 @@ import {
   type RoomAccess,
   usersWithAccess,
 } from '@roomtree/core';
-import { HttpError } from '@roomtree/service-kit';
+import { findReadable, HttpError, hideRoom } from '@roomtree/service-kit';
 import { and, asc, desc, eq, gt, inArray, lt, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { follow, followAsAuthor } from './following.js';
@@ -91,15 +90,8 @@ async function authorizeMessage(
   try {
     return { message, room: await authorize(core, actor, message.roomId, minimum) };
   } catch (error) {
-    throw hideRoom(error);
+    throw hideRoom(error, 'message_not_found');
   }
-}
-
-/** The caller asked for a message, so a room that is missing or hidden must not be mentioned. */
-function hideRoom(error: unknown): unknown {
-  return error instanceof CoreError && error.code === 'room_not_found'
-    ? new HttpError('message_not_found')
-    : error;
 }
 
 /** Those of `userIds` who can read the room, with the time they got a direct role in it. */
@@ -194,18 +186,7 @@ export async function getMessages(
   actor: Actor,
   ids: string[],
 ): Promise<Message[]> {
-  const rows = await select(db).where(
-    inArray(
-      messages.id,
-      ids.filter((id) => isUuid(id)),
-    ),
-  );
-  const roomIds = [...new Set(rows.map((message) => message.roomId))];
-  const readable = new Set(await accessibleRooms(core, actor, roomIds));
-  const found = new Map(
-    rows.filter(({ roomId }) => readable.has(roomId)).map((message) => [message.id, message]),
-  );
-  return [...new Set(ids.map((id) => id.toLowerCase()))].flatMap((id) => found.get(id) ?? []);
+  return findReadable(core, actor, ids, (known) => select(db).where(inArray(messages.id, known)));
 }
 
 /**
@@ -231,7 +212,7 @@ async function changeMessage(
       return findMessage(tx, id);
     });
   } catch (error) {
-    throw hideRoom(error);
+    throw hideRoom(error, 'message_not_found');
   }
 }
 

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Actor } from '@roomtree/core';
-import { HttpError } from '@roomtree/service-kit';
+import { HttpError, hideRoom } from '@roomtree/service-kit';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { discardObject } from './cleanup.js';
 import { authorizeUploader, type Drive, type File } from './files.js';
-import { authorizeAgain, hideRoom, inRoom, type Transaction } from './rooms.js';
+import { authorizeAgain, inRoom, type Transaction } from './rooms.js';
 import { files, now, objects } from './schema.js';
 import { receive } from './transfer.js';
 

@@ -1,6 +1,5 @@
 import {
   type Actor,
-  accessibleRooms,
   assertMetadataSize,
   authorize,
   CoreError,
@@ -10,14 +9,14 @@ import {
   type Role,
   usersWithAccess,
 } from '@roomtree/core';
-import { HttpError } from '@roomtree/service-kit';
+import { findReadable, HttpError, hideRoom } from '@roomtree/service-kit';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import type { Connected } from './connect.js';
 import { assertFolder, inFolder, type Place } from './folders.js';
 import type { LinkClaims } from './links.js';
 import { removeFiles } from './removal.js';
-import { authorizeAgain, hideRoom, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
+import { authorizeAgain, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, now, spaceUsage } from './schema.js';
 
 export interface Drive extends Connected {
@@ -167,23 +166,10 @@ export async function getFile(drive: Drive, actor: Actor, id: string): Promise<F
 
 /** Those of the files that exist and are visible, in the order of `ids`. */
 export async function getFiles(drive: Drive, actor: Actor, ids: string[]): Promise<File[]> {
-  const { core, db } = drive;
-  const rows = await db
-    .select()
-    .from(files)
-    .where(
-      inArray(
-        files.id,
-        ids.filter((id) => isUuid(id)),
-      ),
-    );
-  const visible = rows.filter((file) => isVisible(file, actor));
-  const roomIds = [...new Set(visible.map((file) => file.roomId))];
-  const readable = new Set(await accessibleRooms(core, actor, roomIds));
-  const found = new Map(
-    visible.filter((file) => readable.has(file.roomId)).map((file) => [file.id, file]),
-  );
-  return [...new Set(ids.map((id) => id.toLowerCase()))].flatMap((id) => found.get(id) ?? []);
+  return findReadable(drive.core, actor, ids, async (known) => {
+    const rows = await drive.db.select().from(files).where(inArray(files.id, known));
+    return rows.filter((file) => isVisible(file, actor));
+  });
 }
 
 /** The uploaded files of a room or of one folder, newest first. */

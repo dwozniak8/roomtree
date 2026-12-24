@@ -7,11 +7,11 @@ import {
   type Page,
   type Role,
 } from '@roomtree/core';
-import { HttpError } from '@roomtree/service-kit';
+import { HttpError, hideRoom } from '@roomtree/service-kit';
 import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuidv7 } from 'uuid';
 import { removeFiles } from './removal.js';
-import { authorizeAgain, hideRoom, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
+import { authorizeAgain, inRoom, lockExistingRoom, type Transaction } from './rooms.js';
 import { files, folders, now } from './schema.js';
 
 /** A folder at the top of the room is on level 1. */
