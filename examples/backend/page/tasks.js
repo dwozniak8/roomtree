@@ -34,7 +34,7 @@ export async function refreshTasks(view, show) {
   if (isOld()) return;
   const nothing = state === 'todo' ? 'Nothing to do' : 'Nothing finished yet';
   const where = scope === 'mine' ? `for ${view.session.person.name}` : `in ${view.room.name}`;
-  const more = nextCursor ? `These are the first ${LIMIT}.` : '';
+  const more = nextCursor ? `These are the first ${items.length}.` : '';
   byId('tasks-note').textContent = items.length ? more : `${nothing} ${where}.`;
   draw(view, items, show);
   // The tasks are visible already. What fails here is tried again in the next round.

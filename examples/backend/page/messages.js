@@ -101,9 +101,15 @@ async function loadTasks(view, tasks) {
   const messages = [...view.messages.values()].filter(({ deletedAt }) => !deletedAt).slice(-100);
   if (!messages.length) return;
   const attachment = messages.map(({ id }) => `${MESSAGE}:${id}`);
-  const query = { attachment, limit: 200 };
-  const { items } = await dataOf(tasks.GET('/v1/tasks', { params: { query } }));
-  if (view.isOver) return;
+  const items = [];
+  // A page of long tasks ends early. Only the cursor says that there are more.
+  for (let cursor; cursor !== null; ) {
+    const query = { attachment, limit: 200, cursor };
+    const page = await dataOf(tasks.GET('/v1/tasks', { params: { query } }));
+    if (view.isOver) return;
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  }
   const changed = messages.filter((message) => {
     const isAttached = ({ type, id }) => type === MESSAGE && id === message.id;
     const found = items.filter(({ attachments }) => attachments.some(isAttached));
