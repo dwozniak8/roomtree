@@ -50,3 +50,9 @@ test('only the first texts of a crafted message are displayed', () => {
   const { texts, attachments } = describe({ type: 'multipart/mixed', childNodes });
   expect([texts.length, attachments.length]).toEqual([50, 30]);
 });
+
+test('the number of an image has a limit, like every name', () => {
+  const idOf = (id: string) => describe({ part: '1', type: 'image/png', id }).attachments[0];
+  expect(idOf(`<${'x'.repeat(255)}>`)?.contentId).toHaveLength(255);
+  expect(idOf(`<${'x'.repeat(256)}>`)?.contentId).toBeNull();
+});

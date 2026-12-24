@@ -14,14 +14,33 @@ const QUEUE = 100;
 const LARGE_BYTES = 1024 * 1024;
 const LARGE_AT_ONCE = 2;
 const LARGE_QUEUE = 10;
+/** What is loaded of a header. Ordinary ones have a few kilobytes. */
+export const HEADER_BYTES = 64 * 1024;
+/** Pages of headers in memory at once, for all requests. */
+const PAGES_AT_ONCE = 16;
+
+/** For a header that nobody could read. */
+const UNREADABLE: Header = {
+  subject: '',
+  from: [],
+  replyTo: [],
+  to: [],
+  cc: [],
+  bcc: [],
+  date: null,
+  messageId: null,
+  incomplete: ['subject', 'from', 'replyTo', 'to', 'cc', 'bcc'],
+};
 
 export interface Reader {
-  /** Null for a header beyond the limits of the parser. */
-  headers(headers: Buffer[]): Promise<(Header | null)[]>;
+  /** Each of at most `HEADER_BYTES`. One beyond the limits of the parser is empty. */
+  headers(headers: Buffer[]): Promise<Header[]>;
   /** Throws `message_too_large` for a message that needs too much time or memory. */
   content(message: Buffer, remoteImages: boolean): Promise<Content>;
   /** Runs `work`, which loads and parses a text of this size, when there is enough memory for it. */
   whenRoom<T>(bytes: number, work: () => Promise<T>): Promise<T>;
+  /** The same for `work` that loads and parses a page of headers. */
+  whenRoomForHeaders<T>(work: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -41,6 +60,7 @@ export function createReader({ limitMs = LIMIT_MS, heapMb = HEAP_MB, queue = QUE
     env: {},
   });
   const large = pLimit(LARGE_AT_ONCE);
+  const pages = pLimit(PAGES_AT_ONCE);
   const lanes = { parseHeaders: pLimit(THREADS), parseContent: pLimit(THREADS) };
 
   async function run<T extends typeof parseHeaders | typeof parseContent>(
@@ -63,8 +83,9 @@ export function createReader({ limitMs = LIMIT_MS, heapMb = HEAP_MB, queue = QUE
 
   return {
     async headers(headers) {
-      const parsed = await run<typeof parseHeaders>('parseHeaders', headers);
-      return parsed ?? headers.map(() => null);
+      const input = { headers, maxBytes: HEADER_BYTES };
+      const parsed = await run<typeof parseHeaders>('parseHeaders', input);
+      return headers.map((_, index) => parsed?.[index] ?? UNREADABLE);
     },
     async content(message, remoteImages) {
       const content = await run<typeof parseContent>('parseContent', { message, remoteImages });
@@ -75,6 +96,10 @@ export function createReader({ limitMs = LIMIT_MS, heapMb = HEAP_MB, queue = QUE
       if (bytes <= LARGE_BYTES) return work();
       if (large.pendingCount >= LARGE_QUEUE) throw busy();
       return large(work);
+    },
+    async whenRoomForHeaders(work) {
+      if (pages.pendingCount >= queue) throw busy();
+      return pages(work);
     },
     close: () => pool.destroy(),
   };

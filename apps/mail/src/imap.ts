@@ -140,7 +140,7 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
         client?.close();
         // A mistake of ours, not of the server.
         if (error instanceof TypeError && !('code' in error) && !isLost) throw error;
-        if (isRefusal(error)) {
+        if (isWrongPassword(error)) {
           if (!connections.isRefused) refuse(connections);
           throw unavailable(account, 'The mail server refuses the password');
         }
@@ -156,7 +156,7 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
         const client = await open(settings, username, password, limitMs);
         client.close();
       } catch (error) {
-        throw isRefusal(error) ? new HttpError('mailbox_login_failed') : noAnswer(error);
+        throw isWrongPassword(error) ? new HttpError('mailbox_login_failed') : noAnswer(error);
       }
     },
 
@@ -228,7 +228,7 @@ function until<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   });
 }
 
-function isRefusal(error: unknown): boolean {
+function isWrongPassword(error: unknown): boolean {
   const { authenticationFailed, serverResponseCode } = error as ImapFlowError;
   return authenticationFailed === true && !TEMPORARY.includes(serverResponseCode ?? '');
 }
@@ -237,6 +237,17 @@ function isRefusal(error: unknown): boolean {
 export function isRefusedCommand(error: unknown): boolean {
   const { responseStatus, serverResponseCode } = error as ImapFlowError;
   return responseStatus === 'NO' && !TEMPORARY.includes(serverResponseCode ?? '');
+}
+
+/** Whether the server refused a command, for good or for now, and the connection still works. */
+export function isRefusal(error: unknown): boolean {
+  return ['NO', 'BAD'].includes(String((error as ImapFlowError).responseStatus));
+}
+
+/** Whether a folder is gone, or closed to the owner of the mailbox (RFC 5530). */
+export function isNoAccess(error: unknown): boolean {
+  const { responseStatus, serverResponseCode } = error as ImapFlowError;
+  return responseStatus === 'NO' && ['NONEXISTENT', 'NOPERM'].includes(serverResponseCode ?? '');
 }
 
 /** Whether an answer was larger than the limits of a connection allow. */

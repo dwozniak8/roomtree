@@ -113,6 +113,7 @@ test('the list has what a header says, and the state of the message', async () =
     read: true,
     flagged: true,
     answered: true,
+    incomplete: [],
   });
   expect(body.items[0]).toMatchObject({
     reference: null,
