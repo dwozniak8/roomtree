@@ -244,6 +244,9 @@ importers:
 
   examples/backend:
     dependencies:
+      '@roomtree/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       jose:
         specifier: 6.3.1
         version: 6.3.1

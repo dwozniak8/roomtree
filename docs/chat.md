@@ -131,11 +131,12 @@ curl -fsS "$LINK" | diff - budget.txt
 ### 7. Receive messages live
 
 Ben's side is a small program with the [SDK](../packages/sdk/README.md), which keeps a connection open. It
-ends when Ada's next message arrives. The example runs it in the container of its backend, where the SDK is:
+ends when Ada's next message arrives. The backend of the example has the SDK installed, so the program runs in
+its container:
 
 ```sh
 cat > live.mjs <<'EOF'
-import { connectChat } from '/app/page/sdk/chat.js';
+import { connectChat } from '@roomtree/sdk/chat';
 
 const [token, roomId] = process.argv.slice(2);
 const live = connectChat({
@@ -146,24 +147,29 @@ const live = connectChat({
 });
 live.openRoom(roomId, {
   onMessages(messages) {
-    console.log('latest message:', messages.at(-1).text);
-    if (messages.at(-1).text === 'Are you there?') process.exit();
+    const latest = messages.at(-1)?.text;
+    console.log('latest message:', latest);
+    if (latest === 'Are you there?') process.exit();
   },
 });
-setTimeout(() => process.exit(1), 30_000);
+setTimeout(() => process.exit(1), 60_000);
 EOF
 
 docker compose -f examples/compose.yaml exec -T backend \
-  node --input-type=module - "$BEN" "$ROOM" < live.mjs > live.log &
+  node --input-type=module - "$BEN" "$ROOM" < live.mjs > live.log 2>&1 &
 BEN_LIVE=$!
-until grep -q "latest message" live.log; do sleep 0.2; done
+for _ in $(seq 100); do
+  grep -q "latest message" live.log && break
+  sleep 0.2
+done
+grep "latest message" live.log || (cat live.log; false)
 
 curl -fsS "$CHAT/v1/rooms/$ROOM/messages" \
   -H "Authorization: Bearer $ADA" \
   -H "Content-Type: application/json" \
   -d '{"text": "Are you there?"}' | jq
 
-wait "$BEN_LIVE"
+wait "$BEN_LIVE" || (cat live.log; false)
 cat live.log
 ```
 
@@ -295,7 +301,8 @@ room.close();
   itself, after random pauses of up to 30 seconds, and loads what it has missed. Show your users that they may not
   see the latest messages. After `stopped`, the service has refused the user, and the client does not try again.
 - **`token`** is also called shortly before the token of the connection expires. When `onState` has the reason
-  `invalid_token`, get a new one, because the cached one is not accepted any more.
+  `invalid_token`, get a new one, because the cached one is not accepted any more. This happens when your server
+  has a new key, and the client goes on by itself as soon as `token` returns one that is accepted.
 - **`onClosed`** with `room_not_found`: the room was deleted, or the person has lost access. Remove its messages from
   the screen. The next change in the room is what tells the service to look, so nothing says that access was lost
   while the room is quiet.
