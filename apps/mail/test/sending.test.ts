@@ -699,16 +699,18 @@ test.each([
   const { smtp } = service.connected;
   const send = smtp.send.bind(smtp);
   const frozen = Promise.withResolvers<void>();
+  const isFrozen = Promise.withResolvers<void>();
   vi.spyOn(smtp, 'send').mockImplementationOnce(async (...request) => {
     await service.db.update(sends).set({ createdAt: sql`clock_timestamp() - ${time}::interval` });
+    isFrozen.resolve();
     await frozen.promise;
     return send(...request);
   });
   const body = email();
   const first = service.send(body);
-  await expect
-    .poll(async () => (await service.send(body)).body.state)
-    .toBe(later === 'unknown' ? 'unknown' : 'sending');
+  // Before, another request with the same `clientId` could be the one that is sent.
+  await isFrozen.promise;
+  expect((await service.send(body)).body.state).toBe(later === 'unknown' ? 'unknown' : 'sending');
   frozen.resolve();
   expect(await first).toMatchObject({ status: 503, body: { code: 'service_unavailable' } });
   expect(service.state.lines.filter((line) => /MAIL|RCPT|DATA/.test(line))).toEqual([]);

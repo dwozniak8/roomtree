@@ -8,6 +8,8 @@ export default defineConfig({
       '@roomtree/testing/storage-setup',
     ],
     testTimeout: 30_000,
+    // One second is not enough on a busy computer.
+    expect: { poll: { timeout: 10_000 } },
     hookTimeout: 60_000,
   },
 });

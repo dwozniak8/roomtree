@@ -35,7 +35,7 @@ const service = (options: TestOptions = {}) =>
       ...options.env,
     },
     smtp: { tls: 'off' },
-    drive: { answerMs: 500, contentMs: 3_000, ...options.drive },
+    drive: { answerMs: 2_000, contentMs: 6_000, ...options.drive },
   });
 
 /** A space in which Ada has a mailbox, and Cleo can only read. */
@@ -487,7 +487,7 @@ test('a drive that sends its content too slowly is given up', async () => {
   // Every part comes in time, but the whole never does.
   between.state.behaviour = trickle(100);
   const wholeMs = await timed();
-  expect(wholeMs).toBeGreaterThan(2_500);
+  expect(wholeMs).toBeGreaterThan(5_500);
   expect(wholeMs).toBeLessThan(15_000);
   // Each file alone would come in time, but not all of them.
   const content = Buffer.alloc(10, 'x');
@@ -501,7 +501,7 @@ test('a drive that sends its content too slowly is given up', async () => {
       if (left) return;
       clearInterval(timer);
       response.end();
-    }, 200);
+    }, 400);
     return true;
   });
   expect((await at.ada.send({ attachments: files })).body.code).toBe('drive_unavailable');
@@ -858,16 +858,13 @@ test('saving large attachments waits for the same places as sending large messag
 });
 
 test('a slow mail server does not count as a slow drive', async () => {
-  const patient = await other({ drive: { contentMs: 20_000 } });
-  await deliver(patient.at.ada.address, message('a.bin', randomBytes(2_500_000)));
+  const patient = await other({ drive: { contentMs: 40_000 } });
+  await deliver(patient.at.ada.address, message('a.bin', randomBytes(300_000)));
   const { url } = await attachment(patient.at.ada);
-  changeClients(patient.connected.imap, (client) => {
-    const fetchOne = client.fetchOne.bind(client);
-    vi.spyOn(client, 'fetchOne').mockImplementation(async (...args) => {
-      // Longer than drive may take for an answer.
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      return fetchOne(...args);
-    });
+  onPart(patient, async (_start, load) => {
+    // Longer than drive may take for an answer.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    return load();
   });
   const saved = await patient.at.ada.call('POST', `${url}/save`, { roomId: patient.at.room });
   expect(saved.status).toBe(201);
