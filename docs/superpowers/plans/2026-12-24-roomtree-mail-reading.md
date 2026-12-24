@@ -31,6 +31,7 @@ A folder with 100,000 messages, through the service: first page 0.1 s, next page
 - **Port 993 means TLS from the start, every other port means STARTTLS.** Without it, no password is sent.
 - **Only the code of an IMAP error is logged.** Its text comes from the server and can contain addresses.
 - **`MAX_MESSAGE_BYTES` limits the displayed text while reading,** not the attachments, which are streamed. A download holds no connection between its parts.
+- **`NIL` instead of content means that the message was just deleted.** Dovecot answers like this for a moment. A download then breaks off with an error, because a file that ends early would look complete.
 - **References with the same `Message-ID`:** the message that arrived first wins, because anyone can send a copy later.
 - **`GET /v1/messages` also returns `unavailable`,** the references whose mailbox cannot be read at the moment. Without it, they would look deleted.
 - **`data:` images and relative links are removed** from HTML. The SDK puts in the images that came with the message.

@@ -62,6 +62,64 @@ test('a message that disappears while it is read is not found', async () => {
   }
 });
 
+test('a message deleted a moment ago is not shown as an empty one', async () => {
+  // Dovecot still lists it then, with NIL instead of its content.
+  let isGone = false;
+  const { ada, url } = await onFake(({ line, name, send, tag }) => {
+    if (!isGone || !name.endsWith('FETCH') || line.includes('BODYSTRUCTURE')) return false;
+    const part = line.includes('HEADER') ? 'HEADER' : '1';
+    send(`* 1 FETCH (${FLAGS} BODY[${part}]<0> NIL)`);
+    send(`${tag} OK Done`);
+    return true;
+  });
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  isGone = true;
+  expect((await ada('GET', `${url}/messages?folder=INBOX`)).body.items).toEqual([]);
+  expect((await ada('GET', `${url}/messages/${id}`)).status).toBe(404);
+});
+
+test('content that disappears while it is read ends with an error', async () => {
+  let answers = 0;
+  let answersUntilGone = 1;
+  const chunk = 'x'.repeat(256 * 1024);
+  const { ada, url } = await onFake(({ line, name, send, tag }) => {
+    if (name !== 'UID FETCH') return false;
+    if (line.includes('BODYSTRUCTURE')) {
+      const type = '"TEXT" "PLAIN" ("NAME" "a.txt")';
+      send(`* 1 FETCH (UID 1 BODYSTRUCTURE (${type} NIL NIL "7BIT" 1000000 1))`);
+    } else if (line.includes('PEEK[1]')) {
+      answers += 1;
+      const content = answers > answersUntilGone ? 'NIL' : `{${chunk.length}}\r\n${chunk}`;
+      send(`* 1 FETCH (UID 1 BODY[1]<${(answers - 1) * chunk.length}> ${content})`);
+    } else {
+      return false;
+    }
+    send(`${tag} OK Done`);
+    return true;
+  });
+  const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX`)).body.items;
+  const response = await ada.raw(`${url}/messages/${id}/attachments/1`);
+  expect(response.status).toBe(200);
+  await expect(response.arrayBuffer().then((all) => all.byteLength)).rejects.toThrow();
+  // Before the first part, there is still time for a proper answer.
+  answersUntilGone = 0;
+  expect((await ada('GET', `${url}/messages/${id}/attachments/1`)).status).toBe(404);
+});
+
+test('attachments of every size are complete', async () => {
+  const { ada, url, address } = await mailbox();
+  const chunk = 256 * 1024;
+  for (const size of [0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk]) {
+    const text = 'x'.repeat(size);
+    const start = 'Content-Type: multipart/mixed; boundary=a\n\n--a\n\nHello\n--a\n';
+    const type = 'Content-Type: application/x-test; name=a\n\n';
+    await deliver(address, `${start}${type}${text}\n--a--\n`);
+    const [{ id }] = (await ada('GET', `${url}/messages?folder=INBOX&limit=1`)).body.items;
+    const response = await ada.raw(`${url}/messages/${id}/attachments/2`);
+    expect((await response.text()).length, String(size)).toBe(size);
+  }
+});
+
 test('a folder that is numbered anew between two commands never shows another message', async () => {
   let opened = 0;
   let changeAt = Number.POSITIVE_INFINITY;
@@ -250,5 +308,5 @@ test('a download ends broken, not short, when the message disappears', async () 
     await client.mailboxOpen('INBOX');
     await client.messageDelete('1:*');
   });
-  await expect(response.arrayBuffer()).rejects.toThrow();
+  await expect(response.arrayBuffer().then((all) => all.byteLength)).rejects.toThrow();
 });

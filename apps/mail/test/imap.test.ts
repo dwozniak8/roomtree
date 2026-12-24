@@ -122,9 +122,10 @@ test('a server that stops answering is not waited for, and holds nothing up', as
   expect(performance.now() - before).toBeLessThan(300);
   for (const { code } of await Promise.all(queued)) expect(code).toBe('mail_server_unavailable');
   expect(performance.now() - before).toBeLessThan(1_200);
+  expect(server.state.mostAtOnce).toBeLessThanOrEqual(3);
+  await vi.waitFor(() => expect(server.open()).toBeLessThanOrEqual(1));
   server.state.behaviour = () => false;
   await other.use(stuck, noop);
-  expect(server.state.mostAtOnce).toBeLessThanOrEqual(3);
 });
 
 test('a server that never stops sending is cut off', async () => {
@@ -150,6 +151,24 @@ test('a server that never stops sending is cut off', async () => {
   // Long before the memory is full.
   expect(sent).toBeLessThan(40 * 1024 * 1024);
   await vi.waitFor(() => expect(server.open()).toBe(0));
+});
+
+test('a server that says goodbye during the login does not leave a dead connection', async () => {
+  let isEnding = true;
+  const server = await fake({
+    behaviour: ({ name, tag, send }) => {
+      if (!isEnding || name !== 'LIST') return false;
+      send('* BYE Restarting');
+      send(`${tag} OK Done`);
+      return true;
+    },
+  });
+  const imap = connected(server);
+  const mailbox = account();
+  const open = () => imap.use(mailbox, (client) => client.mailboxOpen('INBOX'));
+  expect((await failure(open())).code).toBe('mail_server_unavailable');
+  isEnding = false;
+  expect((await open()).path).toBe('INBOX');
 });
 
 test('a refused password is reported without it, and not tried again at once', async () => {

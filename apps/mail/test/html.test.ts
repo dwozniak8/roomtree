@@ -29,8 +29,10 @@ async function openPage() {
   await page.addInitScript(() => {
     window.alert = () => void fetch('https://evil.test/alert').catch(() => {});
   });
-  return async (html: string, way: 'page' | 'innerHTML') => {
-    await page.goto(ORIGIN);
+  return async (html: string, way: 'page' | 'innerHTML' | 'raw') => {
+    const opening = page.goto(ORIGIN);
+    // An attack that was not cleaned may still be leading the page elsewhere. A cleaned one never.
+    await (way === 'raw' ? opening.catch(() => page.goto(ORIGIN)) : opening);
     requests = [];
     await page.evaluate(
       ([text = '', isPage]) => {
@@ -43,7 +45,7 @@ async function openPage() {
           document.body.innerHTML = `${document.body.innerHTML}`;
         }
       },
-      [html, way === 'page' ? 'page' : ''],
+      [html, way === 'innerHTML' ? '' : 'page'],
     );
     await page.waitForTimeout(100);
     const protocols = await page
@@ -54,7 +56,7 @@ async function openPage() {
 }
 
 /** Opens each text on its own. */
-async function displayAll(texts: string[], way: 'page' | 'innerHTML') {
+async function displayAll(texts: string[], way: 'page' | 'innerHTML' | 'raw') {
   const results: Awaited<ReturnType<Awaited<ReturnType<typeof openPage>>>>[] = [];
   const waiting = [...texts.entries()];
   const work = async () => {
@@ -71,7 +73,7 @@ test.skipIf(!browser)(
   'known attacks run and load nothing in a real browser',
   async () => {
     // Proves that this test would notice an attack that succeeds.
-    const raw = await displayAll(ATTACKS, 'page');
+    const raw = await displayAll(ATTACKS, 'raw');
     expect(raw.filter(({ requests }) => requests.length).length).toBeGreaterThan(60);
 
     // Also all of them in one message, where one can open what another closes.

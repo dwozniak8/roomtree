@@ -160,9 +160,13 @@ async function openFolder(client: ImapFlow, path: string) {
 
 const HEADER = { key: 'HEADER', start: 0, maxLength: HEADER_BYTES };
 
-function fetchHeaders(client: ImapFlow, range: string, uid: boolean) {
+/**
+ * Without messages that are being deleted. Servers may still answer for them, with NIL instead of
+ * the content, which must never look like an empty message.
+ */
+async function fetchHeaders(client: ImapFlow, range: string, uid: boolean) {
   const query = { uid: true, flags: true, size: true, internalDate: true, bodyParts: [HEADER] };
-  return client.fetchAll(range, query, { uid });
+  return (await client.fetchAll(range, query, { uid })).filter(({ headers }) => headers);
 }
 
 async function summarize(
@@ -285,9 +289,11 @@ async function loadTexts(
   // Never more than the server has announced.
   const bodyParts = texts.map(({ part }) => ({ key: part, start: 0, maxLength: size || 1 }));
   const found = await fetchOne(client, position, { bodyParts });
+  const contents = found?.bodyParts ?? new Map<string, Buffer>();
   // It was deleted while it was being read.
-  if (!found) throw new HttpError('message_not_found');
-  return found.bodyParts ?? new Map();
+  const isGone = !found || texts.some(({ part, size }) => size > 0 && !contents.get(part));
+  if (isGone) throw new HttpError('message_not_found');
+  return contents;
 }
 
 /** The content of an attachment. The first part of it is loaded before this returns. */
@@ -308,8 +314,12 @@ export async function getAttachment(
       await openAt(client, position);
       const part = { key: attachment.id, start, maxLength: CHUNK_BYTES };
       const found = await fetchOne(client, position, { bodyParts: [part] });
-      if (!found) throw new HttpError('message_not_found');
-      return found.bodyParts?.get(attachment.id) ?? Buffer.alloc(0);
+      const chunk = found?.bodyParts?.get(attachment.id);
+      if (chunk) return chunk;
+      // Some servers answer like this for an empty part. Otherwise the message was deleted, and
+      // ending here would leave the reader with a part of the file that looks complete.
+      if (found && attachment.size === 0) return Buffer.alloc(0);
+      throw new HttpError('message_not_found');
     });
   const first = await load(0);
   // The connection is free between the parts, so a slow download holds nothing up.
