@@ -1,0 +1,15 @@
+From: "Your bank" <winner@example.net>
+To: Ada <ada@example.test>
+Subject: You have won!
+Message-ID: <won@example.net>
+Date: Tue, 06 Jan 2026 03:33:00 +0000
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<h1 style="color: #b00020">You have won!</h1>
+<p>This message is an attack. Mail has removed everything dangerous from it.</p>
+<script>document.title = 'attacked'; parent.document.title = 'attacked'</script>
+<img src="x" onerror="document.title = 'attacked'">
+<img src="https://example.net/ada-has-read-this.png" alt="">
+<form action="https://example.net/login"><input name="password" placeholder="Your password"></form>
+<p><a href="javascript:alert(1)" onclick="alert(1)">Collect your prize</a></p>

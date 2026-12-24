@@ -1,0 +1,20 @@
+From: Paper & Co <orders@example.org>
+To: General <general@example.test>
+Subject: Order 1042
+Message-ID: <order-1042@example.org>
+Date: Wed, 07 Jan 2026 11:00:00 +0100
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed"
+
+--mixed
+Content-Type: text/plain; charset=utf-8
+
+Your order is on its way. The list is attached.
+
+--mixed
+Content-Type: text/csv; charset=utf-8
+Content-Disposition: attachment; filename="order-1042.csv"
+Content-Transfer-Encoding: base64
+
+aXRlbSxjb3VudApwYXBlciwyMApwZW5zLDUwCg==
+--mixed--

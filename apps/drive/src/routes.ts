@@ -2,7 +2,10 @@ import { Readable } from 'node:stream';
 import type { Actor, Database } from '@roomtree/core';
 import {
   acceptRawBody,
+  CONTENT_HEADERS,
+  contentDisposition,
   HttpError,
+  idsQuery,
   metadata,
   noContent,
   pageOf,
@@ -33,10 +36,8 @@ import {
   updateFolder,
 } from './folders.js';
 import { LINK_LIFETIME_MS, type Links } from './links.js';
-import { contentDisposition, displayedType, matchesTag, parseRange } from './serving.js';
+import { displayedType, matchesTag, parseRange } from './serving.js';
 import { uploadContent } from './uploads.js';
-
-const MAX_IDS = 100;
 
 /** Of a file or a folder. */
 const entryName = z
@@ -131,14 +132,6 @@ const patchBody = z
     metadata: metadata.optional().describe('Replaces the stored object'),
   })
   .refine((body) => Object.keys(body).length, 'Send at least one field');
-
-const idsQuery = z.strictObject({
-  ids: z
-    .string()
-    .min(1)
-    .refine((ids) => ids.split(',').length <= MAX_IDS, `At most ${MAX_IDS} IDs`)
-    .describe(`Up to ${MAX_IDS} IDs, separated by commas`),
-});
 
 const listQuery = z.strictObject({ limit: pageQuery.shape.limit, cursor: z.uuid().optional() });
 
@@ -425,11 +418,7 @@ export function driveRoutes(
       },
       async (request, reply) => {
         // First, so that errors have them too.
-        reply.headers({
-          'x-content-type-options': 'nosniff',
-          'content-security-policy': "default-src 'none'; sandbox",
-          'referrer-policy': 'no-referrer',
-        });
+        reply.headers(CONTENT_HEADERS);
         const claims = links.verify(request.params.link);
         if (!claims) throw new HttpError('invalid_link');
         const file = await getLinkedFile(drive, claims);

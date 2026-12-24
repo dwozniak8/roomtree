@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <!-- Only our own scripts, and images from drive and in emails, which also have styles. The hash is
+         that of the import map below. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'sha256-jSv0KCTbiWK7j4Jf1p7TaSectvOrMk4V5xk7ljS/SyY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data: http://localhost:3702; connect-src 'self' http://localhost:3701 http://localhost:3702 http://localhost:3703; base-uri 'none'; form-action 'none'"
+    >
+    <title>Roomtree example</title>
+    <link rel="icon" href="logo.svg">
+    <link rel="stylesheet" href="style.css">
+    <script type="importmap">{"imports":{"openapi-fetch":"./sdk/openapi-fetch.js"}}</script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header class="top page">
+      <div class="brand">
+        <img src="logo.svg" alt="" width="30" height="30">
+        <h1>Roomtree example</h1>
+        <p>Chat, Drive and Mail, seen by four people. Everything here runs on your computer.</p>
+      </div>
+      <section class="server" aria-labelledby="server-title">
+        <div>
+          <h2 id="server-title">Your server</h2>
+          <p>
+            In your application, your server signs people in, and decides their room and role. Here
+            you choose, so that you can play everyone. A new name is a new person.
+          </p>
+          <fieldset class="people">
+            <legend>Session</legend>
+            <p>Try this: write as Ada, answer as Ben, and look for Management as Cleo.</p>
+            <div id="people"></div>
+          </fieldset>
+          <form id="person">
+            <label>Name <input name="name" required maxlength="60" autocomplete="off"></label>
+            <label>Room <input name="room" required maxlength="60" autocomplete="off"></label>
+            <label>
+              Role
+              <select name="role">
+                <option>viewer</option>
+                <option>member</option>
+                <option>admin</option>
+              </select>
+            </label>
+            <button type="submit">Save</button>
+          </form>
+          <p class="warning">
+            <strong>Do not deploy this server:</strong> it gives a token to anyone who asks.
+          </p>
+          <p id="person-status" class="status" role="status"></p>
+        </div>
+        <div class="token">
+          <p>Your page asks your server for a token:</p>
+          <pre id="token-request"></pre>
+          <p>Your server signs one. Decoded, it says:</p>
+          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, so the keyboard must reach it -->
+          <pre id="token-claims" tabindex="0"></pre>
+        </div>
+      </section>
+    </header>
+    <main class="page">
+      <nav aria-labelledby="rooms-title">
+        <h2 id="rooms-title">Rooms</h2>
+        <p id="rooms-hint">Roomtree lists only what this person may see.</p>
+        <ul id="rooms"></ul>
+        <div data-requests="rooms"></div>
+        <div data-requests="unread"></div>
+        <div id="setup">
+          <p>This page created its rooms as Ada:</p>
+          <div data-requests="setup"></div>
+        </div>
+      </nav>
+      <div class="work">
+        <div class="bar">
+          <h2 id="room-title">No room yet</h2>
+          <div role="tablist" aria-label="Services">
+            <button type="button" role="tab" id="chat-tab" aria-controls="chat">Chat</button>
+            <button type="button" role="tab" id="drive-tab" aria-controls="drive">Drive</button>
+            <button type="button" role="tab" id="mail-tab" aria-controls="mail">Mail</button>
+          </div>
+        </div>
+        <p id="work-status" class="status" role="status"></p>
+        <section role="tabpanel" id="chat" aria-labelledby="chat-tab">
+          <p class="note">
+            This page asks for new messages every 3 seconds, until live delivery is ready. Open a
+            second window to be two people at once.
+          </p>
+          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a list that scrolls must be reachable with the keyboard -->
+          <div role="log" aria-label="Messages" tabindex="0"><ol id="messages"></ol></div>
+          <div data-requests="messages"></div>
+          <form id="composer">
+            <label for="text" id="text-label">Message</label>
+            <input id="text" name="text" required maxlength="10000" autocomplete="off">
+            <button type="submit">Send</button>
+          </form>
+          <p id="send-status" class="status" role="status"></p>
+          <div data-requests="send"></div>
+        </section>
+        <section role="tabpanel" id="drive" aria-labelledby="drive-tab" hidden>
+          <p class="note">
+            You cannot upload files of your own here. The button saves two of ours in this room: a
+            picture, which Drive can show, and a document, which it offers as a download.
+          </p>
+          <button type="button" id="save-files">Save our example files</button>
+          <p id="save-status" class="status" role="status"></p>
+          <div data-requests="save"></div>
+          <ul id="files" aria-label="Files"></ul>
+          <div data-requests="files"></div>
+        </section>
+        <section role="tabpanel" id="mail" aria-labelledby="mail-tab" hidden>
+          <p class="note">
+            The server of this page has given Ada a mailbox, and another one to General, which everyone
+            in that room can read. These are real messages on a mail server on your computer. It
+            delivers to ada@example.test and general@example.test, and never to the internet.
+          </p>
+          <ul id="mailboxes" aria-label="Messages"></ul>
+          <div data-requests="mail"></div>
+          <article id="mail-message" aria-labelledby="mail-subject" hidden>
+            <h3 id="mail-subject" tabindex="-1">No message yet</h3>
+            <p id="mail-from"></p>
+            <p id="mail-note" class="note"></p>
+            <div id="mail-actions" class="actions"></div>
+            <div id="mail-content"></div>
+            <ul id="mail-attachments" aria-label="Attachments"></ul>
+          </article>
+          <p id="mail-status" class="status" role="status"></p>
+          <div data-requests="mail-message"></div>
+          <form id="mail-form" aria-labelledby="mail-form-title" hidden>
+            <h3 id="mail-form-title" tabindex="-1">New message</h3>
+            <fieldset id="mail-fields">
+              <label>
+                To
+                <input name="to" required maxlength="1000" autocomplete="off">
+              </label>
+              <label>Subject <input name="subject" maxlength="200" autocomplete="off"></label>
+              <label>Text <textarea name="text" rows="5" maxlength="10000"></textarea></label>
+            </fieldset>
+            <p id="mail-quote" class="note"></p>
+            <div class="actions">
+              <button type="submit">Send</button>
+              <button type="button" id="mail-cancel" class="plain">Cancel</button>
+            </div>
+          </form>
+          <p id="mail-form-status" class="status" role="status"></p>
+          <div data-requests="mail-send"></div>
+        </section>
+      </div>
+    </main>
+    <footer class="page">
+      <a href="https://github.com/roomtree-dev/roomtree/tree/main/examples/backend/page">Code of this page</a>
+      <a href="https://github.com/roomtree-dev/roomtree/blob/main/docs/integration.md">Integration guide</a>
+      <a href="https://roomtree-dev.github.io/api/">API reference</a>
+    </footer>
+  </body>
+</html>

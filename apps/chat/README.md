@@ -1,6 +1,6 @@
 # Roomtree chat
 
-Messages in Roomtree rooms, with threads, mentions and unread counts. The
+Messages in Roomtree rooms, with threads, mentions, attachments and unread counts. The
 [chat guide](../../docs/chat.md) shows how to use it, and the
 [OpenAPI document](../../docs/api/chat.yaml) lists its routes.
 

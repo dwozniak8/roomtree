@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Users, the room tree, permissions and events, shared by all services
 - User tokens signed by your backend, and an optional server key
 - The `dashboard` service, with a directory of the running services
-- The `chat` service: messages, threads, mentions and unread counts over HTTP
+- The `chat` service: messages, threads, mentions, attachments and unread counts over HTTP
 - The `drive` service: files and folders in rooms, kept in your own S3-compatible storage
-- A typed SDK that also uploads files and directories, an integration guide and a Docker Compose example
+- The `mail` service: people and rooms read, send and organise email in the mailboxes of your own mail server, without ever seeing a password
+- Files from drive, or things from your own application, attached to chat messages
+- An example page, served by the Docker Compose example, in which you play four people
+- A typed SDK for every service that also uploads files and directories, an integration guide and a Docker Compose example

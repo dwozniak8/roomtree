@@ -1,7 +1,7 @@
 # @roomtree/sdk
 
 A typed client for the HTTP API of Roomtree services. It works in browsers and in Node.js. The
-types come from the [OpenAPI document](https://github.com/roomtree-dev/roomtree/blob/main/docs/api/dashboard.yaml).
+types come from the [OpenAPI documents](https://github.com/roomtree-dev/roomtree/tree/main/docs/api).
 
 ## Install
 
@@ -46,6 +46,28 @@ without a network connection), or when `token` throws. The
 When the response did not come from Roomtree, such as a proxy's, or when it is a redirect, the call
 returns the error code `unexpected_response`. A redirect usually means that `baseUrl` is wrong, for
 example `http` instead of `https`.
+
+### Send and show messages
+
+`@roomtree/sdk/chat` has a client for all routes of the `chat` service, and the types `Message` and
+`Attachment`:
+
+```ts
+import { createChat } from '@roomtree/sdk/chat';
+
+const chat = createChat({
+  baseUrl: 'https://chat.example.com',
+  token: () => getRoomtreeToken(),
+});
+
+const { data: message, error } = await chat.POST('/v1/rooms/{id}/messages', {
+  params: { path: { id: roomId } },
+  body: { text: 'The plan', attachments: [{ type: 'drive.file', id: file.id }] },
+});
+```
+
+The [chat guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/chat.md) explains messages,
+attachments and how to stay up to date.
 
 ### Upload a file
 
@@ -121,6 +143,29 @@ element.addEventListener('drop', async (event) => {
 The [drive guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/drive.md) explains files,
 links and limits.
 
+## Mail
+
+`@roomtree/sdk/mail` has a client for the `mail` service, with all of its routes and `loadImages`:
+
+```ts
+import { createMail } from '@roomtree/sdk/mail';
+
+const mail = createMail({ baseUrl: 'https://mail.example.com', token: getToken });
+
+const params = { path: { id: mailboxId, messageId } };
+const { data: message } = await mail.GET('/v1/mailboxes/{id}/messages/{messageId}', { params });
+const html = message && (await mail.loadImages(message));
+```
+
+- `loadImages` returns the `html` of a message with the images that came with it. It loads at most 50
+  images of up to 5 MB each, adds at most 25 MB in total, leaves out unusual types, and does not throw.
+- **Display the result only in a sandboxed iframe.** The
+  [mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#show-a-message) shows how.
+- To send a message, use `mail.POST('/v1/mailboxes/{id}/messages', …)`. Repeating a request with the same
+  `clientId` never sends a second email, see
+  [the mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#never-send-twice).
+- To download an attachment, add `parseAs: 'blob'` to the options of `GET`.
+
 ## In your backend
 
 ```ts
@@ -141,5 +186,5 @@ The server key gives full access to every space. Never send it to a browser.
 
 ## Changing the API
 
-`src/schema.ts` and `src/drive-schema.ts` are generated. After changing a route, run
+`src/schema.ts`, `src/chat-schema.ts`, `src/drive-schema.ts` and `src/mail-schema.ts` are generated. After changing a route, run
 `pnpm generate` in the repository root and commit the result.

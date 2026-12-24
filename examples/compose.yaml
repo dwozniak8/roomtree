@@ -10,7 +10,7 @@ services:
       # The port is not published. Use a password in your own installation.
       POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
-      # Creates the databases of chat and drive.
+      # Creates the databases of chat, drive and mail.
       - ./databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro
     healthcheck:
       test: pg_isready -h 127.0.0.1 -U postgres
@@ -60,6 +60,20 @@ services:
       postgres:
         condition: service_healthy
 
+  mail-migrate:
+    image: roomtree-mail
+    build: &mail
+      context: ..
+      dockerfile: apps/Dockerfile
+      args:
+        APP: mail
+    command: roomtree-mail-migrate
+    environment:
+      DATABASE_URL: &mail-database postgres://postgres@postgres/roomtree_mail
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   dashboard:
     image: roomtree-dashboard
     build: *dashboard
@@ -70,8 +84,8 @@ services:
         CORE_DATABASE_URL: *database
         JWT_ISSUER: http://localhost:3710
         JWT_JWKS_URL: http://backend:3710/.well-known/jwks.json
-        # The origin of your frontend.
-        CORS_ORIGINS: http://localhost:5173
+        # The origins of the example page and of your own frontend.
+        CORS_ORIGINS: http://localhost:3710,http://localhost:5173
         # Optional: a hash of your server key, see docs/integration.md.
         SERVER_KEY_HASHES: ${SERVER_KEY_HASHES:-}
     ports:
@@ -150,15 +164,80 @@ services:
       interval: 1s
       retries: 60
 
-  # Stands in for your own backend, which signs in users and issues their tokens.
+  mail:
+    image: roomtree-mail
+    build: *mail
+    # Reads the secrets that the mail server has generated. In your own installation, set
+    # MAIL_ENCRYPTION_KEYS and SERVER_KEY_HASHES from your secret store instead.
+    command: sh -c 'set -a && . /credentials/mail && exec node dist/main.js'
+    environment:
+      PUBLIC_URL: http://localhost:3703
+      DATABASE_URL: *mail-database
+      IMAP_HOST: mail-server
+      IMAP_PORT: 143
+      SMTP_HOST: mail-server
+      SMTP_PORT: 587
+      # Only these two containers are in the network. Leave this out in your own installation.
+      MAIL_TLS: "off"
+      <<: *shared
+    ports:
+      - 127.0.0.1:3703:3000
+    networks: [default, mail]
+    volumes:
+      - mail-credentials:/credentials:ro
+    healthcheck:
+      interval: 1s
+      retries: 60
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mail-migrate:
+        condition: service_completed_successfully
+      mail-server:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
+  # Stands in for your own mail server. Its ports are not published, only mail is in its network,
+  # and that network has no way to the internet, so it cannot send anything.
+  mail-server:
+    image: mailserver/docker-mailserver:17.0.0
+    entrypoint: bash /mail-server.sh
+    hostname: mail.example.test
+    networks: [mail]
+    environment:
+      # The example needs none of these.
+      ENABLE_AMAVIS: 0
+      ENABLE_OPENDKIM: 0
+      ENABLE_OPENDMARC: 0
+      ENABLE_POLICYD_SPF: 0
+      ENABLE_SPAMASSASSIN: 0
+      ENABLE_UPDATE_CHECK: 0
+    volumes:
+      - ./mail-server.sh:/mail-server.sh:ro
+      - ./mail:/messages:ro
+      - mail-files:/var/mail
+      - mail-credentials:/credentials
+    healthcheck:
+      test: ss -ltn | grep -q ':143 ' && ss -ltn | grep -q ':587 '
+      interval: 1s
+      retries: 60
+
+  # Stands in for your own backend, which signs in users and issues their tokens. It also serves the
+  # example page. WARNING: it gives a token to anyone who asks, so keep its port on 127.0.0.1.
   backend:
-    build: backend
+    build:
+      context: ..
+      dockerfile: examples/backend/Dockerfile
     environment:
       ISSUER: http://localhost:3710
       # Listens on all interfaces inside the container; the port is published only on 127.0.0.1.
       HOST: 0.0.0.0
     ports:
       - 127.0.0.1:3710:3710
+    volumes:
+      # The passwords of the mailboxes, which it assigns.
+      - mail-credentials:/credentials:ro
     healthcheck:
       test: wget -qO- http://127.0.0.1:3710/.well-known/jwks.json
       interval: 1s
@@ -166,7 +245,11 @@ services:
 
 networks:
   storage:
+  mail:
+    internal: true
 
 volumes:
   storage-files:
   storage-credentials:
+  mail-files:
+  mail-credentials:

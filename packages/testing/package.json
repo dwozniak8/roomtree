@@ -2,12 +2,13 @@
   "name": "@roomtree/testing",
   "version": "0.0.0",
   "private": true,
-  "description": "Test databases, storage and tokens shared by the tests in this repository",
+  "description": "Test databases, storage, mail servers and tokens shared by the tests in this repository",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./global-setup": "./src/global-setup.ts",
+    "./mail-setup": "./src/mail-setup.ts",
     "./storage-setup": "./src/storage-setup.ts"
   },
   "scripts": {

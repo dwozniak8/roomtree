@@ -8,7 +8,7 @@ This is a record of what was built and decided, not a list of steps.
 |---|---|---|
 | 3A | [files in rooms](2026-12-23-roomtree-drive-files.md) | done |
 | **3B (this one)** | folders, and uploading a whole directory | done |
-| 3C | attachments and files in chat messages | not started |
+| 3C | [attachments in chat messages](2026-12-24-roomtree-attachments.md) | done |
 
 ## What changed
 

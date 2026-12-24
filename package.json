@@ -11,9 +11,10 @@
     "build": "pnpm -r build",
     "check": "biome check .",
     "fix": "biome check --write .",
-    "generate": "pnpm build && pnpm --filter @roomtree/dashboard --filter @roomtree/chat --filter @roomtree/drive exec vitest run directory contract -u && pnpm --filter @roomtree/sdk generate",
+    "generate": "pnpm build && pnpm --filter @roomtree/dashboard --filter @roomtree/chat --filter @roomtree/drive --filter @roomtree/mail exec vitest run directory contract -u && pnpm --filter @roomtree/sdk generate",
     "prepare": "husky",
     "test": "pnpm build && pnpm -r test",
+    "test:example": "vitest run --root examples",
     "typecheck": "pnpm build && pnpm -r typecheck"
   },
   "devDependencies": {
@@ -21,6 +22,7 @@
     "@types/node": "24.19.5",
     "husky": "9.1.7",
     "lint-staged": "17.7.1",
+    "playwright-core": "1.66.1",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
   },

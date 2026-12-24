@@ -37,7 +37,7 @@ jobs:
         # drizzle-kit exits with 0 even when it cannot decide without a prompt, so check the message.
         shell: bash
         run: |
-          for package in core chat drive; do
+          for package in core chat drive mail; do
             pnpm --filter "@roomtree/$package" db:generate 2>&1 | tee "$RUNNER_TEMP/migrations.log"
             grep -q 'No schema changes' "$RUNNER_TEMP/migrations.log"
           done
@@ -56,6 +56,27 @@ jobs:
       - run: ./scripts/run-docs.sh docs/integration.md
       - run: ./scripts/run-docs.sh docs/chat.md
       - run: ./scripts/run-docs.sh docs/drive.md
+      - run: ./scripts/run-docs.sh docs/mail.md
+      - name: Logs
+        if: failure()
+        run: docker compose -f examples/compose.yaml logs
+
+  example:
+    name: Example page
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: docker compose -f examples/compose.yaml up --build --wait
+      - run: pnpm test:example
       - name: Logs
         if: failure()
         run: docker compose -f examples/compose.yaml logs

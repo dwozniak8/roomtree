@@ -25,6 +25,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@roomtree/sdk": "workspace:*",
     "@roomtree/testing": "workspace:*",
     "drizzle-kit": "0.31.11"
   }

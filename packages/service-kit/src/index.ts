@@ -1,9 +1,13 @@
 export { type AppOptions, createApp } from './app.js';
 export { type Access, identityOf } from './auth.js';
 export { type Config, loadConfig, StartupError } from './config.js';
+export { CONTENT_HEADERS, contentDisposition } from './content.js';
 export { ERRORS, type ErrorCode, HttpError } from './errors.js';
 export { acceptRawBody } from './raw-body.js';
 export {
+  attachment,
+  attachments,
+  idsQuery,
   metadata,
   name,
   noContent,

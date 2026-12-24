@@ -28,7 +28,7 @@ It is delivered in three plans:
 
 ### Out of scope
 
-- attachments (stage 3: drive)
+- storing files (stage 3: drive); messages can point to them with `attachments`
 - push and email notifications
 - edit history and pinned messages
 - reply counts of a thread on its message
@@ -73,7 +73,7 @@ frontend ◄─(WebSocket: changes)───── chat replica ──► chat d
 | Table | Fields |
 |---|---|
 | `room_state` | `room_id` (primary key), `last_number`, `deleted_at` |
-| `messages` | `id` (UUID), `room_id`, `number`, `change_number`, `author_id`, `client_id`, `text`, `metadata`, `thread_id`, `created_at`, `edited_at`, `deleted_at` |
+| `messages` | `id` (UUID), `room_id`, `number`, `change_number`, `author_id`, `client_id`, `text`, `metadata`, `attachments`, `thread_id`, `created_at`, `edited_at`, `deleted_at` |
 | `mentions` | `message_id`, `user_id` |
 | `reactions` | `message_id`, `user_id`, `emoji`, `created_at` |
 | `room_users` | `room_id`, `user_id`, `following` (empty when never chosen), `read_number` (empty when nothing was read) |
@@ -96,6 +96,7 @@ Each room has one counter. Every change to a message takes the next number: crea
 | `GET /v1/rooms/{id}/messages` | history, or the changes since a number | `viewer` |
 | `POST /v1/rooms/{id}/messages` | new message | `member` |
 | `GET /v1/messages/{id}` | one message | `viewer` |
+| `GET /v1/messages?ids=…` | up to 100 messages by ID; leaves out what is missing or inaccessible without saying which | `viewer` |
 | `PATCH /v1/messages/{id}` | edit | the author, if still a `member` |
 | `DELETE /v1/messages/{id}` | delete | the author, if still a `member`, or an `admin` |
 | `POST /v1/messages/{id}/thread` | open the thread of a message | `member` |
@@ -104,9 +105,10 @@ The server key can use all of these. The access of the caller is that to the mes
 
 ### 5.2 Content
 
-- `text`: up to 10,000 characters. It may be empty only when `metadata` is present.
+- `text`: up to 10,000 characters. It may be empty only when `metadata` or `attachments` are present.
 - `mentions`: up to 50 user IDs. Each must have access to the room, otherwise the answer is `422 mention_without_access`. They are a list, so we never search `text` for names.
 - `metadata`: the adopter's JSON object, up to 16 KB, with the same rules as for rooms.
+- `attachments`: up to 20 references to things in other services, as described in section 10 of the [drive design](2026-12-23-roomtree-drive-design.md). Chat checks only their format.
 - Reading a message returns `authorId`, not a profile. Frontends get names from the member list. A user who no longer has access, or was deleted, is not on that list, so frontends need a fallback name.
 
 ### 5.3 Sending
@@ -117,9 +119,9 @@ The server key can use all of these. The access of the caller is that to the mes
 
 ### 5.4 Editing and deleting
 
-- `PATCH` changes only the fields it contains and sets `editedAt`. A new `mentions` list replaces the old one. A deleted message returns `409 message_deleted`.
+- `PATCH` changes only the fields it contains and sets `editedAt`. A new `mentions` or `attachments` list replaces the old one. A deleted message returns `409 message_deleted`.
 - With the server key, `PATCH` can edit any message.
-- Deletion erases `text`, `metadata`, mentions and reactions in the same transaction. The author, dates, numbers and thread stay. Deleting it again returns `204` and changes nothing.
+- Deletion erases `text`, `metadata`, `attachments`, mentions and reactions in the same transaction. The author, dates, numbers and thread stay. Deleting it again returns `204` and changes nothing.
 - Backups of the adopter's database can still contain the content.
 
 ### 5.5 History

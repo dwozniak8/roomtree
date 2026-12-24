@@ -62,8 +62,11 @@ export async function directRooms(
     );
 }
 
-/** Those of `roomIds` that are in the space of the actor and accessible to them. */
-export async function accessibleRooms(db: Db, actor: User, roomIds: string[]): Promise<string[]> {
+/**
+ * Those of `roomIds` that are in the space of the actor and accessible to them. The server can
+ * access every room that exists.
+ */
+export async function accessibleRooms(db: Db, actor: Actor, roomIds: string[]): Promise<string[]> {
   if (!roomIds.length) return [];
   const rows = await db
     .select({ id: rooms.id })
@@ -72,8 +75,9 @@ export async function accessibleRooms(db: Db, actor: User, roomIds: string[]): P
       and(
         // One parameter, however many rooms there are.
         sql`${rooms.id} = any(${sql.param(roomIds)}::uuid[])`,
-        eq(rooms.spaceId, actor.spaceId),
-        isNotNull(effectiveRole(actor.userId, rooms)),
+        ...(actor.kind === 'user'
+          ? [eq(rooms.spaceId, actor.spaceId), isNotNull(effectiveRole(actor.userId, rooms))]
+          : []),
       ),
     );
   return rows.map((row) => row.id);

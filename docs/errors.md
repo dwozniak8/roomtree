@@ -14,8 +14,8 @@ The only exception is a request that is not valid HTTP.
 ```
 
 Use `code` in your program: it is stable between minor versions, also before 1.0, while `title` can
-change. The logs of the service contain the same `requestId`. The errors `validation_failed` and
-`file_too_large` also have `errors`, a list of `field` and `message`.
+change. The logs of the service contain the same `requestId`. The errors `validation_failed`,
+`file_too_large` and `message_too_large` also have `errors`, a list of `field` and `message`.
 
 The [SDK](../packages/sdk/README.md) has one code of its own, `unexpected_response`, for a redirect
 or a response that did not come from Roomtree.
@@ -25,6 +25,12 @@ or a response that did not come from Roomtree.
 Status 400. The request has both a user token and a server key.
 
 **What to do:** Send only one of them.
+
+## attachment_not_found
+
+Status 404. The email has no attachment with this ID.
+
+**What to do:** Take the ID from `attachments` of the same message.
 
 ## author_not_allowed
 
@@ -38,11 +44,23 @@ Status 400. The request is malformed: the body is not valid JSON, or a text cont
 
 **What to do:** Correct the request. Leave out `Content-Type` when there is no body.
 
+## change_refused
+
+Status 422. The mail server understood the change, but refuses it. Nothing was lost. Common reasons are a mailbox that is full, so that a message cannot be copied to another folder, and a folder that is read-only.
+
+**What to do:** Tell the person, and check the quota and the permissions of the mailbox on the mail server.
+
 ## checksum_mismatch
 
 Status 422. The content that arrived does not have the `sha256` announced for the file, so it was changed on the way or is not the announced file. Nothing was stored.
 
 **What to do:** Send the content again. If the error stays, compute the checksum again: it is the SHA-256 of the exact bytes, as 64 hexadecimal characters.
+
+## client_id_conflict
+
+Status 409. This person has already used the `clientId` in this mailbox, for a message with a different content. Nothing was sent.
+
+**What to do:** Create a new `clientId` for each message, for example with `crypto.randomUUID()`, and repeat a request only as it was.
 
 ## contains_private_rooms
 
@@ -64,7 +82,7 @@ Status 401. The route needs credentials that the request does not have. Some rou
 
 ## empty_message
 
-Status 422. After this edit, the message would have neither text nor metadata.
+Status 422. After this edit, the message would have no text, attachments or metadata.
 
 **What to do:** Keep one of them, or delete the message.
 
@@ -106,7 +124,7 @@ Status 409. The parent folder, or the top of the room, already has a folder with
 
 ## folder_not_found
 
-Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read.
+Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read. In `mail`, the mailbox has no such folder, or no trash to which a message can be moved.
 
 **What to do:** Load the folders of the room again. If the folder was just deleted, choose another one.
 
@@ -152,6 +170,36 @@ Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`
 
 **What to do:** Read the `reason` in the log entry with the same `requestId`, and compare the token with [the claims](integration.md#sign-user-tokens). For key problems, see [Publish your public key](integration.md#publish-your-public-key).
 
+## mail_server_unavailable
+
+Status 503. The mail server cannot be reached, did not answer within 30 seconds, broke the connection, or has no valid certificate.
+
+**What to do:** Try again after a moment. If it continues, read the `cause` in the log entry with the same `requestId`, and check `IMAP_HOST`, `IMAP_PORT`, `SMTP_HOST`, `SMTP_PORT` and [the certificate](mail.md#connect-your-mail-server).
+
+## mailbox_address_taken
+
+Status 409. The address is already assigned to a person or a room, perhaps in another space. Upper and lower case do not matter.
+
+**What to do:** Find the mailbox with `GET /v1/mailboxes` and the server key. To give it to someone else, delete it there first; its mail stays on the mail server.
+
+## mailbox_login_failed
+
+Status 422. The mail server refused the `username` and `password`, so nothing was saved.
+
+**What to do:** Create the mailbox on the mail server first, and check whether the server expects the whole address as the username.
+
+## mailbox_not_found
+
+Status 404. The mailbox does not exist, belongs to another person or space, or to a room that the user cannot read. All of them look the same on purpose.
+
+**What to do:** List the mailboxes that the person can open with `GET /v1/mailboxes`.
+
+## mailbox_unavailable
+
+Status 503. The mail server refuses the stored password, or none of the keys in `MAIL_ENCRYPTION_KEYS` can decrypt it. The log names the mailbox. After a refusal the service waits before it tries the same password again: 5 seconds at first, and up to 5 minutes after many refusals.
+
+**What to do:** Save the current password with `PATCH /v1/mailboxes/{id}`, which is tried at once. If it affects every mailbox, check [the keys](mail.md#replace-the-encryption-key).
+
 ## membership_not_found
 
 Status 404. The person has no role of their own in this room. They may have an inherited one.
@@ -172,9 +220,21 @@ Status 409. The message has been deleted, so it cannot be edited or get a thread
 
 ## message_not_found
 
-Status 404. The message does not exist, or the caller has no access to its room. Both look the same on purpose.
+Status 404. The message does not exist, or the caller has no access to its room. Both look the same on purpose. In `mail`, the email was moved or deleted, or its folder was created again.
 
-**What to do:** Check the ID, and that the token is for the space of the room.
+**What to do:** Check the ID, and that the token is for the space of the room. In `mail`, load the list again.
+
+## message_rejected
+
+Status 422. The mail server refuses to send this email, or refuses all of its recipients. `errors` has its reasons, in its own words. Nothing was sent.
+
+**What to do:** Show the reasons. The person can correct the message and send it with the same `clientId` or a new one.
+
+## message_too_large
+
+Status 422. The email is above the limit of this installation, `MAX_MESSAGE_BYTES`, or above the lower limit of the mail server. `errors` states which. When an email is displayed, only its text counts, and it can also be too complex to be displayed safely. When it is sent, everything counts after encoding, which makes attachments a third larger.
+
+**What to do:** When reading, show the header from the list, and suggest opening the email in another program. When sending, leave out attachments. Nothing was sent.
 
 ## metadata_too_large
 
@@ -198,7 +258,7 @@ Status 403. Only the author can edit a message. Only the author or an admin of t
 
 Status 413. The request body is larger than the service accepts.
 
-**What to do:** Send less data in one request. The limit is 1 MiB.
+**What to do:** Send less data in one request. The limit is 1 MiB, and 2 MiB for the text of an email.
 
 ## room_not_found
 
@@ -220,7 +280,7 @@ Status 404. The directory has no service with this name.
 
 ## service_unavailable
 
-Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room.
+Status 503. The service cannot reach its database, cannot fetch your public keys, or, in `drive`, the storage is unavailable or too slow, or a change waited more than 5 seconds for others in its room. In `mail`, too many messages are waiting to be prepared.
 
 **What to do:** Try again after a moment. If it continues, check the database, `JWT_JWKS_URL`, the storage of `drive` and the logs.
 

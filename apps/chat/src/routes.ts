@@ -1,6 +1,9 @@
 import type { Database, Page } from '@roomtree/core';
 import {
+  attachment,
+  attachments,
   identityOf,
+  idsQuery,
   metadata,
   name,
   noContent,
@@ -18,6 +21,7 @@ import {
   deleteMessage,
   editMessage,
   getMessage,
+  getMessages,
   listMessages,
   type Message,
   openThread,
@@ -34,6 +38,8 @@ const mentions = z
   .refine((ids) => new Set(ids).size === ids.length, 'The same person is mentioned twice');
 const number = z.coerce.number().int().min(0);
 
+const attachmentSchema = z.object(attachment.shape).meta({ id: 'Attachment' });
+
 const messageSchema = z
   .object({
     id: z.uuid(),
@@ -45,6 +51,9 @@ const messageSchema = z
     text: z.string(),
     mentions: z.array(z.string()),
     metadata: metadata.nullable(),
+    attachments: z
+      .array(attachmentSchema)
+      .describe('References to things in other services; they give no access'),
     threadId: z.uuid().nullable(),
     createdAt: z.iso.datetime(),
     editedAt: z.iso.datetime().nullable(),
@@ -66,6 +75,7 @@ const newMessage = z
     text: text.default(''),
     mentions: mentions.default([]),
     metadata: metadata.nullish(),
+    attachments: attachments.default([]),
     clientId: z
       .string()
       .min(1)
@@ -74,13 +84,17 @@ const newMessage = z
       .describe('Sending the same ID again returns the first message'),
     authorId: userId.optional().describe('Server key only; without it, a system message'),
   })
-  .refine((body) => body.text || body.metadata, 'Send text or metadata');
+  .refine(
+    (body) => body.text || body.metadata || body.attachments.length,
+    'Send text, attachments or metadata',
+  );
 
 const patchBody = z
   .strictObject({
     text: text.optional(),
     mentions: mentions.optional().describe('Replaces the stored list'),
     metadata: metadata.nullish().describe('Replaces the stored object; null removes it'),
+    attachments: attachments.optional().describe('Replaces the stored list'),
   })
   .refine((body) => Object.keys(body).length, 'Send at least one field');
 
@@ -151,6 +165,23 @@ export function chatRoutes(core: Database, db: Database): FastifyPluginAsyncZod 
         const { actor, params, body } = request;
         const { message, created } = await sendMessage(dbs, actor, params.id, body);
         return reply.code(created ? 201 : 200).send(toBody(message));
+      },
+    );
+
+    app.get(
+      '/v1/messages',
+      {
+        config: { access: 'any' },
+        schema: {
+          operationId: 'getMessages',
+          summary: 'Messages by ID; those that are missing or not accessible are left out',
+          querystring: idsQuery,
+          response: { 200: z.object({ items: z.array(messageSchema) }) },
+        },
+      },
+      async (request) => {
+        const items = await getMessages(dbs, request.actor, request.query.ids.split(','));
+        return { items: items.map(toBody) };
       },
     );
 
