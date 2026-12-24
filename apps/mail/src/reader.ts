@@ -1,5 +1,5 @@
 import { HttpError } from '@roomtree/service-kit';
-import pLimit, { type LimitFunction } from 'p-limit';
+import pLimit from 'p-limit';
 import { Tinypool } from 'tinypool';
 import type { Content, Header, parseContent, parseHeaders } from './parse.js';
 
@@ -18,12 +18,6 @@ const LARGE_QUEUE = 10;
 export const HEADER_BYTES = 64 * 1024;
 /** Pages of headers in memory at once, for all requests. */
 const PAGES_AT_ONCE = 16;
-/** The places that one mailbox can have, which is also how many connections it has. */
-const PAGES_PER_MAILBOX = 2;
-/** After this time a page that is still being loaded gives its place away. */
-const SLOW_MS = 2_000;
-/** How long a page waits for its place. */
-const WAIT_MS = 20_000;
 
 /** For a header that nobody could read. */
 const UNREADABLE: Header = {
@@ -45,15 +39,8 @@ export interface Reader {
   content(message: Buffer, remoteImages: boolean): Promise<Content>;
   /** Runs `work`, which loads and parses a text of this size, when there is enough memory for it. */
   whenRoom<T>(bytes: number, work: () => Promise<T>): Promise<T>;
-  /**
-   * The same for a page of headers. A mail server that is slow must not hold up everyone else, so a
-   * page has its place while it is parsed, but not for longer than a moment while it is loaded.
-   */
-  whenRoomForHeaders<Page, Result>(
-    mailboxId: string,
-    load: () => Promise<Page>,
-    parse: (page: Page) => Promise<Result>,
-  ): Promise<Result>;
+  /** The same for `work` that loads and parses a page of headers. */
+  whenRoomForHeaders<T>(work: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
 
@@ -61,13 +48,7 @@ export interface Reader {
  * Parses messages in other threads. Their content comes from strangers: a crafted one must not stop
  * the service, so each has a limit for time and memory, and the thread is stopped at the limit.
  */
-export function createReader({
-  limitMs = LIMIT_MS,
-  heapMb = HEAP_MB,
-  queue = QUEUE,
-  slowMs = SLOW_MS,
-  waitMs = WAIT_MS,
-} = {}): Reader {
+export function createReader({ limitMs = LIMIT_MS, heapMb = HEAP_MB, queue = QUEUE } = {}): Reader {
   const file = import.meta.url.endsWith('.ts') ? './parse.ts' : './parse.js';
   const pool = new Tinypool({
     filename: new URL(file, import.meta.url).href,
@@ -80,9 +61,6 @@ export function createReader({
   });
   const large = pLimit(LARGE_AT_ONCE);
   const pages = pLimit(PAGES_AT_ONCE);
-  const mailboxes = new Map<string, LimitFunction>();
-  /** Pages that wait or have a place. */
-  let taken = 0;
   const lanes = { parseHeaders: pLimit(THREADS), parseContent: pLimit(THREADS) };
 
   async function run<T extends typeof parseHeaders | typeof parseContent>(
@@ -103,35 +81,6 @@ export function createReader({
     });
   }
 
-  /** Waits for a place, first among the pages of the same mailbox and then among all. */
-  async function takePlace(mailboxId: string): Promise<{ release: () => void }> {
-    if (taken >= PAGES_AT_ONCE + queue) throw busy();
-    taken += 1;
-    const mailbox = mailboxes.get(mailboxId) ?? pLimit(PAGES_PER_MAILBOX);
-    mailboxes.set(mailboxId, mailbox);
-    const turn = Promise.withResolvers<void>();
-    const end = Promise.withResolvers<void>();
-    const release = () => end.resolve();
-    void mailbox(() =>
-      pages(() => {
-        turn.resolve();
-        return end.promise;
-      }),
-    ).finally(() => {
-      if (!mailbox.activeCount && !mailbox.pendingCount) mailboxes.delete(mailboxId);
-    });
-    void end.promise.then(() => {
-      taken -= 1;
-    });
-    const timer = setTimeout(() => {
-      turn.reject(busy());
-      // Its turn is then over as soon as it comes.
-      release();
-    }, waitMs);
-    await turn.promise.finally(() => clearTimeout(timer));
-    return { release };
-  }
-
   return {
     async headers(headers) {
       const input = { headers, maxBytes: HEADER_BYTES };
@@ -148,15 +97,9 @@ export function createReader({
       if (large.pendingCount >= LARGE_QUEUE) throw busy();
       return large(work);
     },
-    async whenRoomForHeaders(mailboxId, load, parse) {
-      const place = await takePlace(mailboxId);
-      try {
-        const timer = setTimeout(place.release, slowMs);
-        const page = await load().finally(() => clearTimeout(timer));
-        return await parse(page);
-      } finally {
-        place.release();
-      }
+    async whenRoomForHeaders(work) {
+      if (pages.pendingCount >= queue) throw busy();
+      return pages(work);
     },
     close: () => pool.destroy(),
   };
