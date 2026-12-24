@@ -73,6 +73,14 @@ Clients, chat and PostgreSQL in Docker on the same laptop, so the clients take a
 The core query, the upgrades and the documented errors had failing tests first. For the notices, the live connection and the
 client of the SDK the code came first, and the tests were checked by breaking it.
 
+## Found by CI
+
+- **A new signing key ended live chat for good.** After a restart the client was `disconnected` already, so it did not
+  report the reason `invalid_token` of the next attempts, and the application kept its old token. Now every attempt that ends
+  with a reason is reported, and the first refused token is followed by a short pause.
+- The other failures were in tests and in the guide. Tests of live chat now force the situation they are about, for example a
+  refused list, and wait for it instead of a time.
+
 ## Questions and adopted answers
 
 1. **What is in a notice?** The room, the number, and the IDs of the message and the space, but no content.
@@ -98,3 +106,6 @@ client of the SDK the code came first, and the tests were checked by breaking it
 15. **Which AsyncAPI version?** 3.0.0. The parser suggests 3.1.0, which changes nothing for this document.
 16. **Is there room for plan 2C?** Yes. Clients ignore unknown types, so `typing`, `presence` and reactions can be added. An older
     service closes the connection when it gets an unknown type, so services have to be updated first.
+17. **How often is `onState` called?** For each change, and for each attempt that the service ends with a reason. The same
+    state can therefore come again.
+18. **Where does the program of the guide run?** In the backend of the example, which has the SDK installed as a package.
