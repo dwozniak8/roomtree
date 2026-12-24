@@ -197,6 +197,34 @@ test('a client whose connection loses messages ends with the state of the databa
   await expectSame([feed], room);
 });
 
+test('clients have the state of the database after a backup was restored', async () => {
+  const { room, as, token } = await chat.space({ ada: 'member', ben: 'viewer' });
+  const send = async (text: string) => {
+    const { status } = await as('ada')('POST', `/v1/rooms/${room}/messages`, { text });
+    expect(status).toBe(201);
+  };
+  for (let i = 0; i < 60; i++) await send(`kept ${i}`);
+  const { $client } = chat.db;
+  for (let i = 0; i < 20; i++) await send(`lost ${i}`);
+  const client = open(chat.baseUrl, () => token('ben'));
+  const feed = client.openRoom(room, { onMessages() {} });
+  await expect.poll(() => feed.messages.at(-1)?.text).toBe('lost 19');
+  await feed.loadOlder();
+
+  // The backup is from before the last 20.
+  await $client.query('delete from messages where number > 60');
+  await $client.query('update room_state set last_number = 60');
+  await $client.query(
+    `select pg_terminate_backend(pid) from pg_stat_activity
+     where datname = current_database() and query ilike 'listen%'`,
+  );
+  await expect.poll(() => feed.messages.at(-1)?.text, SLOW).toBe('kept 59');
+  // These get the numbers of the lost ones.
+  for (let i = 0; i < 25; i++) await send(`new ${i}`);
+  await expectSame([feed], room);
+  expect(feed.messages).toHaveLength(85);
+});
+
 test('the connection goes on after its token has expired, with newer ones', async () => {
   const { room, id, as } = await chat.space({ ada: 'member' });
   const { externalId } = (await chat.server('GET', `/v1/rooms/${id}`)).body;
