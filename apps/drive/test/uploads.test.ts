@@ -321,7 +321,7 @@ test('the cleanup cannot take an object while its upload is being finished', asy
   await expectConsistent();
 });
 
-test('a killed replica leaves nothing that the cleanup does not find', async () => {
+test('a killed replica leaves nothing that the cleanup does not find', async ({ signal }) => {
   const { variables, core, db, issuer } = await driveEnvironment();
   const main = fileURLToPath(new URL('../dist/main.js', import.meta.url));
   let child: ChildProcess | undefined;
@@ -329,12 +329,18 @@ test('a killed replica leaves nothing that the cleanup does not find', async () 
     // The root `pnpm test` builds dist first.
     child = spawn(process.execPath, [main], {
       env: { ...variables, PORT: '0' },
-      stdio: ['ignore', 'pipe', 'inherit'],
+      // If it inherited an output, a server that outlives a cancelled run would keep Vitest waiting.
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
+      killSignal: 'SIGKILL',
     });
+    child.on('error', () => {});
     let output = '';
-    child.stdout?.on('data', (chunk) => {
-      output += chunk;
-    });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.on('data', (chunk) => {
+        output += chunk;
+      });
+    }
     const port = await vi.waitFor(
       () => {
         const found = output.match(/listening at http:\/\/[^:]+:(\d+)/i)?.[1];
