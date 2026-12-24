@@ -49,12 +49,13 @@ Tasks adds a list of things to do to every room. A chat message, an email or a f
 
 | Table | Fields |
 |---|---|
-| `tasks` | `id` (UUID), `room_id`, `space_id`, `title`, `description`, `metadata`, `state`, `assignee_id`, `author_id`, `client_id`, `created_at`, `updated_at`, `done_at`, `done_by` |
-| `attachments` | `task_id`, `type`, `id`, `added_by`, `added_at`; the first three are the primary key |
+| `tasks` | `id` (UUID), `room_id`, `title`, `description`, `metadata`, `state`, `assignee_id`, `author_id`, `client_id`, `created_at`, `updated_at`, `done_at`, `done_by` |
+| `attachments` | `task_id`, `room_id`, `type`, `id`, `added_by`, `added_at`; `task_id`, `type` and `id` are the primary key |
 
 - `title` has 1 to 500 characters. `description` is optional plain text of up to 10,000 characters; the service does not interpret it.
 - `metadata` is the adopter's JSON object, up to 16 KB, with the same rules as for rooms. An adopter can keep a due date there until there is a field for it.
-- A task belongs to exactly one room, and its room never changes.
+- A task belongs to exactly one room, and its room never changes. So `attachments` can repeat it, and a search by thing touches no other room.
+- The space is not stored: core knows which rooms a space has.
 - `done_at` and `done_by` are set when the state changes to `done`, and cleared when it changes back.
 - `author_id`, `added_by` and `done_by` are empty for what was done with the server key.
 
@@ -74,6 +75,8 @@ Tasks adds a list of things to do to every room. A chat message, an email or a f
 
 - Both lists can be limited with `state`, `assigneeId` and `attachment`. `assigneeId=me` means the owner of the token, so `GET /v1/tasks?assigneeId=me&state=todo` is a person's own list.
 - `state=done` lists the task that was finished last first.
+- A page ends at about 1 MB, so it can have fewer tasks than `limit`. Only `nextCursor` says whether something follows.
+- Each person, and the server key, loads at most three lists at once. The same holds for the messages of chat. Section 10 says why.
 - Without access to the room, the answer is `404 task_not_found`, the same as for a task that does not exist.
 - Everyone who is a `member` can change every task of the room. A shared list is of little use if only its author can tick things off.
 - `PATCH` changes only the fields it contains, so two people who change different fields do not undo each other's work. Repeating a request changes nothing: `done_at` stays as it was.
@@ -91,7 +94,8 @@ Tasks adds a list of things to do to every room. A chat message, an email or a f
 ```
 
 - A task has at most 100 attachments. They are added and removed one at a time, so two people who do it at once lose nothing. Adding the same thing again changes nothing.
-- The service checks only the format, as every service does.
+- The service checks only the format, as every service does. The IDs `.` and `..` are refused in all services, because an address cannot contain them, and so are IDs with broken Unicode.
+- The frontend asks only for IDs that can be right. Anyone can attach any text, and one ID with commas would make the request for all others fail.
 - To show a task, the frontend groups its attachments by type and loads each group from the service that owns it: `GET /v1/messages?ids=…` in chat, `GET /v1/files?ids=…` in drive, and the same in mail (section 7).
 - What the owner leaves out is shown as unavailable: it was deleted, or this person may not see it.
 - A task can itself be attached to something, with the type `tasks.task`.
@@ -134,7 +138,8 @@ Logs contain no titles, descriptions, metadata or attachment IDs.
 ## 10. Testing
 
 - **Access:** each role in each row of section 5, a removed member, a private room and a token of another space.
-- **Information disclosure:** the lists across rooms, `ids` and `attachment` never return a task from an inaccessible room, and give no hint of it.
+- **Information disclosure:** the lists across rooms, `ids` and `attachment` never return a task from an inaccessible room, and give no hint of it. Neither does the time of an answer: core says first which rooms the person can read, and the service looks for tasks only there. A task that does not exist takes the same queries as a hidden one.
+- **Memory:** many of the largest pages at once do not stop the service at 1 GB, and one person who asks for them does not slow down the others.
 - **Concurrency:** many people attaching and detaching things and changing different fields at once; nothing is lost, and the limit of 100 holds.
 - **Repeats:** the same `clientId` many times at once creates one task; marking a task as done twice keeps the first time.
 - **Speed:** a person's own list with 100,000 tasks in 1,000 rooms; the plan states the measured time.
