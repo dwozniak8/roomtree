@@ -6,8 +6,6 @@ import { readFileSync } from 'node:fs';
 // A license is compared as one string. An SPDX expression such as `(MIT OR Apache-2.0)`
 // is not matched by its parts, so it needs its own entry.
 const ACCEPTED = [
-  // We take the MIT license of this package.
-  '(MIT OR EUPL-1.1+)',
   '0BSD',
   'Apache-2.0',
   'BlueOak-1.0.0',
@@ -15,7 +13,6 @@ const ACCEPTED = [
   'BSD-3-Clause',
   'ISC',
   'MIT',
-  'MIT-0',
   'Unlicense',
 ];
 

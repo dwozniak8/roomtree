@@ -2,8 +2,6 @@ import { Readable } from 'node:stream';
 import type { Actor, Database } from '@roomtree/core';
 import {
   acceptRawBody,
-  CONTENT_HEADERS,
-  contentDisposition,
   HttpError,
   idsQuery,
   metadata,
@@ -36,7 +34,7 @@ import {
   updateFolder,
 } from './folders.js';
 import { LINK_LIFETIME_MS, type Links } from './links.js';
-import { displayedType, matchesTag, parseRange } from './serving.js';
+import { contentDisposition, displayedType, matchesTag, parseRange } from './serving.js';
 import { uploadContent } from './uploads.js';
 
 /** Of a file or a folder. */
@@ -418,7 +416,11 @@ export function driveRoutes(
       },
       async (request, reply) => {
         // First, so that errors have them too.
-        reply.headers(CONTENT_HEADERS);
+        reply.headers({
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
+          'referrer-policy': 'no-referrer',
+        });
         const claims = links.verify(request.params.link);
         if (!claims) throw new HttpError('invalid_link');
         const file = await getLinkedFile(drive, claims);
