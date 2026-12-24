@@ -61,6 +61,16 @@ export function checkResponse(response: Response): Response | undefined {
   return unexpectedResponse(response);
 }
 
+const requests = new WeakMap<ReadableStream, Request>();
+
+/**
+ * Keeps a request for as long as someone reads its response. In Node.js, the `signal` of a request
+ * does nothing any more once the request was garbage collected, even while its response is loading.
+ */
+export function keepRequest(request: Request, { body }: Response): void {
+  if (body) requests.set(body, request);
+}
+
 /** The header that identifies the caller, with a token from `options.token` or the server key. */
 export async function credentials(options: RoomtreeOptions): Promise<Record<string, string>> {
   const { token, serverKey } = options;
@@ -86,7 +96,8 @@ export function createTypedClient<Paths extends object>(options: RoomtreeOptions
       }
       return request;
     },
-    onResponse({ response, options: { parseAs } }) {
+    onResponse({ request, response, options: { parseAs } }) {
+      keepRequest(request, response);
       const isFile = response.ok && mediaType(response) === 'application/octet-stream';
       // Whoever does not ask for JSON expects the content of a file.
       return isFile && parseAs !== 'json' ? undefined : checkResponse(response);
