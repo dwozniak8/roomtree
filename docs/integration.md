@@ -25,7 +25,8 @@ service itself. Use the same database, issuer, keys and server key hashes on all
 | `PORT`                   | no                    | 3000 by default                                                                              |
 | `LOG_LEVEL`              | no                    | `fatal`, `error`, `warn`, `info` (default), `debug`, `trace` or `silent`                     |
 
-`drive` has [variables of its own](../apps/drive/README.md#variables), for the storage and its limits.
+`drive` has [variables of its own](../apps/drive/README.md#variables), for the storage and its limits, and so
+has [`mail`](mail.md#connect-your-mail-server), for the mail server.
 
 A service reads them only when it starts. With an invalid value it does not start, and it lists the
 problems.
@@ -103,7 +104,7 @@ const token = await new SignJWT({ name: 'Ada', roomId: 'acme', role: 'member' })
 
 Serve your public keys as a JWKS, a JSON list of public keys, and set `JWT_JWKS_URL` to its
 address. Give every key a `kid`, a name for the key, and put the same `kid` in the header of the
-tokens it signs. [The example backend](../examples/backend/server.js#L13-L16) shows how to build a
+tokens it signs. [The example backend](../examples/backend/server.js#L14-L17) shows how to build a
 JWKS.
 
 If you have a single key that rarely changes, set `JWT_PUBLIC_KEY` to the text of `public.pem`
@@ -171,8 +172,8 @@ curl https://chat.example.com/v1/me -H "Authorization: Bearer $TOKEN"
 
 Set `CORS_ORIGINS` to your frontend's origin, so that the browser allows these requests. Then use
 the [SDK](../packages/sdk/README.md) or any HTTP client. The OpenAPI documents of
-[`dashboard`](api/dashboard.yaml), [`chat`](api/chat.yaml) and [`drive`](api/drive.yaml) describe every
-`/v1` route, and the SDK covers all of them. It is not on npm yet: its
+[`dashboard`](api/dashboard.yaml), [`chat`](api/chat.yaml), [`drive`](api/drive.yaml) and [`mail`](api/mail.yaml)
+describe every `/v1` route, and the SDK covers all of them. It is not on npm yet: its
 [README](../packages/sdk/README.md#install) says how to build it from this repository.
 
 ### Find room IDs
@@ -196,7 +197,7 @@ assigned: `/v1/rooms/acme` gives [`room_not_found`](errors.md#room_not_found). G
 
 ## Server key (optional)
 
-The server key lets your backend act without a user: to delete a user or a space, to add people
+The server key lets your backend act without a user: to [assign mailboxes](mail.md#mailboxes), to delete a user or a space, to add people
 before their first visit, or to remove access when no admin is there. Create a key and its hash:
 
 ```sh
@@ -282,3 +283,4 @@ again.
 - You can run several replicas of a service. They keep no state in memory that matters.
 - Back up the `core` database, which holds the users, rooms and roles, and the database of each
   service. For `drive`, back up [the storage too, after the database](../apps/drive/README.md#backups).
+  For `mail`, keep [its encryption key](mail.md#replace-the-encryption-key) apart from the backups.

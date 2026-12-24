@@ -12,8 +12,8 @@ pnpm install
 pnpm test
 ```
 
-The tests start PostgreSQL and two storages in containers, so Docker must be running. A few tests of
-`drive` use Google Chrome, and are skipped when it is not installed.
+The tests start PostgreSQL and two storages and two mail servers in containers, so Docker must be running. A few tests of
+`drive` and `mail` use Google Chrome, and are skipped when it is not installed.
 
 | Command             | What it does                                                           |
 | ------------------- | ---------------------------------------------------------------------- |
@@ -31,7 +31,7 @@ The tests start PostgreSQL and two storages in containers, so Docker must be run
 - Describe a new error code in `docs/errors.md`, where the errors are in alphabetical order. A test
   checks this.
 - After changing a database schema, run `pnpm --filter @roomtree/core db:generate`, or the same for
-  `@roomtree/chat` or `@roomtree/drive`.
+  `@roomtree/chat`, `@roomtree/drive` or `@roomtree/mail`.
 - Look for a popular package before writing your own solution, but add one only when it clearly
   simplifies the code. Its license must be compatible with Apache 2.0.
 - Add a line to `CHANGELOG.md` if users will notice the change.

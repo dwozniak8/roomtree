@@ -3,8 +3,8 @@
 The `chat` service adds messages to your rooms: history, threads, mentions, attachments and unread counts. This
 page has two people talk on your computer, then explains what your application has to know.
 
-You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700,
-3701, 3702 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
+You need Git, Docker with Compose v2, `curl` and `jq`, and a clone of the repository. The ports 3700
+to 3703 and 3710 must be free. CI runs the `sh` blocks on this page, in order.
 
 ## Try it
 
