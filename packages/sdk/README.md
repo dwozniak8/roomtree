@@ -157,8 +157,8 @@ const { data: message } = await mail.GET('/v1/mailboxes/{id}/messages/{messageId
 const html = message && (await mail.loadImages(message));
 ```
 
-- `loadImages` returns the `html` of a message with the images that came with it. It leaves out images above
-  5 MB and unusual types, and does not throw.
+- `loadImages` returns the `html` of a message with the images that came with it. It loads at most 50
+  images of up to 5 MB each, adds at most 25 MB in total, leaves out unusual types, and does not throw.
 - **Display the result only in a sandboxed iframe.** The
   [mail guide](https://github.com/roomtree-dev/roomtree/blob/main/docs/mail.md#show-a-message) shows how.
 - To download an attachment, add `parseAs: 'blob'` to the options of `GET`.
