@@ -45,7 +45,11 @@ export const serverMessages = {
     .object({
       type: z.literal('opened'),
       roomId: room,
-      lastNumber: z.int().describe('Every later change follows as a `change`'),
+      lastNumber: z
+        .int()
+        .describe(
+          'Every later change follows as a `change`. If it is lower than what you knew when you asked, a backup was restored: drop the room and open it again',
+        ),
     })
     .describe('The room is open'),
   refused: z
@@ -72,13 +76,17 @@ export const serverMessages = {
     ),
   closed: z
     .object({ type: z.literal('closed'), roomId: room })
-    .describe('The room was deleted, or the person has lost access to it'),
+    .describe(
+      'The room was deleted, or the person has lost access to it. A person who is disabled can still get this for an open room',
+    ),
   resync: z
     .object({
       type: z.literal('resync'),
       roomId: room.nullable().describe('Null for all rooms and the unread counts'),
     })
-    .describe('Changes may be missing. Ask for them with `changedAfter`'),
+    .describe(
+      'Changes may be missing. Ask for them with `changedAfter`. It says nothing about the room, and also reaches a person who was just disabled',
+    ),
   pong: z.object({ type: z.literal('pong') }).describe('The answer to `ping`'),
 };
 export type ServerMessage = {

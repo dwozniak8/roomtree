@@ -303,6 +303,8 @@ room.close();
 - **`token`** is also called shortly before the token of the connection expires. When `onState` has the reason
   `invalid_token`, get a new one, because the cached one is not accepted any more. This happens when your server
   has a new key, and the client goes on by itself as soon as `token` returns one that is accepted.
+- **When somebody else signs in,** call `live.close()` and connect again. If `token` returns the token of another
+  person or space, the client sends nothing with it and is `stopped`, with the reason `different_identity`.
 - **`onClosed`** with `room_not_found`: the room was deleted, or the person has lost access. Remove its messages from
   the screen. The next change in the room is what tells the service to look, so nothing says that access was lost
   while the room is quiet.
@@ -323,8 +325,11 @@ has to do this:
    `changedAfter` and the last number up to which you have everything.
 5. When the connection ends, connect again after a random pause that grows, open the rooms and compare
    `lastNumber` with yours. Wait for a random time after `resync` too: every client gets it at the same moment.
+   When `lastNumber` is lower than what you knew when you asked, the database was restored from a backup, and
+   its numbers will be used again: drop everything of the room, send `open` again and load the newest page.
 6. When a list answers [`service_unavailable`](errors.md#service_unavailable), try again. After a restart, many
-   clients ask at once, and each of them gets its turn.
+   clients ask at once, and each of them gets its turn. Give up only after a `403` or `404` with a `code` of
+   Roomtree. A proxy can answer `404` too while the service restarts.
 7. Ignore messages with an unknown `type`.
 
 | Close code | Reasons                                                                              | What to do                     |
@@ -340,11 +345,16 @@ has to do this:
 ### Limits
 
 - A connection can have 50 rooms open. More are refused with [`too_many_open_rooms`](errors.md#too_many_open_rooms).
-- A person can have 20 connections to one replica, and a replica accepts 10,000.
+- A person can have 20 connections to one replica, and a replica accepts 10,000. Only connections whose token was
+  accepted count, until they are closed completely.
+- Up to 5,000 more can wait for their token to be checked, and 1,000 of them can have sent nothing yet. A client
+  that is refused is cut off after one second if it does not close the connection itself.
 - Unread counts of a busy room arrive about once per second.
 - The service sends a ping every 30 seconds, and disconnects a client that does not answer.
-- Access is checked again before every delivery. A person who is blocked receives nothing any more, and is disconnected with the
-  next change in a room that they have open.
+- Access is checked again before every delivery. A person who is blocked gets no messages and no unread counts any
+  more, and is disconnected with the next change in a room that they have open. Until then they can still receive
+  `pong`, `resync` without a room, and `closed` or `resync` for a room that they had open. None of them says what
+  happened in a room.
 
 ### Your proxy
 

@@ -42,7 +42,8 @@ The [integration guide](../../docs/integration.md#configure-the-services) descri
 
 - **`DATABASE_URL` must lead directly to PostgreSQL,** or to a pooler that keeps one connection for each client.
   Chat hears of new messages with `LISTEN`, which does not work through PgBouncer in transaction mode. Each replica
-  uses one connection for it, besides the ten of its pool.
+  uses one connection for it, besides the ten of its pool. Every 15 seconds it sends a notice to itself. If that
+  does not arrive, it logs `Lost the connection for notices` with the reason, and nothing is delivered live.
 - **Run as many replicas as you like.** They tell each other about changes through the database, and a client can
   connect to any of them.
 - PostgreSQL commits transactions with `NOTIFY` one at a time. In our measurement on one laptop, 50 writers reached
@@ -57,3 +58,7 @@ The [integration guide](../../docs/integration.md#configure-the-services) descri
 
 Back up both databases. If you restore them to different moments, some messages can belong to rooms
 that no longer exist. Nobody can read those.
+
+Restart chat after you have restored its database. Clients that connect again notice that a room has gone back, and
+load it again. They cannot notice it if the room has already had as many new changes as were lost: then people have
+to reload the page.

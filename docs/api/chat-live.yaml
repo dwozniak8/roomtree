@@ -179,7 +179,7 @@ components:
             type: integer
             minimum: -9007199254740991
             maximum: 9007199254740991
-            description: Every later change follows as a `change`
+            description: "Every later change follows as a `change`. If it is lower than what you knew when you asked, a backup was restored: drop the room and open it again"
         required:
           - type
           - roomId
@@ -267,7 +267,7 @@ components:
     closed:
       name: closed
       contentType: application/json
-      summary: The room was deleted, or the person has lost access to it
+      summary: The room was deleted, or the person has lost access to it. A person who is disabled can still get this for an open room
       payload:
         type: object
         properties:
@@ -283,7 +283,7 @@ components:
     resync:
       name: resync
       contentType: application/json
-      summary: Changes may be missing. Ask for them with `changedAfter`
+      summary: Changes may be missing. Ask for them with `changedAfter`. It says nothing about the room, and also reaches a person who was just disabled
       payload:
         type: object
         properties:

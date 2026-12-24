@@ -81,6 +81,23 @@ client of the SDK the code came first, and the tests were checked by breaking it
 - The other failures were in tests and in the guide. Tests of live chat now force the situation they are about, for example a
   refused list, and wait for it instead of a time.
 
+## Found by the review
+
+- **The client gave up too early.** Any `403` or `404` closed a room for good, also one of a proxy. Now only answers with a
+  code of Roomtree do. An answer without valid content means "try again", and no longer ends a Node.js process.
+- **A `token` function that never answered** stopped all catching up. The time limit now covers the whole request.
+- **A restored backup** made the client ask 1,000 times a second. Now it drops the room and loads it again. No loop of the
+  client repeats without a pause any more, whatever the service answers, and the pauses grow when this happens again and again.
+- **Strangers could keep everyone out:** a refused connection kept its place for 10 seconds.
+- **An unknown notice disconnected people,** which would have happened during an update to plan 2C.
+- **An unread count could reach a person** who had lost access while it was counted.
+- **A pooler in transaction mode** accepted everything and delivered nothing, without a word.
+- **On the example page,** the tasks of a lost room and open forms with its text stayed visible.
+- One test ignored that a slow computer refuses some of 101 messages at once. Tests like it now send groups and check
+  every answer.
+
+Every point except the last had a failing test first.
+
 ## Questions and adopted answers
 
 1. **What is in a notice?** The room, the number, and the IDs of the message and the space, but no content.
@@ -90,8 +107,8 @@ client of the SDK the code came first, and the tests were checked by breaking it
 4. **What is the expiry in `authenticated`?** `expiresIn` in seconds, because the clock of a client can be wrong.
 5. **Which close codes are new?** `1009` for more than 16 KB, from the library, and `1013` when something is not available or
    there are too many connections.
-6. **How many connections?** 20 for a person and 10,000 for a replica. The next one is refused, and no working one is
-   closed for it. Of connections that never sent anything, 1,000 may exist, and then the oldest goes.
+6. **How many connections?** 20 for a person and 10,000 for a replica, counted once the token is accepted. The next one is
+   refused, and no working one is closed for it. See question 19 for those without an accepted token.
 7. **When is a blocked person disconnected?** With the next change in a room that they have open. Until then they
    receive nothing.
 8. **Does a client hear that it lost a room which is not open?** No. Its unread count stays until the list is loaded again.
@@ -109,3 +126,20 @@ client of the SDK the code came first, and the tests were checked by breaking it
 17. **How often is `onState` called?** For each change, and for each attempt that the service ends with a reason. The same
     state can therefore come again.
 18. **Where does the program of the guide run?** In the backend of the example, which has the SDK installed as a package.
+19. **What about connections without an accepted token?** They have 5,000 places of their own, of which 1,000 may not have
+    sent anything. A refused one is cut off after 1 second instead of 10. When the places are full, one that is about to
+    end goes first, and otherwise the new one is refused. Somebody can still fill these places on purpose, so public
+    installations need a limit for each address in their proxy.
+20. **When does a connection give its place back?** When it is closed completely, so slow ends cannot be used to have more than 20.
+21. **What does a client do when the numbers go back?** It forgets the room and starts with the newest page. It notices this
+    when it asks, so not if the room has had as many changes again since then.
+22. **What happens when `token` returns the token of another person?** The client compares `sub` and `roomId` and stops with
+    `different_identity`, before anything is sent. It does not switch by itself, because the application still shows the
+    data of the first person. A token that cannot be read is not compared.
+23. **How is a pooler in transaction mode found?** Each replica sends a notice to itself over the pool, at the start and every
+    15 seconds. Without an answer after 5 seconds, it logs an error that names `DATABASE_URL`, and tries again. When the
+    pool cannot send, nothing is concluded from that.
+24. **What can a blocked person still receive?** `pong`, `resync`, and `closed` for a room that they had open. The guide says so.
+25. **Is a hidden room refused as fast as a missing one?** Almost: about 5 µs later. The way in which lists do it leaves
+    about the same difference, so nothing was changed.
+26. **Which reasons does `onState` pass on?** Only those with a close code of the service. Others can be texts of a library.
