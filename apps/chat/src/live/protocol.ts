@@ -4,10 +4,7 @@ import { messageSchema, unreadSchema } from '../bodies.js';
 
 // `docs/api/chat-live.yaml` is generated from these schemas. After a change, run `pnpm generate`.
 
-const roomId = z
-  .uuid()
-  .toLowerCase()
-  .describe('Rooms are open for one connection, and only until it ends');
+const roomId = z.uuid().toLowerCase();
 
 /** Every message of a client is checked with this. A new kind needs only a new entry. */
 export const clientMessages = {
@@ -18,8 +15,8 @@ export const clientMessages = {
     ),
   open: z
     .strictObject({ type: z.literal('open'), roomId })
-    .describe('Start to receive the changes of a room. The answer is `opened` or `refused`'),
-  close: z.strictObject({ type: z.literal('close'), roomId }).describe('Stop to receive them'),
+    .describe('Receive the changes of a room from now on. The answer is `opened` or `refused`'),
+  close: z.strictObject({ type: z.literal('close'), roomId }).describe('Stop receiving them'),
   ping: z
     .strictObject({ type: z.literal('ping') })
     .describe('Asks for a `pong`, for clients that cannot see the pings of the WebSocket protocol'),
