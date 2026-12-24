@@ -27,15 +27,20 @@ One replica, PostgreSQL and the storage in Docker on an Apple M3, four requests 
 
 | Only announcing 2,000 files | Per second | Slowest 1% |
 |---|---|---|
-| without a folder | 1102 | 7 ms |
-| in one new path of three folders | 1009 | 8 ms |
-| each in a new folder | 422 | 14 ms |
+| without a folder | 890 | 9 ms |
+| in one new path of three folders | 865 | 10 ms |
+| each in a new folder | 335 | 19 ms |
 
-Deleting a folder with 100,000 files took 0.6 s, and 0.7 s when they were in 5,000 folders. Announcing a file in the same room waited that long, in another room of the same space up to 0.2 s, and lists did not wait. A folder change while 40 clients were uploading into the same room took at most 57 ms.
+Checking the role again after the lock costs about a fifth of the announcements per second. The first table was measured before that check was added.
+
+Deleting a folder with 100,000 files took 0.5 s, and 0.75 s when they were in 5,000 folders. Announcing a file in the same room waited that long, in another room of the same space up to 0.2 s, and lists did not wait. A folder change while 40 clients were uploading into the same room took at most 57 ms.
 
 ## Decisions
 
-- **An advisory lock stands in front of the lock on the row of the room.** PostgreSQL lets new shared locks on a row pass a waiting exclusive one. With 40 clients uploading, one folder change waited for more than two minutes. Advisory locks are given out in order.
+- **The lock on a room is an advisory lock.** PostgreSQL lets new shared locks on a row pass a waiting exclusive one. With 40 clients uploading, one folder change waited for more than two minutes. Advisory locks are given out in order. The deletion of a room takes the lock too, so a lock on a row is not needed, and `deleted_rooms` has rows only for deleted rooms.
+- **Deleting files takes several statements in one transaction.** A single statement sees the database as it was at its start. An upload that ended meanwhile then left its content in the storage forever.
+- **The changes in one room use at most 4 of the 10 connections of a replica,** with `p-limit`, and wait at most about 5 seconds, with `lock_timeout`. Otherwise nine requests that waited for a large deletion stopped the whole replica.
+- **After waiting for a room, a request checks the role again,** and notices a person who was disabled or deleted.
 - **A path is first looked up with the shared lock.** Only if a folder is missing, a new transaction takes the exclusive one, looks again and creates it. Changing the lock within a transaction would let two of them wait for each other.
 - **Order of locks:** the room, files, objects, the used bytes of the space.
 - **`file-selector` is not used,** although it is popular. In a secure context it reads directories with `getAsFileSystemHandle`, where Chrome leaves out names such as `12:30.png`, `what?.txt` or `~a` without an error: 10 of 15 in our trial. The older `webkitGetAsEntry` gave all of them, and needs about 40 lines.
@@ -44,12 +49,13 @@ Deleting a folder with 100,000 files took 0.6 s, and 0.7 s when they were in 5,0
 - **An unknown `folderId` in the list of files is `folder_not_found`,** not an empty list.
 - **A `member` can delete another person's folder** if it is empty or has only their own files, as the design says.
 - **`uploadDirectory` does not throw.** After an abort too, `failed` has everything that was not sent, and can be passed in again.
+- **`uploadDirectory` ends early when all other files would fail too:** when access is gone (401, 403, `room_not_found`, `folder_not_found`), or when a file has used up its repetitions because nothing answered or the answer was temporary, such as 503. If a file cannot be read, only that file fails.
+- **A file that is stored is never in `failed`,** because sending it again would store it twice. If its details could not be loaded, it is in `uploaded` with its ID and without `data`.
+- **A dropped file or directory that cannot be read is reported like a failed upload,** and does not reject the drop.
 - **`filesFromEvent` leaves out `.DS_Store` and `Thumbs.db`.**
 - **Drive needs PostgreSQL 15 or newer,** for a unique constraint that treats two empty parents as equal.
 
 ## Left for later
 
-- Without a connection, `uploadDirectory` still tries every file, with all repetitions. The frontend can stop it with `signal`.
-- Requests that wait for a large deletion in their room each hold a database connection of the replica.
-- If one dropped file or directory cannot be opened, `filesFromEvent` rejects the whole drop.
+- Three rooms with large deletions at the same moment can still take all connections of a replica.
 - Dropping was tested only in Chrome, not in Firefox or Safari.
