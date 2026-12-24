@@ -1,7 +1,8 @@
 import { HttpError } from '@roomtree/service-kit';
-import pLimit, { type LimitFunction } from 'p-limit';
+import pLimit from 'p-limit';
 import { Tinypool } from 'tinypool';
-import type { Content, Header, parseContent, parseHeaders } from './parse.js';
+import type { Content, cleanOutgoing, Header, parseContent, parseHeaders } from './parse.js';
+import { busy, createPlaces } from './places.js';
 
 /** Each kind of work has its own threads, so that messages that take long do not stop the lists. */
 const THREADS = 2;
@@ -35,6 +36,7 @@ const UNREADABLE: Header = {
   bcc: [],
   date: null,
   messageId: null,
+  references: [],
   incomplete: ['subject', 'from', 'replyTo', 'to', 'cc', 'bcc'],
 };
 
@@ -43,6 +45,8 @@ export interface Reader {
   headers(headers: Buffer[]): Promise<Header[]>;
   /** Throws `message_too_large` for a message that needs too much time or memory. */
   content(message: Buffer, remoteImages: boolean): Promise<Content>;
+  /** Cleans HTML that a person sends. `contentIds` are those of the images in it. */
+  outgoing(html: string): Promise<{ html: string; contentIds: string[] }>;
   /** Runs `work`, which loads and parses a text of this size, when there is enough memory for it. */
   whenRoom<T>(bytes: number, work: () => Promise<T>): Promise<T>;
   /**
@@ -79,13 +83,16 @@ export function createReader({
     env: {},
   });
   const large = pLimit(LARGE_AT_ONCE);
-  const pages = pLimit(PAGES_AT_ONCE);
-  const mailboxes = new Map<string, LimitFunction>();
-  /** Pages that wait or have a place. */
-  let taken = 0;
-  const lanes = { parseHeaders: pLimit(THREADS), parseContent: pLimit(THREADS) };
+  const pages = createPlaces({
+    atOnce: PAGES_AT_ONCE,
+    perMailbox: PAGES_PER_MAILBOX,
+    queue,
+    waitMs,
+  });
+  const contents = pLimit(THREADS);
+  const lanes = { parseHeaders: pLimit(THREADS), parseContent: contents, cleanOutgoing: contents };
 
-  async function run<T extends typeof parseHeaders | typeof parseContent>(
+  async function run<T extends typeof parseHeaders | typeof parseContent | typeof cleanOutgoing>(
     name: keyof typeof lanes,
     input: Parameters<T>[0],
   ): Promise<Awaited<ReturnType<T>> | null> {
@@ -103,35 +110,6 @@ export function createReader({
     });
   }
 
-  /** Waits for a place, first among the pages of the same mailbox and then among all. */
-  async function takePlace(mailboxId: string): Promise<{ release: () => void }> {
-    if (taken >= PAGES_AT_ONCE + queue) throw busy();
-    taken += 1;
-    const mailbox = mailboxes.get(mailboxId) ?? pLimit(PAGES_PER_MAILBOX);
-    mailboxes.set(mailboxId, mailbox);
-    const turn = Promise.withResolvers<void>();
-    const end = Promise.withResolvers<void>();
-    const release = () => end.resolve();
-    void mailbox(() =>
-      pages(() => {
-        turn.resolve();
-        return end.promise;
-      }),
-    ).finally(() => {
-      if (!mailbox.activeCount && !mailbox.pendingCount) mailboxes.delete(mailboxId);
-    });
-    void end.promise.then(() => {
-      taken -= 1;
-    });
-    const timer = setTimeout(() => {
-      turn.reject(busy());
-      // Its turn is then over as soon as it comes.
-      release();
-    }, waitMs);
-    await turn.promise.finally(() => clearTimeout(timer));
-    return { release };
-  }
-
   return {
     async headers(headers) {
       const input = { headers, maxBytes: HEADER_BYTES };
@@ -143,13 +121,18 @@ export function createReader({
       if (!content) throw new HttpError('message_too_large');
       return content;
     },
+    async outgoing(html) {
+      const cleaned = await run<typeof cleanOutgoing>('cleanOutgoing', { html });
+      if (!cleaned) throw new HttpError('message_too_large');
+      return cleaned;
+    },
     async whenRoom(bytes, work) {
       if (bytes <= LARGE_BYTES) return work();
       if (large.pendingCount >= LARGE_QUEUE) throw busy();
       return large(work);
     },
     async whenRoomForHeaders(mailboxId, load, parse) {
-      const place = await takePlace(mailboxId);
+      const place = await pages.take(mailboxId);
       try {
         const timer = setTimeout(place.release, slowMs);
         const page = await load().finally(() => clearTimeout(timer));
@@ -161,6 +144,3 @@ export function createReader({
     close: () => pool.destroy(),
   };
 }
-
-const busy = () =>
-  new HttpError('service_unavailable', { cause: new Error('Too many messages are waiting') });

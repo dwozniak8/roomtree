@@ -40,6 +40,7 @@ test('names in a header are decoded, and nonsense in it does no harm', async () 
       'To: Team: ada@example.com, "B, C" <b@example.com>;, d@example.com',
       'Date: Thu, 01 Jan 2026 10:00:00 +0200',
       'Message-ID: <a@example.com>',
+      'In-Reply-To: <b@example.com>',
     ),
   ).toEqual({
     subject: 'Zażółć x',
@@ -54,6 +55,8 @@ test('names in a header are decoded, and nonsense in it does no harm', async () 
     bcc: [],
     date: '2026-01-01T08:00:00.000Z',
     messageId: '<a@example.com>',
+    // Without `References`, the message that it answers (RFC 5322).
+    references: ['<b@example.com>'],
     incomplete: [],
   });
   const empty = await header('');

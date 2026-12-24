@@ -24,6 +24,7 @@
     "imapflow": "2.15.2",
     "libbase64": "1.4.1",
     "libqp": "3.0.2",
+    "nodemailer": "11.1.0",
     "p-limit": "7.3.3",
     "postal-mime": "4.3.0",
     "sanitize-html": "2.19.0",

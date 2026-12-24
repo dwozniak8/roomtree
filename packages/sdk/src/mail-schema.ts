@@ -210,7 +210,8 @@ export interface paths {
     /** Messages of a folder without their text, latest first */
     get: operations['listMailMessages'];
     put?: never;
-    post?: never;
+    /** Send a message from the address of the mailbox */
+    post: operations['sendMailMessage'];
     delete?: never;
     options?: never;
     head?: never;
@@ -228,10 +229,12 @@ export interface paths {
     get: operations['getMailMessage'];
     put?: never;
     post?: never;
-    delete?: never;
+    /** Move a message to the trash, or delete it for good if it is there already */
+    delete: operations['deleteMailMessage'];
     options?: never;
     head?: never;
-    patch?: never;
+    /** Mark a message as read or flagged, or move it */
+    patch: operations['updateMailMessage'];
     trace?: never;
   };
   '/v1/messages': {
@@ -423,6 +426,24 @@ export interface components {
       hasRemoteImages: boolean;
       attachments: components['schemas']['MailAttachment'][];
     };
+    MailSend: {
+      clientId: string;
+      /**
+       * @description `sent`: the mail server has accepted it. `sending`: an earlier request is still sending it, so ask again. `unknown`: the connection was lost while the server was confirming, and it is never sent again with this `clientId`
+       * @enum {string}
+       */
+      state: 'sending' | 'sent' | 'unknown';
+      /** @description Of the message, for `GET /v1/messages` */
+      reference: string | null;
+      /** @description Whether a copy is in the folder `sent`; null while nobody knows */
+      savedToSent: boolean | null;
+      /** @description Recipients that the mail server refused; the others get the message */
+      rejected: {
+        address: string;
+        /** @description What the mail server says; null when the request was repeated */
+        reason: string | null;
+      }[];
+    };
   };
   responses: never;
   parameters: never;
@@ -440,6 +461,7 @@ export type MailAddress = components['schemas']['MailAddress'];
 export type MailMessageSummary = components['schemas']['MailMessageSummary'];
 export type MailAttachment = components['schemas']['MailAttachment'];
 export type MailMessage = components['schemas']['MailMessage'];
+export type MailSend = components['schemas']['MailSend'];
 export type $defs = Record<string, never>;
 export interface operations {
   getMe: {
@@ -1221,6 +1243,83 @@ export interface operations {
       };
     };
   };
+  sendMailMessage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @description A new one for each message. Sending the same request again never sends a second email */
+          clientId: string;
+          /** @default [] */
+          to?: {
+            name?: string;
+            /** Format: email */
+            address: string;
+          }[];
+          /** @default [] */
+          cc?: {
+            name?: string;
+            /** Format: email */
+            address: string;
+          }[];
+          /**
+           * @description Nobody else sees them. The copy in the folder `sent` has them
+           * @default []
+           */
+          bcc?: {
+            name?: string;
+            /** Format: email */
+            address: string;
+          }[];
+          /** @default  */
+          subject?: '' | string;
+          text?: string;
+          /** @description Cleaned like the HTML of received messages, with images from the internet. Send `text` too, for programs that show no HTML */
+          html?: string;
+          /** @description ID of the message in the same mailbox that this one answers. Images of it that `html` shows are sent along */
+          answers?: string;
+          /** @description ID of the message in the same mailbox whose attachments are sent along */
+          forwards?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The result of the first request with this clientId */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MailSend'];
+        };
+      };
+      /** @description Default Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MailSend'];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   getMailMessage: {
     parameters: {
       query?: {
@@ -1243,6 +1342,80 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['MailMessage'];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteMailMessage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        messageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Done */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateMailMessage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        messageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          read?: boolean;
+          flagged?: boolean;
+          /** @description Moves the message to the folder with this `path` */
+          folder?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Default Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @description The message with its new ID. Null when it was moved, but the mail server does not say where it is */
+            message: components['schemas']['MailMessageSummary'] | null;
+          };
         };
       };
       /** @description Error */

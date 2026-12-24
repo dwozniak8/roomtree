@@ -86,7 +86,7 @@ export async function listFolders({ imap }: Mail, mailbox: Mailbox): Promise<Fol
 }
 
 /** Some folders exist only to contain others. */
-const canOpen = ({ flags }: ListResponse) =>
+export const canOpen = ({ flags }: ListResponse) =>
   !flags.has('\\Noselect') && !flags.has('\\NonExistent');
 
 export interface MessageFilter {
@@ -149,21 +149,21 @@ function toSearch(
   };
 }
 
-async function search(client: ImapFlow, query: SearchObject): Promise<number[]> {
+export async function search(client: ImapFlow, query: SearchObject): Promise<number[]> {
   const uids = await client.search(query, { uid: true, strict: true });
   // Otherwise a server that cannot search would look like an empty folder.
   if (!uids) throw Object.assign(new Error(), { code: 'SearchRefused', responseStatus: 'NO' });
   return uids;
 }
 
-/** Opens a folder without marking anything as read. */
-async function examine(client: ImapFlow, path: string) {
-  const { exists, uidValidity } = await client.mailboxOpen(path, { readOnly: true });
+/** Opens a folder, by default so that nothing in it can change. */
+export async function examine(client: ImapFlow, path: string, readOnly = true) {
+  const { exists, uidValidity } = await client.mailboxOpen(path, { readOnly });
   return { exists, uidValidity: String(uidValidity) };
 }
 
-const openFolder = (client: ImapFlow, path: string) =>
-  examine(client, path).catch((error) => {
+const openFolder = (client: ImapFlow, path: string, readOnly?: boolean) =>
+  examine(client, path, readOnly).catch((error) => {
     throw isRefusedCommand(error) ? new HttpError('folder_not_found') : error;
   });
 
@@ -171,19 +171,22 @@ const HEADER = { key: 'HEADER', start: 0, maxLength: HEADER_BYTES };
 
 /**
  * Without messages that are being deleted. Servers may still answer for them, with NIL instead of
- * the content, which must never look like an empty message.
+ * the content, which must never look like an empty message. Others are only marked, by another
+ * program or by `organise.ts`, until the server removes them.
  */
-async function fetchHeaders(client: ImapFlow, uids: number[]) {
+export async function fetchHeaders(client: ImapFlow, uids: number[]) {
   const query = { uid: true, flags: true, size: true, internalDate: true, bodyParts: [HEADER] };
   const found = await client.fetchAll(uids.join(','), query, { uid: true });
-  return found.flatMap(({ headers, ...message }) => (headers ? [{ ...message, headers }] : []));
+  return found.flatMap(({ headers, ...message }) =>
+    headers && !message.flags?.has('\\Deleted') ? [{ ...message, headers }] : [],
+  );
 }
 
 /**
  * Loads these messages, without those that are gone. `onError` decides about an error of the mail
  * server: it throws, or the messages are left out.
  */
-async function loadSummaries(
+export async function loadSummaries(
   { imap, reader }: Mail,
   mailbox: Mailbox,
   place: Omit<Position, 'uid'>,
@@ -280,14 +283,18 @@ export async function getMessage(
 }
 
 /** Opens the folder of a message, if its messages still have the same numbers. */
-async function openAt(client: ImapFlow, { folder, uidValidity }: Position): Promise<void> {
-  const opened = await openFolder(client, folder).catch((error) => {
+export async function openAt(
+  client: ImapFlow,
+  { folder, uidValidity }: Position,
+  { readOnly } = { readOnly: true },
+): Promise<void> {
+  const opened = await openFolder(client, folder, readOnly).catch((error) => {
     throw error instanceof HttpError ? new HttpError('message_not_found') : error;
   });
   if (opened.uidValidity !== uidValidity) throw new HttpError('message_not_found');
 }
 
-async function locate(
+export async function locate(
   client: ImapFlow,
   position: Position,
 ): Promise<{ found: FetchMessageObject & { headers: Buffer }; structure: Structure }> {
@@ -337,7 +344,7 @@ async function loadTexts(
  * from time to time whether the person can still open the mailbox, and throws when they cannot.
  */
 export async function getAttachment(
-  { imap }: Mail,
+  mail: Mail,
   opened: Mailbox,
   id: string,
   partId: string,
@@ -345,38 +352,66 @@ export async function getAttachment(
 ): Promise<{ attachment: Attachment; content: Readable }> {
   const position = decodePosition(id);
   if (!position) throw new HttpError('message_not_found');
-  let mailbox = opened;
-  let checkedAt = performance.now();
-  const { structure } = await imap.use(mailbox, (client) => locate(client, position));
+  const { structure } = await mail.imap.use(opened, (client) => locate(client, position));
   const attachment = structure.attachments.find((candidate) => candidate.id === partId);
   if (!attachment) throw new HttpError('attachment_not_found');
+  let mailbox = opened;
+  let checkedAt = performance.now();
+  const load = partLoader(mail, position, attachment, async () => {
+    if (performance.now() - checkedAt >= CHECK_MS) {
+      mailbox = await reopen();
+      checkedAt = performance.now();
+    }
+    return mailbox;
+  });
+  const first = await load(0);
+  return { attachment, content: stream(load, structure.encodings.get(partId), first) };
+}
 
-  const load = (start: number) =>
-    imap.use(mailbox, async (client) => {
+/** The content of an attachment, of which nothing is loaded before somebody reads it. */
+export function readAttachment(
+  mail: Mail,
+  mailbox: Mailbox,
+  position: Position,
+  { encodings }: Structure,
+  attachment: Attachment,
+): Readable {
+  const load = partLoader(mail, position, attachment, async () => mailbox);
+  return stream(load, encodings.get(attachment.id));
+}
+
+type LoadPart = (start: number) => Promise<Buffer>;
+
+function partLoader(
+  { imap }: Mail,
+  position: Position,
+  { id, size }: Attachment,
+  current: () => Promise<Mailbox>,
+): LoadPart {
+  return async (start) =>
+    imap.use(await current(), async (client) => {
       await openAt(client, position);
-      const part = { key: attachment.id, start, maxLength: CHUNK_BYTES };
+      const part = { key: id, start, maxLength: CHUNK_BYTES };
       const found = await fetchOne(client, position, { bodyParts: [part] });
-      const chunk = found?.bodyParts?.get(attachment.id);
+      const chunk = found?.bodyParts?.get(id);
       if (chunk) return chunk;
       // Some servers answer like this for an empty part. Otherwise the message was deleted, and
       // ending here would leave the reader with a part of the file that looks complete.
-      if (found && attachment.size === 0) return Buffer.alloc(0);
+      if (found && size === 0) return Buffer.alloc(0);
       throw new HttpError('message_not_found');
     });
-  const first = await load(0);
+}
+
+function stream(load: LoadPart, encoding: string | undefined, first?: Buffer): Readable {
   // The connection is free between the parts, so a slow download holds nothing up.
   async function* chunks() {
-    for (let chunk = first, start = 0; chunk.length; chunk = await load(start)) {
-      if (performance.now() - checkedAt >= CHECK_MS) {
-        mailbox = await reopen();
-        checkedAt = performance.now();
-      }
+    for (let chunk = first ?? (await load(0)), start = 0; chunk.length; chunk = await load(start)) {
       yield chunk;
       start += chunk.length;
       if (chunk.length < CHUNK_BYTES) return;
     }
   }
-  return { attachment, content: decode(chunks(), structure.encodings.get(partId)) };
+  return decode(chunks(), encoding);
 }
 
 function decode(chunks: AsyncIterable<Buffer>, encoding = ''): Readable {

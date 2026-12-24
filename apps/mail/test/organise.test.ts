@@ -1,0 +1,284 @@
+import type { ImapFlow } from 'imapflow';
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { encodePosition } from '../src/ids.js';
+import { fakeServer } from './fake-server.js';
+import { type Call, deliver, outside, plain, sources, type TestMail, testMail } from './helpers.js';
+
+let mail: TestMail;
+let space: Awaited<ReturnType<TestMail['space']>>;
+let ada: Call;
+beforeAll(async () => {
+  mail = await testMail();
+  space = await mail.space({ ada: 'member', bob: 'viewer', cleo: 'admin' });
+  ada = space.as('ada');
+});
+afterAll(() => mail.close());
+afterEach(() => vi.restoreAllMocks());
+
+const mailbox = () => mail.assign(space.id, { userId: 'ada' });
+const list = async (url: string, folder = 'INBOX', more = '') =>
+  (await ada('GET', `${url}/messages?folder=${encodeURIComponent(folder)}${more}`)).body.items;
+const NOT_FOUND = { status: 404, body: { code: 'message_not_found' } };
+
+/** Makes the real server look like one without these extensions. */
+function without(...capabilities: string[]) {
+  const { imap } = mail.connected;
+  const use = imap.use.bind(imap);
+  vi.spyOn(imap, 'use').mockImplementation((account, work, limit) =>
+    use(
+      account,
+      (client: ImapFlow) => {
+        for (const name of capabilities) client.capabilities.delete(name);
+        return work(client);
+      },
+      limit,
+    ),
+  );
+}
+
+test('a message is marked as read and flagged, and back', async () => {
+  const { url, address } = await mailbox();
+  await deliver(address, plain('One'));
+  await deliver(address, plain('Two'));
+  const [{ id }] = await list(url);
+  const patch = (body: object) => ada('PATCH', `${url}/messages/${id}`, body);
+  expect(await patch({ read: true, flagged: true })).toMatchObject({
+    status: 200,
+    body: { message: { id, subject: 'Two', read: true, flagged: true } },
+  });
+  expect(await list(url)).toMatchObject([
+    { subject: 'Two', read: true, flagged: true },
+    { subject: 'One', read: false, flagged: false },
+  ]);
+  expect(await patch({ read: false })).toMatchObject({
+    body: { message: { read: false, flagged: true } },
+  });
+  expect(await patch({ flagged: false })).toMatchObject({ body: { message: { flagged: false } } });
+  for (const body of [{}, { read: 'yes' }, { answered: true }, { folder: '' }, { folder: 'a\n' }]) {
+    expect((await patch(body)).status, JSON.stringify(body)).toBe(400);
+  }
+});
+
+test.each<[string, string[]]>([
+  ['with MOVE', []],
+  ['without MOVE', ['MOVE']],
+  ['without UIDPLUS', ['UIDPLUS']],
+  ['without both', ['MOVE', 'UIDPLUS']],
+])('a message moves with a new ID, and no other one is touched, %s', async (_name, missing) => {
+  const { url, address } = await mailbox();
+  await outside(address, (client) => client.mailboxCreate('Projects & more'));
+  // Another program has marked this one, and may still change its mind.
+  await deliver(address, plain('Marked'), { flags: ['\\Deleted'] });
+  await deliver(address, plain('Stays'));
+  await deliver(address, plain('Moves'));
+  const reference = (await list(url))[0].reference;
+  const [{ id }] = await list(url);
+  without(...missing);
+  const moved = await ada('PATCH', `${url}/messages/${id}`, {
+    read: true,
+    folder: 'Projects & more',
+  });
+  expect(moved).toMatchObject({
+    status: 200,
+    body: { message: { folder: 'Projects & more', subject: 'Moves', read: true, reference } },
+  });
+  const { message } = moved.body;
+  expect(message.id).not.toBe(id);
+  expect(await list(url, 'Projects & more')).toMatchObject([{ id: message.id }]);
+  expect((await ada('GET', `${url}/messages/${message.id}`)).body.text).toContain('Hello');
+  expect(await ada('GET', `${url}/messages/${id}`)).toMatchObject(NOT_FOUND);
+  expect((await list(url)).map(({ subject }: { subject: string }) => subject)).toEqual(['Stays']);
+  const found = await ada('GET', `/v1/messages?ids=${reference}`);
+  expect(found.body.items).toMatchObject([{ id: message.id }]);
+  // What is really on the server.
+  const left = (await sources(address)).map(({ text, flags }) => [
+    /Subject: (\w+)/.exec(text)?.[1],
+    flags,
+  ]);
+  const both = missing.length === 2;
+  expect(left).toEqual([
+    ['Marked', ['\\Deleted']],
+    ['Stays', []],
+    ...(both ? [['Moves', ['\\Deleted', '\\Seen']]] : []),
+  ]);
+});
+
+test('moving to a folder that does not exist changes nothing', async () => {
+  const { url, address } = await mailbox();
+  await deliver(address, plain('One'));
+  const [{ id }] = await list(url);
+  for (const folder of ['Nowhere', 'INBOX/', '../ada', '*', 'Sent"']) {
+    expect(await ada('PATCH', `${url}/messages/${id}`, { read: true, folder })).toMatchObject({
+      status: 404,
+      body: { code: 'folder_not_found' },
+    });
+  }
+  expect(await list(url)).toMatchObject([{ id, read: false }]);
+  const same = await ada('PATCH', `${url}/messages/${id}`, { folder: 'INBOX' });
+  expect(same).toMatchObject({ status: 200, body: { message: { id } } });
+});
+
+test('a message without a Message-ID is found after a move, too', async () => {
+  const { url, address } = await mailbox();
+  await deliver(address, plain('Other').replace(/Message-ID.*\n/, ''), { folder: 'Other' });
+  await deliver(address, plain('Nameless').replace(/Message-ID.*\n/, ''));
+  const [{ id }] = await list(url);
+  without('UIDPLUS');
+  const moved = await ada('PATCH', `${url}/messages/${id}`, { folder: 'Other' });
+  expect(moved.body.message).toMatchObject({ subject: 'Nameless', folder: 'Other' });
+});
+
+test.each<[string, string[]]>([
+  ['usual', []],
+  ['old', ['MOVE', 'UIDPLUS']],
+])(
+  'deleting moves to the trash, and only from there for good, on a server that is %s',
+  async (_name, missing) => {
+    const { url, address } = await mailbox();
+    await deliver(address, plain('Marked'), { flags: ['\\Deleted'] });
+    await deliver(address, plain('Stays'));
+    await deliver(address, plain('Goes'));
+    await deliver(address, plain('In the trash'), { folder: 'Trash' });
+    const [{ id }] = await list(url);
+    without(...missing);
+    expect(await ada('DELETE', `${url}/messages/${id}`)).toEqual({ status: 204, body: undefined });
+    const [trashed, other] = await list(url, 'Trash');
+    expect([trashed.subject, other.subject]).toEqual(['Goes', 'In the trash']);
+    // A second click deletes nothing for good.
+    expect(await ada('DELETE', `${url}/messages/${id}`)).toMatchObject(NOT_FOUND);
+    expect(await list(url, 'Trash')).toHaveLength(2);
+    expect((await ada('DELETE', `${url}/messages/${trashed.id}`)).status).toBe(204);
+    expect(await list(url, 'Trash')).toMatchObject([{ subject: 'In the trash' }]);
+    expect(await ada('GET', `${url}/messages/${trashed.id}`)).toMatchObject(NOT_FOUND);
+    expect(await list(url)).toMatchObject([{ subject: 'Stays' }]);
+    // Nothing that somebody else has marked was removed on the way.
+    expect((await sources(address)).some(({ text }) => text.includes('Subject: Marked'))).toBe(
+      true,
+    );
+  },
+);
+
+test('only people with the right role organise a mailbox', async () => {
+  const shared = await mail.assign(space.id, { roomId: space.id });
+  const own = await mailbox();
+  for (const { address } of [shared, own]) await deliver(address, plain('One'));
+  const [{ id }] = await list(shared.url);
+  const [mine] = await list(own.url);
+  const change = async (who: Call, url: string, messageId: string) => [
+    await who('PATCH', `${url}/messages/${messageId}`, { read: true }),
+    await who('DELETE', `${url}/messages/${messageId}`),
+  ];
+  for (const response of await change(space.as('bob'), shared.url, id)) {
+    expect(response).toMatchObject({ status: 403, body: { code: 'insufficient_role' } });
+  }
+  for (const response of await change(space.as('cleo'), own.url, mine.id)) {
+    expect(response).toMatchObject({ status: 404, body: { code: 'mailbox_not_found' } });
+  }
+  for (const response of await change(mail.server, shared.url, id)) {
+    expect(response.status).toBe(401);
+  }
+  expect(await list(shared.url)).toMatchObject([{ id, read: false }]);
+  expect(await list(own.url)).toMatchObject([{ id: mine.id, read: false }]);
+  expect((await change(space.as('cleo'), shared.url, id)).map(({ status }) => status)).toEqual([
+    200, 204,
+  ]);
+});
+
+/** A server without extensions, with one message and these folders. */
+async function onFake(
+  folders: string[],
+  behaviour: Parameters<typeof fakeServer>[0] extends infer O
+    ? NonNullable<O extends { behaviour?: infer B } ? B : never>
+    : never = () => false,
+) {
+  const server = await fakeServer({
+    behaviour: (command) => {
+      const { name, tag, send } = command;
+      if (behaviour(command)) return true;
+      if (name === 'LIST') {
+        // The question for the root, which is not a folder.
+        const isRoot = command.line.endsWith('"" ""');
+        for (const folder of isRoot ? ['""'] : folders) send(`* LIST () "/" ${folder}`);
+        send(`${tag} OK Done`);
+        return true;
+      }
+      if (name !== 'UID FETCH') return false;
+      const text = 'Subject: One\r\n\r\n';
+      send(`* 1 FETCH (UID 7 FLAGS () RFC822.SIZE 20 BODY[HEADER]<0> {${text.length}}\r\n${text})`);
+      send(`${tag} OK Done`);
+      return true;
+    },
+  });
+  const service = await testMail({
+    env: { IMAP_HOST: server.host, IMAP_PORT: String(server.port), MAIL_TLS: 'off' },
+    settings: { limitMs: 1_000 },
+  });
+  const own = await service.space({ ada: 'member' });
+  const { url } = await service.assign(own.id, { userId: 'ada' });
+  const id = encodePosition({ folder: 'INBOX', uidValidity: '1', uid: 7 });
+  const commands = () => server.lines.map((line) => line.split(' ').slice(1).join(' '));
+  return {
+    call: own.as('ada'),
+    path: `${url}/messages/${id}`,
+    changes: () => commands().filter((line) => /STORE|COPY|MOVE|EXPUNGE|CLOSE/.test(line)),
+    commands,
+    close: async () => {
+      await service.close();
+      await server.close();
+    },
+  };
+}
+
+test('without a trash folder, nothing is deleted', async () => {
+  const fake = await onFake(['INBOX', 'Other']);
+  expect(await fake.call('DELETE', fake.path)).toMatchObject({
+    status: 404,
+    body: {
+      code: 'folder_not_found',
+      errors: [{ field: 'folder', message: 'The mailbox has no folder with the role trash' }],
+    },
+  });
+  expect(fake.changes()).toEqual([]);
+  await fake.close();
+});
+
+test('when the server cannot copy a message, the original stays as it is', async () => {
+  const fake = await onFake(['INBOX', 'Trash'], ({ name, tag, send }) => {
+    if (name !== 'UID COPY') return false;
+    send(`${tag} NO [OVERQUOTA] Full`);
+    return true;
+  });
+  expect(await fake.call('DELETE', fake.path)).toMatchObject({
+    status: 422,
+    body: { code: 'change_refused' },
+  });
+  expect(fake.changes()).toEqual(['UID COPY 7 Trash']);
+  await fake.close();
+});
+
+test('a change that the server refuses is not reported as done', async () => {
+  const fake = await onFake(['INBOX', 'Trash'], ({ name, tag, send }) => {
+    if (name !== 'UID STORE') return false;
+    send(`${tag} NO [NOPERM] Read-only`);
+    return true;
+  });
+  expect(await fake.call('PATCH', fake.path, { read: true })).toMatchObject({
+    status: 422,
+    body: { code: 'change_refused' },
+  });
+  await fake.close();
+});
+
+test('a server that is gone in the middle of a move has lost nothing', async () => {
+  const fake = await onFake(['INBOX', 'Trash'], ({ name, socket }) => {
+    if (name !== 'UID COPY') return false;
+    socket.destroy();
+    return true;
+  });
+  expect(await fake.call('DELETE', fake.path)).toMatchObject({
+    status: 503,
+    body: { code: 'mail_server_unavailable' },
+  });
+  expect(fake.changes()).toEqual(['UID COPY 7 Trash']);
+  await fake.close();
+});

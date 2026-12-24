@@ -12,6 +12,7 @@ const env = {
   JWT_ISSUER: 'https://adopter.example.com',
   JWT_JWKS_URL: 'https://adopter.example.com/jwks.json',
   IMAP_HOST: 'imap.example.com',
+  SMTP_HOST: 'smtp.example.com',
   MAIL_ENCRYPTION_KEYS: encoded.join(', '),
 };
 const load = (changes: NodeJS.ProcessEnv = {}) =>
@@ -20,6 +21,7 @@ const load = (changes: NodeJS.ProcessEnv = {}) =>
 test('TLS is required unless it is turned off by name', () => {
   expect(load()).toEqual({
     imap: { host: 'imap.example.com', port: 993, tls: 'implicit' },
+    smtp: { host: 'smtp.example.com', port: 465, tls: 'implicit' },
     encryptionKeys: keys,
     maxMessageBytes: 26_214_400,
   });
@@ -28,6 +30,11 @@ test('TLS is required unless it is turned off by name', () => {
     tls: 'starttls',
   });
   expect(load({ IMAP_PORT: '143', MAIL_TLS: 'off' }).imap).toMatchObject({ tls: 'off' });
+  // The usual port for STARTTLS, and the one of the other protocol.
+  for (const SMTP_PORT of ['587', '993']) {
+    expect(load({ SMTP_PORT }).smtp).toMatchObject({ tls: 'starttls' });
+  }
+  expect(load({ SMTP_PORT: '465', MAIL_TLS: 'off' }).smtp).toMatchObject({ tls: 'off' });
   expect(load({ MAX_MESSAGE_BYTES: '1000' }).maxMessageBytes).toBe(1000);
 });
 
@@ -36,12 +43,16 @@ test('every problem is reported, without secret values', () => {
     load({
       IMAP_HOST: 'imaps://hunter2',
       IMAP_PORT: '65536',
+      SMTP_HOST: 'hunter2 --option',
+      SMTP_PORT: 'hunter2',
       MAIL_ENCRYPTION_KEYS: `${encoded[0]},hunter2`,
       MAIL_TLS: 'hunter2',
       MAX_MESSAGE_BYTES: '0',
     });
   expect(broken).toThrow(/IMAP_HOST: must be a host name or an IP address/);
   expect(broken).toThrow(/IMAP_PORT: must be a whole number from 1 to 65535/);
+  expect(broken).toThrow(/SMTP_HOST: must be a host name or an IP address/);
+  expect(broken).toThrow(/SMTP_PORT: must be a whole number from 1 to 65535/);
   expect(broken).toThrow(/MAIL_ENCRYPTION_KEYS: must contain keys of 32 bytes in Base64/);
   expect(broken).toThrow(/MAIL_TLS: must be required or off/);
   expect(broken).toThrow(/MAX_MESSAGE_BYTES: must be a whole number from 1 to/);

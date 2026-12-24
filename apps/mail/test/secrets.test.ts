@@ -42,3 +42,13 @@ test('any key decrypts, and only the first one encrypts', () => {
   expect(createSecrets([second]).decrypt(renewed, id)).toBe('hunter2');
   expect(createSecrets([first]).decrypt(renewed, id)).toBeNull();
 });
+
+test('a fingerprint recognises the same text with any key, and only with a key', () => {
+  const [old, current] = [randomBytes(32), randomBytes(32)];
+  const fingerprint = createSecrets([old]).fingerprint('Hello');
+  const renewed = createSecrets([current, old]);
+  expect(renewed.matches(fingerprint, 'Hello')).toBe(true);
+  expect(renewed.matches(fingerprint, 'Hello!')).toBe(false);
+  expect(createSecrets([current]).matches(fingerprint, 'Hello')).toBe(false);
+  expect(renewed.fingerprint('Hello')).not.toBe(fingerprint);
+});

@@ -1,6 +1,7 @@
 import {
   type Actor,
   accessibleRooms,
+  authorize,
   CoreError,
   type CoreEvent,
   type Database,
@@ -14,11 +15,11 @@ import { HttpError } from '@roomtree/service-kit';
 import { and, asc, eq, gt, isNotNull, or, type SQL, sql } from 'drizzle-orm';
 import { validate as isUuid, v7 as uuid } from 'uuid';
 import type { Connected } from './connect.js';
-import { mailboxes, now } from './schema.js';
+import { mailboxes, now, sends } from './schema.js';
 import type { Secrets } from './secrets.js';
 
 export type Mailbox = typeof mailboxes.$inferSelect;
-type User = Extract<Actor, { kind: 'user' }>;
+export type User = Extract<Actor, { kind: 'user' }>;
 
 export interface Mail extends Connected {
   core: Database;
@@ -173,6 +174,19 @@ export async function reopenMailbox(mail: Mail, actor: User, id: string): Promis
   return openMailbox(mail, actor, id);
 }
 
+/** The mailbox, if this person can send from it and organise it. Call it for every request. */
+export async function openToChange(mail: Mail, actor: User, id: string): Promise<Mailbox> {
+  const mailbox = await openMailbox(mail, actor, id);
+  if (mailbox.roomId) await authorize(mail.core, actor, mailbox.roomId, 'member');
+  return mailbox;
+}
+
+/** The same again in a request that takes long, see `reopenMailbox`. */
+export async function reopenToChange(mail: Mail, actor: User, id: string): Promise<Mailbox> {
+  await reopenMailbox(mail, actor, id);
+  return openToChange(mail, actor, id);
+}
+
 /** Those of the mailboxes that this person can open. */
 export async function openMailboxes(mail: Mail, actor: User, ids: string[]): Promise<Mailbox[]> {
   const valid = ids.filter((id) => isUuid(id));
@@ -214,6 +228,10 @@ export async function handleCoreEvent(event: CoreEvent, db: Database): Promise<v
       : // The room is the space itself when that was deleted, with the mailboxes of its people.
         or(eq(mailboxes.roomId, event.payload.roomId), eq(mailboxes.spaceId, event.payload.roomId));
   await db.delete(mailboxes).where(owner);
+  if (event.type === 'user.deleted') {
+    // What they sent from the mailboxes of rooms.
+    await db.delete(sends).where(eq(sends.authorId, event.payload.userId));
+  }
 }
 
 /**

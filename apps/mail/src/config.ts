@@ -2,13 +2,21 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 
 const MB = 1024 * 1024;
-const IMPLICIT_TLS_PORT = 993;
+/** The ports that use TLS from the start. */
+const IMPLICIT_TLS_PORTS = { imap: 993, smtp: 465 };
 const KEY_BYTES = 32;
 
 const wholeNumber = (maximum: number) => {
   const message = `must be a whole number from 1 to ${maximum}`;
   return z.coerce.number(message).int(message).min(1, message).max(maximum, message);
 };
+
+const hostName = z
+  .string('is required')
+  .refine(
+    (host) => isIP(host) || /^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/i.test(host),
+    'must be a host name or an IP address',
+  );
 
 /**
  * - `implicit`: from the first byte
@@ -20,23 +28,24 @@ export type Tls = 'implicit' | 'starttls' | 'off';
 /** The variables that only mail has. Messages never include the value, because it may be a secret. */
 export const mailVariables = z
   .object({
-    IMAP_HOST: z
-      .string('is required')
-      .refine(
-        (host) => isIP(host) || /^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$/i.test(host),
-        'must be a host name or an IP address',
-      ),
-    IMAP_PORT: wholeNumber(65_535).default(IMPLICIT_TLS_PORT),
+    IMAP_HOST: hostName,
+    IMAP_PORT: wholeNumber(65_535).default(IMPLICIT_TLS_PORTS.imap),
+    SMTP_HOST: hostName,
+    SMTP_PORT: wholeNumber(65_535).default(IMPLICIT_TLS_PORTS.smtp),
     MAIL_ENCRYPTION_KEYS: z.string('is required').transform(parseKeys),
     MAIL_TLS: z.enum(['required', 'off'], 'must be required or off').default('required'),
-    // The whole text of a message is in memory while it is prepared for display.
+    // For one that is displayed, its text; for one that is sent, all of it. It is in memory then.
     MAX_MESSAGE_BYTES: wholeNumber(100 * MB).default(25 * MB),
   })
   .transform((env) => {
-    const secured: Tls = env.IMAP_PORT === IMPLICIT_TLS_PORT ? 'implicit' : 'starttls';
-    const tls: Tls = env.MAIL_TLS === 'off' ? 'off' : secured;
+    const tls = (port: number, implicit: number): Tls => {
+      if (env.MAIL_TLS === 'off') return 'off';
+      return port === implicit ? 'implicit' : 'starttls';
+    };
+    const { IMAP_HOST, IMAP_PORT, SMTP_HOST, SMTP_PORT } = env;
     return {
-      imap: { host: env.IMAP_HOST, port: env.IMAP_PORT, tls },
+      imap: { host: IMAP_HOST, port: IMAP_PORT, tls: tls(IMAP_PORT, IMPLICIT_TLS_PORTS.imap) },
+      smtp: { host: SMTP_HOST, port: SMTP_PORT, tls: tls(SMTP_PORT, IMPLICIT_TLS_PORTS.smtp) },
       /** The first one encrypts, and each of them can decrypt. */
       encryptionKeys: env.MAIL_ENCRYPTION_KEYS,
       maxMessageBytes: env.MAX_MESSAGE_BYTES,

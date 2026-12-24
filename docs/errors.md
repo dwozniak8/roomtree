@@ -44,11 +44,23 @@ Status 400. The request is malformed: the body is not valid JSON, or a text cont
 
 **What to do:** Correct the request. Leave out `Content-Type` when there is no body.
 
+## change_refused
+
+Status 422. The mail server understood the change, but refuses it. Nothing was lost. Common reasons are a mailbox that is full, so that a message cannot be copied to another folder, and a folder that is read-only.
+
+**What to do:** Tell the person, and check the quota and the permissions of the mailbox on the mail server.
+
 ## checksum_mismatch
 
 Status 422. The content that arrived does not have the `sha256` announced for the file, so it was changed on the way or is not the announced file. Nothing was stored.
 
 **What to do:** Send the content again. If the error stays, compute the checksum again: it is the SHA-256 of the exact bytes, as 64 hexadecimal characters.
+
+## client_id_conflict
+
+Status 409. This person has already used the `clientId` in this mailbox, for a message with a different content. Nothing was sent.
+
+**What to do:** Create a new `clientId` for each message, for example with `crypto.randomUUID()`, and repeat a request only as it was.
 
 ## contains_private_rooms
 
@@ -112,7 +124,7 @@ Status 409. The parent folder, or the top of the room, already has a folder with
 
 ## folder_not_found
 
-Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read. In `mail`, the mailbox has no such folder.
+Status 404. The folder does not exist, was deleted, is in another room, or is in a room that the user cannot read. In `mail`, the mailbox has no such folder, or no trash to which a message can be moved.
 
 **What to do:** Load the folders of the room again. If the folder was just deleted, choose another one.
 
@@ -162,7 +174,7 @@ Status 401. The user token cannot be verified: a wrong signature, `iss` or `aud`
 
 Status 503. The mail server cannot be reached, did not answer within 30 seconds, broke the connection, or has no valid certificate.
 
-**What to do:** Try again after a moment. If it continues, read the `cause` in the log entry with the same `requestId`, and check `IMAP_HOST`, `IMAP_PORT` and [the certificate](mail.md#connect-your-mail-server).
+**What to do:** Try again after a moment. If it continues, read the `cause` in the log entry with the same `requestId`, and check `IMAP_HOST`, `IMAP_PORT`, `SMTP_HOST`, `SMTP_PORT` and [the certificate](mail.md#connect-your-mail-server).
 
 ## mailbox_address_taken
 
@@ -212,11 +224,17 @@ Status 404. The message does not exist, or the caller has no access to its room.
 
 **What to do:** Check the ID, and that the token is for the space of the room. In `mail`, load the list again.
 
+## message_rejected
+
+Status 422. The mail server refuses to send this email, or refuses all of its recipients. `errors` has its reasons, in its own words. Nothing was sent.
+
+**What to do:** Show the reasons. The person can correct the message and send it with the same `clientId` or a new one.
+
 ## message_too_large
 
-Status 422. The text of the email is above the limit of this installation, `MAX_MESSAGE_BYTES`, which `errors` states, or the email is too complex to be displayed safely.
+Status 422. The email is above the limit of this installation, `MAX_MESSAGE_BYTES`, or above the lower limit of the mail server. `errors` states which. When an email is displayed, only its text counts, and it can also be too complex to be displayed safely. When it is sent, everything counts after encoding, which makes attachments a third larger.
 
-**What to do:** Show the header from the list, and suggest opening the email in another program.
+**What to do:** When reading, show the header from the list, and suggest opening the email in another program. When sending, leave out attachments. Nothing was sent.
 
 ## metadata_too_large
 
@@ -240,7 +258,7 @@ Status 403. Only the author can edit a message. Only the author or an admin of t
 
 Status 413. The request body is larger than the service accepts.
 
-**What to do:** Send less data in one request. The limit is 1 MiB.
+**What to do:** Send less data in one request. The limit is 1 MiB, and 2 MiB for the text of an email.
 
 ## room_not_found
 

@@ -1,24 +1,38 @@
 import type { Config } from '@roomtree/service-kit';
 import type { MailConfig } from './config.js';
 import { createImap, type Imap, type ImapSettings } from './imap.js';
+import { createPlaces, type Places } from './places.js';
 import { createReader, type Reader } from './reader.js';
 import { createSecrets, type Secrets } from './secrets.js';
+import { createSmtp, type Smtp, type SmtpSettings } from './smtp.js';
+
+/** A message has its place from when its attachments are loaded until its copy is saved. */
+const PLACES = { perMailbox: 2, waitMs: 30_000 };
 
 /** What mail needs besides its databases. */
 export interface Connected {
   imap: Imap;
   reader: Reader;
+  smtp: Smtp;
+  /** For sending, by the size of the message. */
+  places: { small: Places; large: Places };
   secrets: Secrets;
   maxMessageBytes: number;
 }
 
 /** Does not check the mail server: while it is down, the service starts and says so. */
 export async function connect(
-  { own }: Config<MailConfig>,
+  { own, publicUrl }: Config<MailConfig>,
   settings: Partial<ImapSettings> = {},
+  outgoing: Partial<SmtpSettings> = {},
 ): Promise<Connected> {
   const { maxMessageBytes } = own;
   const secrets = createSecrets(own.encryptionKeys);
   const imap = createImap({ ...own.imap, maxMessageBytes, ...settings }, secrets);
-  return { imap, reader: createReader(), secrets, maxMessageBytes };
+  const smtp = createSmtp({ ...own.smtp, name: new URL(publicUrl).hostname, ...outgoing }, secrets);
+  const places = {
+    small: createPlaces({ ...PLACES, atOnce: 20, queue: 200 }),
+    large: createPlaces({ ...PLACES, atOnce: 4, queue: 20 }),
+  };
+  return { imap, reader: createReader(), smtp, places, secrets, maxMessageBytes };
 }

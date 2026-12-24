@@ -7,7 +7,13 @@ const other = inject('otherMail');
 let mail: TestMail;
 beforeAll(async () => {
   mail = await testMail({
-    env: { IMAP_HOST: other.host, IMAP_PORT: String(other.port), MAIL_TLS: 'off' },
+    env: {
+      IMAP_HOST: other.host,
+      IMAP_PORT: String(other.port),
+      MAIL_TLS: 'off',
+      SMTP_HOST: other.host,
+      SMTP_PORT: String(other.smtpPort),
+    },
   });
 });
 afterAll(() => mail.close());
@@ -97,4 +103,33 @@ test('mail is read in the same way from another server', async () => {
       }),
     { timeout: 20_000, interval: 250 },
   );
+
+  // Sending, with a copy, and organising.
+  const [question] = (await list({ q: 'apples' })).items;
+  const sent = await ada('POST', `${url}/messages`, {
+    clientId: 'a',
+    to: [{ address: username }],
+    subject: 'Answer',
+    text: 'Yes',
+    answers: question.id,
+  });
+  expect(sent).toMatchObject({ status: 201, body: { state: 'sent', savedToSent: true } });
+  await vi.waitFor(
+    async () => {
+      const { items } = await list({});
+      expect(items).toHaveLength(2);
+      expect(items[0]).toMatchObject({ subject: 'Answer', answered: false });
+      expect(items[1]).toMatchObject({ subject: 'Second', answered: true });
+    },
+    { timeout: 20_000, interval: 250 },
+  );
+  const [answer] = (await list({ limit: '1' })).items;
+  const moved = await ada('PATCH', `${url}/messages/${answer.id}`, { read: true, folder });
+  expect(moved.body.message).toMatchObject({ subject: 'Answer', folder, read: true });
+  expect((await ada('DELETE', `${url}/messages/${moved.body.message.id}`)).status).toBe(204);
+  const trash = folders.find(({ role }: { role: string }) => role === 'trash').path;
+  const [trashed] = (await list({ folder: trash })).items;
+  expect(trashed).toMatchObject({ subject: 'Answer' });
+  expect((await ada('DELETE', `${url}/messages/${trashed.id}`)).status).toBe(204);
+  expect((await list({ folder: trash })).items).toEqual([]);
 }, 60_000);

@@ -8,6 +8,13 @@
       "when": 1798081458732,
       "tag": "0000_aberrant_juggernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798096510145,
+      "tag": "0001_cheerful_vision",
+      "breakpoints": true
     }
   ]
 }

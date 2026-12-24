@@ -30,6 +30,9 @@ const MAILBOX_BYTES = 16;
 // With its brackets, one ID is never a part of another when the server searches for it.
 const MESSAGE_ID = /^<[!-;=?-~]+@[!-;=?-~]+>$/;
 
+/** Whether a `Message-ID` from a stranger can be used in a header, a search or a reference. */
+export const isMessageId = (text: string) => MESSAGE_ID.test(text);
+
 export interface Reference {
   mailboxId: string;
   /** The `Message-ID` header. */
@@ -38,7 +41,7 @@ export interface Reference {
 
 /** Null when the message has no usable `Message-ID`, or one that is too long. */
 export function encodeReference(mailboxId: string, messageId: string | null): string | null {
-  if (!messageId || !MESSAGE_ID.test(messageId)) return null;
+  if (!messageId || !isMessageId(messageId)) return null;
   const bytes = Buffer.concat([parse(mailboxId), Buffer.from(messageId)]);
   const reference = bytes.toString('base64url');
   return reference.length <= MAX_REFERENCE ? reference : null;
@@ -48,7 +51,7 @@ export function encodeReference(mailboxId: string, messageId: string | null): st
 export function decodeReference(reference: string): Reference | null {
   const bytes = Buffer.from(reference, 'base64url');
   const messageId = bytes.subarray(MAILBOX_BYTES).toString('latin1');
-  if (!MESSAGE_ID.test(messageId)) return null;
+  if (!isMessageId(messageId)) return null;
   try {
     return { mailboxId: stringify(bytes.subarray(0, MAILBOX_BYTES)), messageId };
   } catch {

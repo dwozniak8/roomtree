@@ -491,6 +491,53 @@ components:
         - html
         - hasRemoteImages
         - attachments
+    MailSend:
+      type: object
+      properties:
+        clientId:
+          type: string
+        state:
+          type: string
+          enum:
+            - sending
+            - sent
+            - unknown
+          description: "`sent`: the mail server has accepted it. `sending`: an earlier
+            request is still sending it, so ask again. `unknown`: the connection
+            was lost while the server was confirming, and it is never sent again
+            with this `clientId`"
+        reference:
+          description: Of the message, for `GET /v1/messages`
+          type:
+            - string
+            - "null"
+        savedToSent:
+          description: Whether a copy is in the folder `sent`; null while nobody knows
+          type:
+            - boolean
+            - "null"
+        rejected:
+          type: array
+          items:
+            type: object
+            properties:
+              address:
+                type: string
+              reason:
+                description: What the mail server says; null when the request was repeated
+                type:
+                  - string
+                  - "null"
+            required:
+              - address
+              - reason
+          description: Recipients that the mail server refused; the others get the message
+      required:
+        - clientId
+        - state
+        - reference
+        - savedToSent
+        - rejected
 paths:
   /v1/me:
     get:
@@ -1425,6 +1472,139 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
+    post:
+      operationId: sendMailMessage
+      summary: Send a message from the address of the mailbox
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                clientId:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  pattern: ^[^\p{Cc}\p{Cs}]+$
+                  description: A new one for each message. Sending the same request again never
+                    sends a second email
+                to:
+                  default: []
+                  maxItems: 100
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                        pattern: ^[^\p{Cc}\p{Cs}]+$
+                      address:
+                        type: string
+                        maxLength: 254
+                        format: email
+                        pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                    required:
+                      - address
+                    additionalProperties: false
+                cc:
+                  default: []
+                  maxItems: 100
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                        pattern: ^[^\p{Cc}\p{Cs}]+$
+                      address:
+                        type: string
+                        maxLength: 254
+                        format: email
+                        pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                    required:
+                      - address
+                    additionalProperties: false
+                bcc:
+                  default: []
+                  description: Nobody else sees them. The copy in the folder `sent` has them
+                  maxItems: 100
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 255
+                        pattern: ^[^\p{Cc}\p{Cs}]+$
+                      address:
+                        type: string
+                        maxLength: 254
+                        format: email
+                        pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                    required:
+                      - address
+                    additionalProperties: false
+                subject:
+                  default: ""
+                  anyOf:
+                    - type: string
+                      enum:
+                        - ""
+                    - type: string
+                      minLength: 1
+                      maxLength: 1000
+                      pattern: ^[^\p{Cc}\p{Cs}]+$
+                text:
+                  type: string
+                html:
+                  description: Cleaned like the HTML of received messages, with images from the
+                    internet. Send `text` too, for programs that show no HTML
+                  type: string
+                answers:
+                  description: ID of the message in the same mailbox that this one answers. Images
+                    of it that `html` shows are sent along
+                  type: string
+                  minLength: 1
+                forwards:
+                  description: ID of the message in the same mailbox whose attachments are sent
+                    along
+                  type: string
+                  minLength: 1
+              required:
+                - clientId
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+      security: *a1
+      responses:
+        "200":
+          description: The result of the first request with this clientId
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailSend"
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailSend"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /v1/mailboxes/{id}/messages/{messageId}:
     get:
       operationId: getMailMessage
@@ -1458,6 +1638,85 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MailMessage"
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    patch:
+      operationId: updateMailMessage
+      summary: Mark a message as read or flagged, or move it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                read:
+                  type: boolean
+                flagged:
+                  type: boolean
+                folder:
+                  description: Moves the message to the folder with this `path`
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  pattern: ^[^\p{Cc}\p{Cs}]+$
+              additionalProperties: false
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: messageId
+          required: true
+      security: *a1
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    anyOf:
+                      - $ref: "#/components/schemas/MailMessageSummary"
+                      - type: "null"
+                    description: The message with its new ID. Null when it was moved, but the mail
+                      server does not say where it is
+                required:
+                  - message
+        default:
+          description: Error
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      operationId: deleteMailMessage
+      summary: Move a message to the trash, or delete it for good if it is there already
+      parameters:
+        - schema:
+            type: string
+          in: path
+          name: id
+          required: true
+        - schema:
+            type: string
+          in: path
+          name: messageId
+          required: true
+      security: *a1
+      responses:
+        "204":
+          description: Done
         default:
           description: Error
           content:

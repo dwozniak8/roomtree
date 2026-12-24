@@ -29,6 +29,8 @@ const MAX_NAME = 255;
 const MAX_ADDRESS = 320;
 /** No longer one fits into a reference. */
 const MAX_MESSAGE_ID = 255;
+/** The start of a conversation and its latest messages, which is what programs look for. */
+const MAX_REFERENCES = 20;
 
 export interface Header {
   subject: string;
@@ -41,6 +43,8 @@ export interface Header {
   date: string | null;
   /** As it was sent, with its angle brackets. */
   messageId: string | null;
+  /** The IDs of earlier messages of the conversation, unchecked. */
+  references: string[];
   /** Fields that have more than is returned here, or that may have more. */
   incomplete: Field[];
 }
@@ -149,8 +153,14 @@ function toHeader({ headers, date, messageId, ...email }: Email, isCut: boolean)
     // The parser returns what it cannot understand as it is.
     date: date && /^\d{4}-\d\d-\d\dT/.test(date) ? date : null,
     messageId: messageId && messageId.length <= MAX_MESSAGE_ID ? messageId : null,
+    references: toReferences(email.references ?? email.inReplyTo),
     incomplete: fields.filter((field) => incomplete.has(field)),
   };
+}
+
+function toReferences(value = ''): string[] {
+  const ids = (value.match(/<[^<>\s]+>/g) ?? []).filter(({ length }) => length <= MAX_MESSAGE_ID);
+  return ids.length <= MAX_REFERENCES ? ids : [ids[0] ?? '', ...ids.slice(1 - MAX_REFERENCES)];
 }
 
 // Every value consists of plain words, numbers and colors. No function except those for colors is
@@ -208,12 +218,26 @@ const OPTIONS: IOptions = {
   nestingLimit: 200,
 };
 
+/**
+ * Cleans HTML that a person sends with the same lists. It may quote a stranger, and a program that
+ * shows it may have no barrier of its own.
+ */
+export async function cleanOutgoing({
+  html: dirty,
+}: {
+  html: string;
+}): Promise<{ html: string; contentIds: string[] }> {
+  const { html, contentIds } = cleanHtml(dirty, true);
+  return { html, contentIds };
+}
+
 /** Keeps only the elements, attributes, styles and addresses on fixed lists. */
 export function cleanHtml(
   dirty: string,
   remoteImages: boolean,
-): { html: string; hasRemoteImages: boolean } {
+): { html: string; hasRemoteImages: boolean; contentIds: string[] } {
   let hasRemoteImages = false;
+  const contentIds = new Set<string>();
   const html = sanitize(dirty, {
     ...OPTIONS,
     transformTags: {
@@ -227,13 +251,15 @@ export function cleanHtml(
         const isShort = /^[\\/]{2}/.test(compact(src));
         const remote = absolute(isShort ? `https:${compact(src)}` : src, /^https?:$/);
         if (remote) hasRemoteImages = true;
-        const kept = remote ? (remoteImages ? remote : null) : absolute(src, /^cid:$/);
+        const local = remote ? null : absolute(src, /^cid:$/);
+        if (local) contentIds.add(decode(local.slice('cid:'.length)));
+        const kept = remoteImages ? (remote ?? local) : local;
         return { tagName, attribs: kept ? { src: kept, ...attribs } : {} };
       },
     },
     exclusiveFilter: ({ tag, attribs }) => tag === 'img' && !attribs.src,
   });
-  return { html, hasRemoteImages };
+  return { html, hasRemoteImages, contentIds: [...contentIds] };
 }
 
 /** Browsers ignore these characters in an address. */
@@ -244,4 +270,12 @@ const compact = (url = '') => url.replace(/[\x00-\x20]+/g, '');
 function absolute(url: string | undefined, protocols: RegExp): string | null {
   const parsed = URL.parse(url ?? '');
   return parsed && protocols.test(parsed.protocol) ? parsed.href : null;
+}
+
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }

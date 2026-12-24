@@ -10,15 +10,23 @@ export interface TestMailServer {
   port: number;
   /** Uses TLS from the start. */
   tlsPort: number;
+  /** For outgoing mail, with `STARTTLS`. */
+  smtpPort: number;
+  /** For outgoing mail, with TLS from the start. */
+  smtpTlsPort: number;
   /** The authority that signed the certificate of the server. */
   ca: string;
-  /** Opens every mailbox. One that nobody has used yet is empty. */
+  /**
+   * Opens every mailbox. One that nobody has used yet is empty. All of them can send to each other,
+   * except to those that start with `nobody`.
+   */
   password: string;
 }
 
 export interface OtherMailServer {
   host: string;
   port: number;
+  smtpPort: number;
   username: string;
   password: string;
 }
@@ -55,6 +63,13 @@ userdb static {
   }
 }
 END
+echo '/^nobody/ REJECT There is no such mailbox' >$config/refused
+# Anyone who has signed in could send to the whole internet otherwise.
+rules="check_recipient_access pcre:$config/refused, reject_unauth_destination"
+for port in submission submissions; do
+  echo "$port/inet/smtpd_recipient_restrictions=$rules, permit_sasl_authenticated, reject"
+done >$config/postfix-master.cf
+echo "smtpd_client_connection_count_limit = 0" >$config/postfix-main.cf
 exec dumb-init -- supervisord -c /etc/supervisor/supervisord.conf
 `;
 
@@ -80,7 +95,7 @@ async function startMailServer(password: string) {
       MAIL_PASSWORD: password,
     })
     .withEntrypoint(['sh', '-c', PREPARE])
-    .withExposedPorts(143, 993)
+    .withExposedPorts(143, 465, 587, 993)
     .withWaitStrategy(Wait.forLogMessage(/Dovecot .* starting up/))
     .start();
   const ca = (await container.exec(['cat', '/certs/ca.pem'])).output;
@@ -106,7 +121,7 @@ async function startOtherServer(password: string) {
     ])
     .withEnvironment({ STALWART_RECOVERY_ADMIN: `admin:${admin}` })
     .withEntrypoint(['sh', '-c', CONFIGURE_THEN_RUN])
-    .withExposedPorts(143, 8080)
+    .withExposedPorts(143, 587, 8080)
     .withWaitStrategy(Wait.forLogMessage(/listener started/))
     .start();
   const credentials = { 0: { '@type': 'Password', secret: password } };
@@ -114,11 +129,21 @@ async function startOtherServer(password: string) {
     ['x:Domain/set', { create: { domain: { name: 'example.test' } } }],
     [
       'x:NetworkListener/set',
-      { create: { imap: { name: 'imap', bind: { '[::]:143': true }, protocol: 'imap' } } },
+      {
+        create: {
+          imap: { name: 'imap', bind: { '[::]:143': true }, protocol: 'imap' },
+          smtp: { name: 'submission', bind: { '[::]:587': true }, protocol: 'smtp' },
+        },
+      },
     ],
     // Without the headers it finds no message by its Message-ID.
     ['x:Search/set', { update: { singleton: { 'indexEmailFields/headers': true } } }],
     ['x:Imap/set', { update: { singleton: { allowPlainTextAuth: true } } }],
+    // Without TLS it would offer no login.
+    [
+      'x:MtaStageAuth/set',
+      { update: { singleton: { saslMechanisms: { else: '[plain, login]' } } } },
+    ],
     [
       'x:Account/set',
       { create: { ada: { '@type': 'User', name: 'ada', domainId: '#domain', credentials } } },
@@ -171,12 +196,15 @@ export default async function setup(project: TestProject) {
     host: 'localhost',
     port: container.getMappedPort(143),
     tlsPort: container.getMappedPort(993),
+    smtpPort: container.getMappedPort(587),
+    smtpTlsPort: container.getMappedPort(465),
     ca,
     password,
   });
   project.provide('otherMail', {
     host: other.getHost(),
     port: other.getMappedPort(143),
+    smtpPort: other.getMappedPort(587),
     username: 'ada@example.test',
     password,
   });

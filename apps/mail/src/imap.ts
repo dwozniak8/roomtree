@@ -56,9 +56,10 @@ export interface Account {
 export interface Imap {
   /**
    * Runs `work` with a connection of this mailbox that nothing else uses meanwhile. Check access
-   * before, every time: a connection stays open for the next request.
+   * before, every time: a connection stays open for the next request. `workMs` is for work that
+   * takes longer than the usual limit.
    */
-  use<T>(account: Account, work: (client: ImapFlow) => Promise<T>): Promise<T>;
+  use<T>(account: Account, work: (client: ImapFlow) => Promise<T>, workMs?: number): Promise<T>;
   /** Throws `mailbox_login_failed` when the server refuses the password. */
   signIn(username: string, password: string): Promise<void>;
   close(): Promise<void>;
@@ -131,11 +132,11 @@ export function createImap(settings: ImapSettings, secrets: Secrets): Imap {
   }
 
   return {
-    async use(account, work) {
+    async use(account, work, workMs = limitMs) {
       const connections = connectionsOf(account);
       if (connections.isRefused) throw unavailable(account, 'The password was refused before');
       const { pool } = connections;
-      const deadline = AbortSignal.timeout(limitMs);
+      const deadline = AbortSignal.timeout(workMs);
       const acquiring = pool.acquire();
       let client: ImapFlow | undefined;
       try {
@@ -188,7 +189,7 @@ function end({ pool }: Connections): void {
 }
 
 /** The package still calls a connection usable after the server has said goodbye. */
-const isUsable = ({ usable, state, states }: ImapFlow) => usable && state !== states.LOGOUT;
+export const isUsable = ({ usable, state, states }: ImapFlow) => usable && state !== states.LOGOUT;
 
 /** Why a connection was lost. */
 const failures = new WeakMap<ImapFlow, unknown>();
@@ -269,7 +270,7 @@ export function isTooLarge(error: unknown): boolean {
 }
 
 /** Names the mailbox, so that the log says which password has to be replaced. */
-function unavailable({ id }: Account, problem: string): HttpError {
+export function unavailable({ id }: Account, problem: string): HttpError {
   return new HttpError('mailbox_unavailable', { cause: new Error(`${problem}: mailbox ${id}`) });
 }
 
@@ -277,7 +278,7 @@ function unavailable({ id }: Account, problem: string): HttpError {
  * Keeps only the code of an error. Its text comes from the server and can contain anything, such
  * as the address, a subject or the password.
  */
-function noAnswer(error: unknown): HttpError {
+export function noAnswer(error: unknown): HttpError {
   const { code, name } = error as ImapFlowError;
   const reason = typeof code === 'string' && /^\w{1,60}$/.test(code) ? code : name;
   return new HttpError('mail_server_unavailable', { cause: new Error(reason) });

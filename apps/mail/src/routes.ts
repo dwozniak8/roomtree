@@ -21,10 +21,13 @@ import {
   type Mailbox,
   openMailbox,
   openMailboxes,
+  openToChange,
   reopenMailbox,
   updateMailbox,
 } from './mailboxes.js';
 import { findMessages, getAttachment, getMessage, listFolders, listMessages } from './messages.js';
+import { removeMessage, updateMessage } from './organise.js';
+import { sendMessage } from './sending.js';
 
 /** Goes into a command for the mail server, which knows no control characters. */
 const commandText = (maximum: number) =>
@@ -164,6 +167,94 @@ const messagesQuery = z
     unread: flag.optional().describe('Only unread messages, or with `false` only read ones'),
   })
   .extend({ limit: pageQuery.shape.limit, cursor: z.string().min(1).max(2000).optional() });
+
+/** For the text of a message. Quoted text can be long, and one of a megabyte is already unusual. */
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_RECIPIENTS = 100;
+
+const recipients = z
+  .array(z.strictObject({ name: commandText(255).optional(), address: z.email().max(254) }))
+  .max(MAX_RECIPIENTS)
+  .default([]);
+
+const newMessage = z
+  .strictObject({
+    clientId: commandText(100).describe(
+      'A new one for each message. Sending the same request again never sends a second email',
+    ),
+    to: recipients,
+    cc: recipients,
+    bcc: recipients.describe('Nobody else sees them. The copy in the folder `sent` has them'),
+    subject: z.union([z.literal(''), commandText(1000)]).default(''),
+    text: z.string().optional(),
+    html: z
+      .string()
+      .optional()
+      .describe(
+        'Cleaned like the HTML of received messages, with images from the internet. Send `text` too, for programs that show no HTML',
+      ),
+    answers: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'ID of the message in the same mailbox that this one answers. Images of it that `html` shows are sent along',
+      ),
+    forwards: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('ID of the message in the same mailbox whose attachments are sent along'),
+  })
+  .superRefine(({ to, cc, bcc, answers, forwards }, context) => {
+    const count = to.length + cc.length + bcc.length;
+    if (!count) context.addIssue({ code: 'custom', path: ['to'], message: 'Send a recipient' });
+    if (count > MAX_RECIPIENTS) {
+      const message = `At most ${MAX_RECIPIENTS} recipients in to, cc and bcc together`;
+      context.addIssue({ code: 'custom', path: ['to'], message });
+    }
+    if (answers !== undefined && forwards !== undefined) {
+      const message = 'Send either answers or forwards';
+      context.addIssue({ code: 'custom', path: ['forwards'], message });
+    }
+  });
+
+const sendSchema = z
+  .object({
+    clientId: z.string(),
+    state: z
+      .enum(['sending', 'sent', 'unknown'])
+      .describe(
+        '`sent`: the mail server has accepted it. `sending`: an earlier request is still sending it, so ask again. `unknown`: the connection was lost while the server was confirming, and it is never sent again with this `clientId`',
+      ),
+    reference: z.string().nullable().describe('Of the message, for `GET /v1/messages`'),
+    savedToSent: z
+      .boolean()
+      .nullable()
+      .describe('Whether a copy is in the folder `sent`; null while nobody knows'),
+    rejected: z
+      .array(
+        z.object({
+          address: z.string(),
+          reason: z
+            .string()
+            .nullable()
+            .describe('What the mail server says; null when the request was repeated'),
+        }),
+      )
+      .describe('Recipients that the mail server refused; the others get the message'),
+  })
+  .meta({ id: 'MailSend' });
+
+const messagePatch = z
+  .strictObject({
+    read: z.boolean().optional(),
+    flagged: z.boolean().optional(),
+    folder: commandText(1000)
+      .optional()
+      .describe('Moves the message to the folder with this `path`'),
+  })
+  .refine((body) => Object.keys(body).length, 'Send at least one field');
 
 const messageParams = roomParams.extend({ messageId: z.string() });
 
@@ -313,6 +404,83 @@ export function mailRoutes(
         const { id, messageId } = request.params;
         const mailbox = await openMailbox(mail, actor, id);
         return getMessage(mail, mailbox, messageId, request.query.remoteImages);
+      },
+    );
+
+    app.post(
+      '/v1/mailboxes/:id/messages',
+      {
+        config: { access: 'user' },
+        bodyLimit: MAX_BODY_BYTES,
+        schema: {
+          operationId: 'sendMailMessage',
+          summary: 'Send a message from the address of the mailbox',
+          params: roomParams,
+          body: newMessage,
+          response: {
+            200: sendSchema.describe('The result of the first request with this clientId'),
+            201: sendSchema,
+          },
+        },
+      },
+      async (request, reply) => {
+        const { actor } = identityOf(request);
+        const { isNew, send } = await sendMessage(
+          mail,
+          actor,
+          request.params.id,
+          request.body,
+          request.log,
+        );
+        return reply.code(isNew ? 201 : 200).send(send);
+      },
+    );
+
+    app.patch(
+      '/v1/mailboxes/:id/messages/:messageId',
+      {
+        config: { access: 'user' },
+        schema: {
+          operationId: 'updateMailMessage',
+          summary: 'Mark a message as read or flagged, or move it',
+          params: messageParams,
+          body: messagePatch,
+          response: {
+            200: z.object({
+              message: summarySchema
+                .nullable()
+                .describe(
+                  'The message with its new ID. Null when it was moved, but the mail server does not say where it is',
+                ),
+            }),
+          },
+        },
+      },
+      async (request) => {
+        const { actor } = identityOf(request);
+        const { id, messageId } = request.params;
+        const mailbox = await openToChange(mail, actor, id);
+        return { message: await updateMessage(mail, mailbox, messageId, request.body) };
+      },
+    );
+
+    app.delete(
+      '/v1/mailboxes/:id/messages/:messageId',
+      {
+        config: { access: 'user' },
+        schema: {
+          operationId: 'deleteMailMessage',
+          summary: 'Move a message to the trash, or delete it for good if it is there already',
+          params: messageParams,
+          response: { 204: noContent },
+        },
+      },
+      async (request, reply) => {
+        const { actor } = identityOf(request);
+        const { id, messageId } = request.params;
+        const mailbox = await openToChange(mail, actor, id);
+        await removeMessage(mail, mailbox, messageId);
+        return reply.code(204).send();
       },
     );
 

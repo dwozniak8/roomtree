@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 
 const ALGORITHM = 'aes-256-gcm';
 const NONCE_BYTES = 12;
@@ -10,6 +10,10 @@ export interface Secrets {
   decrypt(stored: string, mailboxId: string): string | null;
   /** Whether the value was encrypted with the first key. */
   isCurrent(stored: string, mailboxId: string): boolean;
+  /** Recognises the same text again, but says nothing about it without the key. */
+  fingerprint(text: string): string;
+  /** Whether the text has this fingerprint, with any key. */
+  matches(fingerprint: string, text: string): boolean;
 }
 
 /**
@@ -35,7 +39,15 @@ export function createSecrets(keys: Buffer[]): Secrets {
       return null;
     },
     isCurrent: (stored, mailboxId) => open(first, stored, mailboxId) !== null,
+    fingerprint: (text) => fingerprintOf(first, text),
+    matches: (fingerprint, text) => keys.some((key) => fingerprintOf(key, text) === fingerprint),
   };
+}
+
+/** With a key of its own, so that the one for the passwords has a single use. */
+function fingerprintOf(key: Buffer, text: string): string {
+  const own = createHmac('sha256', key).update('roomtree mail fingerprint').digest();
+  return createHmac('sha256', own).update(text).digest('base64');
 }
 
 function open(key: Buffer, stored: string, mailboxId: string): string | null {

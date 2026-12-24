@@ -151,6 +151,7 @@ test('remote images are removed and reported, and kept only on request', () => {
   expect(cleanHtml(`<p>${remote}${inside}</p>`, false)).toEqual({
     html: '<p><img src="cid:logo@example.com" alt="B" /></p>',
     hasRemoteImages: true,
+    contentIds: ['logo@example.com'],
   });
   const kept = cleanHtml(`<p>${remote}${inside}</p>`, true);
   expect(kept.html).toContain('src="https://example.com/a.png"');
@@ -166,6 +167,7 @@ test('remote images are removed and reported, and kept only on request', () => {
     expect(cleanHtml(`<img src="${src}">`, false), src).toEqual({
       html: '',
       hasRemoteImages: true,
+      contentIds: [],
     });
     expect(cleanHtml(`<img src="${src}">`, true).html, src).toMatch(
       /^<img src="https?:\/\/example\.com\/a\.png" \/>$/,
@@ -175,6 +177,7 @@ test('remote images are removed and reported, and kept only on request', () => {
     expect(cleanHtml(`<img src="${src}">`, true), src).toEqual({
       html: '',
       hasRemoteImages: false,
+      contentIds: [],
     });
   }
 });
