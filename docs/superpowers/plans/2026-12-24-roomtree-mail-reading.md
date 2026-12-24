@@ -40,6 +40,36 @@ A folder with 100,000 messages, through the service: first page 0.1 s, next page
 - **The example turns TLS off** in a network that only mail and the mail server share, and that has no way to the internet.
 - **The license check accepts** `MIT-0` (PostalMime) and `MIT OR EUPL-1.1+` (a dependency of ImapFlow; we use it under MIT).
 
+## Decisions after the review
+
+- **An address field has at most 100 people** or 10,000 characters, and names, addresses and subjects have limits
+  too. The thread that parses a header applies them, and `incomplete` names the fields that are longer. Before,
+  200 emails with 60 KB of recipients each made an answer of 62 MB, and five lists at once ended a service
+  with 2 GB. The limit of characters was added because 100 long names still made 11 MB.
+- **At most 16 pages of 50 headers are in memory,** for all requests. A longer list loads them one after
+  another, so other people get their turn. Beyond 100 waiting pages, the answer is `service_unavailable`.
+- **Attachments have the same kind of limit:** a `Content-ID` above 255 characters is left out, and a message
+  with more than 1,000 attachments gives `message_too_large`.
+- **`GET /v1/messages` skips folders that are gone or closed** (`NONEXISTENT`, `NOPERM`). When a folder cannot be
+  read for another reason, only references that were found nowhere else are in `unavailable`.
+- **A message number is between 1 and 4294967295.** Anything else is refused before the mail server sees it.
+- **A running download checks access every 10 seconds,** including whether the person is blocked, which
+  otherwise only the start of a request finds out.
+- **`hasRemoteImages` counts only `<img src>`.** Everything else that loads an image is always removed.
+- **`loadImages` loads at most 50 images,** four at a time, and adds at most 25 MB. An image counts wherever it
+  appears, because the page then has a copy for each.
+
+Measured with 2 GB of memory and 200 emails with 60 KB of recipients in each mailbox, `limit=200`:
+
+| Lists at once            | Slowest list | Memory at most | Folders of someone else | Their own list |
+| ------------------------ | ------------ | -------------- | ----------------------- | -------------- |
+| 5, of one mailbox        | 4.2 s        | 503 MB         | 24 ms                   | 0.3 s          |
+| 5, of 5 mailboxes        | 3.6 s        | 545 MB         | 15 ms                   | 0.7 s          |
+| 30, of one mailbox       | 22 s         | 535 MB         | 69 ms                   | 0.3 s          |
+| 30, of 15 mailboxes      | 21 s         | 664 MB         | 31 ms                   | 5 s            |
+
+With 150 lists at once, 121 got `mail_server_unavailable` after 30 seconds, and the service kept running.
+
 ## Left for later
 
 - Sending and organising (4B), and files from drive (4C).
